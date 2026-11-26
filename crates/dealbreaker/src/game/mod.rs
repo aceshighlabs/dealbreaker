@@ -213,6 +213,8 @@ pub(crate) struct Group {
     pub moves_when_any_empty: Option<u16>,
     /// Cards may leave pile `i` of this group only once pile `i` of this group is empty.
     pub moves_when_same_index_empty: Option<u16>,
+    /// Cards may leave pile `i` only once every pile of slice `i` of this group is empty.
+    pub moves_when_slice_empty: Option<u16>,
     /// Cards may be added to pile `i` only once pile `i` of this group is non-empty.
     pub requires_same_index_non_empty: Option<u16>,
     /// Pile `i` accepts cards (except from the same-index pile of this group) only while that pile is empty.
@@ -533,6 +535,7 @@ impl Group {
             || self.requires_prev_non_empty
             || self.final_from_same_index.is_some()
             || self.moves_when_same_index_empty.is_some()
+            || self.moves_when_slice_empty.is_some()
             || self.requires_same_index_non_empty.is_some()
             || self.accept_when_same_index_empty.is_some()
             || self.empty_requires_same_index_non_empty.is_some()
@@ -630,6 +633,7 @@ impl Group {
             moves_when_stock_empty: false,
             moves_when_any_empty: None,
             moves_when_same_index_empty: None,
+            moves_when_slice_empty: None,
             requires_same_index_non_empty: None,
             accept_when_same_index_empty: None,
             move_from_frontier: None,

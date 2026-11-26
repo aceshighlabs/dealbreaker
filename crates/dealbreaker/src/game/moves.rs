@@ -599,6 +599,14 @@ impl Game {
                 return 0;
             }
         }
+        if let Some(ref_gi) = grp.moves_when_slice_empty {
+            let rg = &self.groups[ref_gi as usize];
+            let k = rg.count / grp.count;
+            let lo = rg.start + (pile - grp.start) * k;
+            if (lo..lo + k).any(|p| !s.piles[p as usize].is_empty()) {
+                return 0;
+            }
+        }
         let g = self.rule(pile);
         if grp.freeze_when_built
             && cards.len() >= g.max_cards as usize

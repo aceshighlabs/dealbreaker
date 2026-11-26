@@ -2152,6 +2152,13 @@
             "null"
           ]
         },
+        "moves_when_slice_empty": {
+          "description": "Cards may leave pile `i` of this group only once every pile of the `i`-th equal slice of the named group is empty (that group's pile count must be a multiple of this group's).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "moves_when_stock_empty": {
           "description": "Cards may leave piles of this group only once the stock pile is empty.",
           "type": "boolean"

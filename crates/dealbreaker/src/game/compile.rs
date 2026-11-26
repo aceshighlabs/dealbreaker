@@ -525,6 +525,20 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some(ref_gi)
             }
         };
+        let moves_when_slice_empty = match &g.moves_when_slice_empty {
+            None => None,
+            Some(name) => {
+                let ref_gi = find_group(rules, name)?;
+                let rc = rules.groups[ref_gi as usize].count;
+                if g.count == 0 || rc == 0 || rc % g.count != 0 {
+                    return err(format!(
+                        "{:?}: moves_when_slice_empty group {:?} pile count must be a nonzero multiple",
+                        g.name, name
+                    ));
+                }
+                Some(ref_gi)
+            }
+        };
         let requires_same_index_non_empty = match &g.requires_same_index_non_empty {
             None => None,
             Some(name) => {
@@ -843,6 +857,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             moves_when_stock_empty: g.moves_when_stock_empty,
             moves_when_any_empty,
             moves_when_same_index_empty,
+            moves_when_slice_empty,
             requires_same_index_non_empty,
             accept_when_same_index_empty,
             move_from_frontier: g.move_from_frontier,
@@ -1487,6 +1502,9 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
             mark(groups, r as usize, true);
         }
         if let Some(r) = groups[i].moves_when_same_index_empty {
+            mark(groups, r as usize, true);
+        }
+        if let Some(r) = groups[i].moves_when_slice_empty {
             mark(groups, r as usize, true);
         }
         if let Some(r) = groups[i].requires_same_index_non_empty {

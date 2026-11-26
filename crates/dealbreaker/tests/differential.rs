@@ -2318,7 +2318,7 @@ fn moves_when_empty_gates() {
     // 2) moves_when_same_index_empty
     let r_same = Rules::new(
         "mini-moves-when-same-index-empty",
-        pack,
+        pack.clone(),
         vec![
             GroupRules::new("foundation", PileKind::Foundation, 2),
             GroupRules::new("cell", PileKind::Cell, 2).moves_when_same_index_empty("reserve"),
@@ -2334,6 +2334,22 @@ fn moves_when_empty_gates() {
         ],
     );
     check(r_same, 0..40);
+
+    // 3) moves_when_slice_empty: cell i unlocks once tableau piles 2i and 2i+1 are empty.
+    let r_slice = Rules::new(
+        "mini-moves-when-slice-empty",
+        pack.clone(),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2),
+            GroupRules::new("cell", PileKind::Cell, 2).moves_when_slice_empty("tableau"),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::Suit, Dir::Either)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 2, 2])],
+    );
+    check(r_slice, 0..40);
 }
 
 #[test]
@@ -4576,7 +4592,7 @@ fn redeal_redistribute_reverse() {
                 .empty(EmptyRule::None),
         ],
         vec![
-            DealStep::to("tableau").counts(&[2, 2, 2, 2]),
+            DealStep::to("tableau").counts(&[3, 3, 2, 2]),
             DealStep::to("stock").rest().down(),
         ],
     );
@@ -4651,7 +4667,7 @@ fn requires_groups_and_from_pile_sets() {
         vec![
             DealStep::to("gate_a").each(1),
             DealStep::to("gate_b").each(1),
-            DealStep::to("tableau").counts(&[2, 2, 2, 2]),
+            DealStep::to("tableau").counts(&[3, 3, 2, 2]),
         ],
     );
     check(r, 0..40);

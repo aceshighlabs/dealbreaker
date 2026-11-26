@@ -582,6 +582,10 @@ pub struct GroupRules {
     /// Cards may leave pile `i` of this group only once pile `i` of the named group is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moves_when_same_index_empty: Option<String>,
+    /// Cards may leave pile `i` of this group only once every pile of the `i`-th equal slice of
+    /// the named group is empty (that group's pile count must be a multiple of this group's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves_when_slice_empty: Option<String>,
     /// Cards may be added to pile `i` of this group only once pile `i` of the named group is
     /// non-empty (the groups must have the same pile count).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1393,6 +1397,7 @@ impl GroupRules {
             moves_when_stock_empty: false,
             moves_when_any_empty: None,
             moves_when_same_index_empty: None,
+            moves_when_slice_empty: None,
             requires_same_index_non_empty: None,
             accept_when_same_index_empty: None,
             move_from_frontier: None,
@@ -1627,6 +1632,11 @@ impl GroupRules {
 
     pub fn moves_when_same_index_empty(mut self, group: &str) -> Self {
         self.moves_when_same_index_empty = Some(group.to_string());
+        self
+    }
+
+    pub fn moves_when_slice_empty(mut self, group: &str) -> Self {
+        self.moves_when_slice_empty = Some(group.to_string());
         self
     }
 
