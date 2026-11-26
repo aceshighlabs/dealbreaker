@@ -228,6 +228,9 @@ fn compile_pile_rules(
     }
     // A joker can stand for a card of any suit.
     admits |= 1 << JOKER;
+    if g.joker_only {
+        admits = 1 << JOKER;
+    }
     let after_pile = match &empty {
         EmptyRule::AfterPile { group, offset } => {
             let ref_gi = find_group(rules, group)?;
@@ -328,6 +331,7 @@ fn compile_pile_rules(
         fits: [0; FACES],
         wild: g.wild.unwrap_or(g.kind != PileKind::Foundation),
         wild_permissive: g.wild_permissive,
+        joker_anywhere: g.joker_anywhere,
         min_accept: g.min_accept.unwrap_or(0),
         after_pile,
         after_pile_bottom,
@@ -405,6 +409,10 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.moves_when_group_cards_at_least.is_some()
                 || gr.accept_first_round_only
                 || gr.min_accept_len.is_some()
+                || gr.joker_anywhere
+                || gr.joker_only
+                || gr.accept_when_piles_full.is_some()
+                || gr.joker_bomb
         });
 
     let mut groups = Vec::new();
@@ -601,6 +609,23 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some((fg, fps.to.clone()))
             }
         };
+        let accept_when_piles_full = match &g.accept_when_piles_full {
+            None => None,
+            Some(pf) => {
+                let fg = find_group(rules, &pf.group)?;
+                let fc = rules.groups[fg as usize].count;
+                if let Some(&d) = pf.piles.iter().find(|&&d| d >= fc) {
+                    return err(format!(
+                        "{:?}: accept_when_piles_full names pile {d}, which doesn't exist",
+                        g.name
+                    ));
+                }
+                Some((fg, pf.piles.clone()))
+            }
+        };
+        if g.joker_bomb && rules.stock.is_none() {
+            return err(format!("{:?}: joker_bomb needs a stock", g.name));
+        }
         let flush_at_len = match &g.flush_at_len {
             None => None,
             Some(f) => {
@@ -792,6 +817,8 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             secondary_stock,
             moves_when_group_cards_at_least,
             accept_first_round_only: g.accept_first_round_only,
+            accept_when_piles_full,
+            joker_bomb: g.joker_bomb,
             min_accept_len: g.min_accept_len,
         };
         grp.symmetric = g.layout.is_none()
@@ -837,6 +864,7 @@ fn add_hidden_scratch(
         fits: [0; FACES],
         wild: false,
         wild_permissive: false,
+        joker_anywhere: false,
         min_accept: 0,
         after_pile: None,
         after_pile_bottom: None,
@@ -1316,6 +1344,11 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
             }
             mark(groups, i, false);
         }
+        if let Some((r, piles)) = groups[i].accept_when_piles_full.clone() {
+            if !piles.is_empty() {
+                mark(groups, r as usize, true);
+            }
+        }
         if let Some(ss) = &groups[i].secondary_stock {
             mark(groups, ss.to as usize, true);
         }
@@ -1598,6 +1631,7 @@ fn can_compress_talon(
                     g.depends_on_stock_empty()
                         || g.secondary_stock.is_some()
                         || g.accept_first_round_only
+                        || g.joker_bomb
                 }) =>
         {
             let wg = &groups[s.target as usize];
@@ -2104,7 +2138,7 @@ impl Game {
                             || !tg.push_off_to.is_empty()
                             || tg.unrestricted_from & (1 << fg) != 0
                             || tg.accept_any_on_single
-                            || (tr.wild_permissive && self.jokers > 0)
+                            || ((tr.wild_permissive || tr.joker_anywhere) && self.jokers > 0)
                             || tr.empty != EmptyRule::None
                             || tr.build.by != BuildBy::None
                     })

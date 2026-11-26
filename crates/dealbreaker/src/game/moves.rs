@@ -1148,6 +1148,22 @@ impl Game {
         out
     }
 
+    /// Is `tg`'s `accept_when_piles_full` condition met (always, if it has none)?
+    pub(crate) fn piles_full_ok(&self, s: &State, tg: &crate::game::Group) -> bool {
+        let Some((rg, piles)) = &tg.accept_when_piles_full else {
+            return true;
+        };
+        let full = |p: u16| {
+            s.piles[p as usize].len() >= (self.rule(p).max_cards as usize).min(self.nranks as usize)
+        };
+        let g = &self.groups[*rg as usize];
+        if piles.is_empty() {
+            g.piles().all(full)
+        } else {
+            piles.iter().all(|&i| full(g.start + i))
+        }
+    }
+
     /// Does `tg`'s `from_pile_sets` let pile `from` send cards to pile `to`?
     pub(crate) fn pile_sets_allows(&self, tg: &crate::game::Group, from: u16, to: u16) -> bool {
         match &tg.from_pile_sets {
@@ -1251,6 +1267,9 @@ impl Game {
             return false;
         }
         if tg.accept_first_round_only && s.redeals_used > 0 {
+            return false;
+        }
+        if !self.piles_full_ok(s, tg) {
             return false;
         }
         if tg.min_accept_len.is_some_and(|n| dst.len() < n as usize) {
@@ -1425,6 +1444,8 @@ impl Game {
                 && (tr.admits >> card.face() & 1 != 0))
         {
             true
+        } else if tr.joker_anywhere && card.is_joker() {
+            tr.admits >> JOKER & 1 != 0
         } else if !tg.push_off_to.is_empty() && !dst.is_empty() {
             n == 1
                 && (tr.admits >> card.face() & 1 != 0)
@@ -1789,6 +1810,7 @@ impl Game {
                 }
                 let dst = &s.piles[to as usize];
                 if (tg.accept_first_round_only && s.redeals_used > 0)
+                    || !self.piles_full_ok(s, tg)
                     || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize)
                 {
                     continue;
@@ -1809,6 +1831,7 @@ impl Game {
                         && tg.unrestricted_from == 0
                         && tg.rank_sequence.is_empty()
                         && tr.empty == EmptyRule::None
+                        && !(tr.joker_anywhere && self.jokers > 0)
                         && tg.final_from_same_index.is_none()
                     {
                         continue;
@@ -1835,7 +1858,7 @@ impl Game {
                         && tg.unrestricted_from == 0
                         && tg.rank_sequence.is_empty()
                         && !(tg.accept_any_on_single && dst.len() == 1)
-                        && !(tr.wild_permissive && self.jokers > 0)
+                        && !((tr.wild_permissive || tr.joker_anywhere) && self.jokers > 0)
                         && tr.build.by == BuildBy::None
                         && tg.swap_bases.is_none()
                         && tg.push_off_to.is_empty()
@@ -1983,6 +2006,7 @@ impl Game {
                 }
                 let dst = &s.piles[to as usize];
                 if (tg.accept_first_round_only && s.redeals_used > 0)
+                    || !self.piles_full_ok(s, tg)
                     || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize)
                 {
                     continue;
@@ -2020,11 +2044,13 @@ impl Game {
                     }
                     if !tr.complete_runs && !unrestricted && tg.rank_sequence.is_empty() {
                         if dst_empty {
-                            if tr.empty == EmptyRule::None {
+                            if tr.empty == EmptyRule::None
+                                && !(tr.joker_anywhere && self.jokers > 0)
+                            {
                                 continue;
                             }
                         } else if !(tg.accept_any_on_single && dst.len() == 1)
-                            && !(tr.wild_permissive && self.jokers > 0)
+                            && !((tr.wild_permissive || tr.joker_anywhere) && self.jokers > 0)
                             && tr.build.by == BuildBy::None
                             && tg.swap_bases.is_none()
                             && tg.push_off_to.is_empty()

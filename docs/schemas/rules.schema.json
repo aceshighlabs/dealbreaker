@@ -1231,6 +1231,17 @@
           "description": "Accept cards only when the destination pile is empty (even if `build` is set for moving runs).",
           "type": "boolean"
         },
+        "accept_when_piles_full": {
+          "description": "Cards are accepted only while the listed piles of another group are all full.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PilesFull"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "accept_when_same_index_empty": {
           "description": "Pile `i` of this group accepts cards only while pile `i` of the named group is empty, except cards coming from that very pile (the groups must have the same pile count).",
           "type": [
@@ -1527,6 +1538,18 @@
         },
         "from_requires_left_empty": {
           "description": "Only accept a card from a pile `p` in a grid group (with `cols` columns) when `p % cols > 0` and pile `p - 1` in that same source group is empty.",
+          "type": "boolean"
+        },
+        "joker_anywhere": {
+          "description": "A joker (or a unit starting with one) may be placed on any pile of this group, empty or not, whatever the build and empty rules say. Capacity limits still apply, and nothing else is let onto a joker by this.",
+          "type": "boolean"
+        },
+        "joker_bomb": {
+          "description": "Moving a joker off the top of a pile of this group sends every card left in that pile, face down, back to the stock, which is then reshuffled (deterministically from the game's seed). Needs a stock.",
+          "type": "boolean"
+        },
+        "joker_only": {
+          "description": "This group takes jokers only; no real card is ever admitted.",
           "type": "boolean"
         },
         "kind": {
@@ -2383,6 +2406,29 @@
               "type": "null"
             }
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "PilesFull": {
+      "description": "A condition on piles of another group being full. A pile is full when it holds one card per rank of the pack, or its `max_cards` if that is lower.",
+      "type": "object",
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
+          "description": "The group whose piles are checked.",
+          "type": "string"
+        },
+        "piles": {
+          "description": "Pile indices within `group`; every pile of the group if empty.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0.0
+          }
         }
       },
       "additionalProperties": false
