@@ -4052,6 +4052,37 @@ fn suit_cycle_builds() {
 }
 
 #[test]
+fn suit_chain_foundation() {
+    let cycle = [Suit::Clubs, Suit::Hearts];
+    let mut pack = Pack::new(&cycle, &[1, 2, 3]);
+    pack.copies = 2;
+    check(
+        Rules::new(
+            "mini suit-chain",
+            pack,
+            vec![
+                GroupRules::new("foundation", PileKind::Foundation, 1)
+                    .build_rule(
+                        Build::new(BuildBy::SuitChain, Dir::Up)
+                            .wrap()
+                            .suit_cycle(&cycle),
+                    )
+                    .empty(EmptyRule::Rank(1))
+                    .pile(PileOverride::on(&[0]).empty_suit(Suit::Clubs))
+                    .moves(MoveUnit::Top)
+                    .max_cards(12),
+                GroupRules::new("tableau", PileKind::Tableau, 4)
+                    .build(BuildBy::Any, Dir::Down)
+                    .moves(MoveUnit::Top)
+                    .empty(EmptyRule::Any),
+            ],
+            vec![DealStep::to("tableau").rest()],
+        ),
+        0..40,
+    );
+}
+
+#[test]
 fn retry_after_divert_gives_the_pile_the_next_card() {
     let mut step = DealStep::to("tableau").each(2);
     step.auto_foundation = true;

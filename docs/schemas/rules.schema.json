@@ -763,6 +763,13 @@
           "enum": [
             "rank_suit_color"
           ]
+        },
+        {
+          "description": "A chain through every suit: a card goes on another of the same suit that is one rank below it, except that the first rank goes on the last rank of the suit before it in `Build::suit_cycle`. Needs `dir: up` and `wrap`.",
+          "type": "string",
+          "enum": [
+            "suit_chain"
+          ]
         }
       ]
     },

@@ -179,6 +179,12 @@ fn compile_pile_rules(
     if build.step == 0 || build.step >= pack.nranks.max(2) {
         return err(format!("{:?}: build step out of range", g.name));
     }
+    if build.by == BuildBy::SuitChain && (build.dir != Dir::Up || build.suit_cycle.len() < 2) {
+        return err(format!(
+            "{:?}: suit_chain needs dir up and a suit_cycle of at least two suits",
+            g.name
+        ));
+    }
     let empty = empty.unwrap_or(match g.kind {
         PileKind::Foundation => EmptyRule::Rank(if build.dir == Dir::Down {
             pack.last_rank

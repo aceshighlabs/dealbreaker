@@ -1953,6 +1953,10 @@ pub enum BuildBy {
     /// colour and another suit that is one rank above it, or on one of the same rank and the
     /// other colour; ranks wrap round the pack (Sticko). `dir` is ignored.
     RankSuitColor,
+    /// A chain through every suit: a card goes on another of the same suit that is one rank
+    /// below it, except that the first rank goes on the last rank of the suit before it in
+    /// `Build::suit_cycle`. Needs `dir: up` and `wrap`.
+    SuitChain,
 }
 
 /// Rank direction from a card to the card placed on it.
