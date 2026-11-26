@@ -1300,6 +1300,24 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         h += pw * bad;
                     }
                 }
+                if let crate::game::Win::AllIsolated { group, empty } = &g.win {
+                    for &eg in empty {
+                        for p in g.groups[eg as usize].piles() {
+                            h += pw * s.piles[p as usize].len() as u32;
+                        }
+                    }
+                    let gr = &g.groups[*group as usize];
+                    let cols = gr.columns.unwrap_or(gr.count);
+                    for p in gr.piles() {
+                        let i = p - gr.start;
+                        if i + cols < gr.count
+                            && !s.piles[p as usize].is_empty()
+                            && !s.piles[(p + cols) as usize].is_empty()
+                        {
+                            h += pw;
+                        }
+                    }
+                }
             }
         }
         for (p, pile) in s.piles.iter().enumerate() {

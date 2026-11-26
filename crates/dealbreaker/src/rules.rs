@@ -750,6 +750,18 @@ pub struct GroupRules {
     /// suit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty_match_suit_of: Option<String>,
+    /// Only accept a card from a pile `p` in a grid group (with `cols` columns) when
+    /// `p % cols > 0` and pile `p - 1` in that same source group is empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_requires_left_empty: bool,
+    /// Moving a single card onto a non-empty pile `to` of this group pushes `to`'s top card to the
+    /// first accepting pile among these groups (tried in order) before placing the moved card.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub push_off_to: Vec<String>,
+    /// When a move empties pile `i` in this grid group, count contiguous non-empty piles directly
+    /// above `i` (`k` piles) and shift the bottom `k / 2` of them down by one row.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fission_shift: bool,
 }
 
 /// When two piles in the same group may swap their contents on a move from one to the other.
@@ -813,6 +825,12 @@ pub struct FromPileMap {
     /// For each pile of that group, the only pile of this group it may send cards to, or -1 for
     /// any.
     pub to: Vec<i16>,
+    /// Apply this restriction only while the stock pile is non-empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub only_when_stock_non_empty: bool,
+    /// Apply this restriction only when the destination pile is non-empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub only_non_empty_dest: bool,
 }
 
 impl FromPileMap {
@@ -820,7 +838,19 @@ impl FromPileMap {
         FromPileMap {
             group: group.to_string(),
             to: to.to_vec(),
+            only_when_stock_non_empty: false,
+            only_non_empty_dest: false,
         }
+    }
+
+    pub fn only_when_stock_non_empty(mut self) -> Self {
+        self.only_when_stock_non_empty = true;
+        self
+    }
+
+    pub fn only_non_empty_dest(mut self) -> Self {
+        self.only_non_empty_dest = true;
+        self
     }
 }
 
@@ -1015,6 +1045,9 @@ impl GroupRules {
             accept_any_on_single: false,
             empty_requires_same_index_non_empty: None,
             empty_match_suit_of: None,
+            from_requires_left_empty: false,
+            push_off_to: Vec::new(),
+            fission_shift: false,
         }
     }
 
@@ -1262,6 +1295,21 @@ impl GroupRules {
         self.empty_match_suit_of = Some(group.to_string());
         self
     }
+
+    pub fn from_requires_left_empty(mut self) -> Self {
+        self.from_requires_left_empty = true;
+        self
+    }
+
+    pub fn push_off_to(mut self, groups: &[&str]) -> Self {
+        self.push_off_to = groups.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    pub fn fission_shift(mut self) -> Self {
+        self.fission_shift = true;
+        self
+    }
 }
 
 /// How cards are built on one another.
@@ -1435,7 +1483,8 @@ pub enum EmptyRule {
     /// the pile to the left; in the first column, a card of rank `first` (Montana's gaps).
     AfterLeft { first: u8 },
     /// In a grid: like [`EmptyRule::AfterLeft`], or a card that the top card of the pile to the
-    /// right (if any) could be built on.
+    /// right (if any) could be built on. When `first == 0`, column 0 has no fixed base rank and
+    /// only accepts a card matching its right neighbour.
     AfterNeighbor { first: u8 },
     /// A card whose rank is `offset` places after the top card of the pile at the same index in
     /// `group`, wrapping around the pack's rank sequence.
@@ -1503,6 +1552,12 @@ pub enum Layout {
     /// Rows of `columns` piles, read left to right (gap games: Montana). Nothing covers
     /// anything; the layout gives each pile a left neighbour.
     Grid { columns: u16 },
+    /// Grid of `columns` piles per row where pile `i` is blocked iff both its vertical neighbours
+    /// (`i - columns` and `i + columns`) are non-empty.
+    GridVertical { columns: u16 },
+    /// Grid of `columns` piles per row where pile `i` is movable iff `i + columns` is out of
+    /// bounds or empty, and accepts a card iff `i` is non-empty and vertically isolated.
+    GridBottomOpen { columns: u16 },
 }
 
 /// How the stock deals.
@@ -1636,6 +1691,11 @@ pub struct StockRules {
     /// all are empty).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_next_on_rank: Option<u8>,
+    /// For a grid target group: deal either into a new row below when the grid is empty or all
+    /// columns are full to the same height with a full top row, or run a two-phase hole fill
+    /// within the occupied rows.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fill_grid_holes_then_row: bool,
 }
 
 impl StockRules {
@@ -1674,6 +1734,7 @@ impl StockRules {
             max_deals: None,
             skip_run_with_rank: None,
             open_next_on_rank: None,
+            fill_grid_holes_then_row: false,
         }
     }
 
@@ -1757,6 +1818,16 @@ pub enum RedealHow {
     /// than the last: the first row to every pile, the next to all but the first, and so on
     /// (Usk).
     DealStaircase,
+    /// Grid games: slide cards in each column upward to the topmost empty cells (preserving
+    /// relative order), then fill remaining empty cells in row-major order (one face-up card each)
+    /// from `refill_from`.
+    CompactColumns {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refill_from: Option<String>,
+    },
+    /// Fill empty cells in row-major order (one face-up card each) from `refill_from` without
+    /// shifting existing cards.
+    FillEmpty { refill_from: String },
 }
 
 /// One step of the opening deal.
@@ -2129,6 +2200,13 @@ pub enum WinRule {
         group: String,
         runs: u16,
         length: u16,
+    },
+    /// Every group in `empty` is empty and every non-empty pile in `group` (a grid group) is
+    /// vertically isolated (no non-empty pile directly above or below it in the grid).
+    AllIsolated {
+        group: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        empty: Vec<String>,
     },
 }
 

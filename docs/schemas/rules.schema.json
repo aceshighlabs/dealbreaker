@@ -920,7 +920,7 @@
           "additionalProperties": false
         },
         {
-          "description": "In a grid: like [`EmptyRule::AfterLeft`], or a card that the top card of the pile to the right (if any) could be built on.",
+          "description": "In a grid: like [`EmptyRule::AfterLeft`], or a card that the top card of the pile to the right (if any) could be built on. When `first == 0`, column 0 has no fixed base rank and only accepts a card matching its right neighbour.",
           "type": "object",
           "required": [
             "after_neighbor"
@@ -1058,6 +1058,14 @@
           "description": "Group the cards come from.",
           "type": "string"
         },
+        "only_non_empty_dest": {
+          "description": "Apply this restriction only when the destination pile is non-empty.",
+          "type": "boolean"
+        },
+        "only_when_stock_non_empty": {
+          "description": "Apply this restriction only while the stock pile is non-empty.",
+          "type": "boolean"
+        },
         "to": {
           "description": "For each pile of that group, the only pile of this group it may send cards to, or -1 for any.",
           "type": "array",
@@ -1096,6 +1104,10 @@
         "name"
       ],
       "properties": {
+        "accept_any_on_single": {
+          "description": "When the destination pile holds a single card, accept any single card regardless of `build` rules.",
+          "type": "boolean"
+        },
         "accept_on_face_down": {
           "description": "A pile whose top card is face down takes any cards at all (Blind Patience).",
           "type": "boolean"
@@ -1236,6 +1248,13 @@
             "type": "string"
           }
         },
+        "empty_match_suit_of": {
+          "description": "Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the named group is non-empty and the incoming card's suit matches that pile's bottom card's suit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "empty_max_accept": {
           "description": "Most cards that may be placed onto an empty pile in one move. Default: same as `max_accept`.",
           "type": [
@@ -1267,6 +1286,13 @@
         },
         "empty_open_when_full": {
           "description": "Empty piles take any card once the first pile of the named group is full (The Plot: once the first foundation holds a whole suit the empty rows are open).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "empty_requires_same_index_non_empty": {
+          "description": "Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the named group is non-empty.",
           "type": [
             "string",
             "null"
@@ -1307,6 +1333,10 @@
           "items": {
             "$ref": "#/definitions/FirstRoundBan"
           }
+        },
+        "fission_shift": {
+          "description": "When a move empties pile `i` in this grid group, count contiguous non-empty piles directly above `i` (`k` piles) and shift the bottom `k / 2` of them down by one row.",
+          "type": "boolean"
         },
         "flip_after_prev_empty": {
           "description": "A face-down top card turns up only once the previous pile of this group is empty (the first pile always qualifies).",
@@ -1357,6 +1387,10 @@
               "type": "null"
             }
           ]
+        },
+        "from_requires_left_empty": {
+          "description": "Only accept a card from a pile `p` in a grid group (with `cols` columns) when `p % cols > 0` and pile `p - 1` in that same source group is empty.",
+          "type": "boolean"
         },
         "kind": {
           "$ref": "#/definitions/PileKind"
@@ -1499,6 +1533,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/PileOverride"
+          }
+        },
+        "push_off_to": {
+          "description": "Moving a single card onto a non-empty pile `to` of this group pushes `to`'s top card to the first accepting pile among these groups (tried in order) before placing the moved card.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
         "rank_sequence": {
@@ -1789,6 +1830,52 @@
           ],
           "properties": {
             "grid": {
+              "type": "object",
+              "required": [
+                "columns"
+              ],
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Grid of `columns` piles per row where pile `i` is blocked iff both its vertical neighbours (`i - columns` and `i + columns`) are non-empty.",
+          "type": "object",
+          "required": [
+            "grid_vertical"
+          ],
+          "properties": {
+            "grid_vertical": {
+              "type": "object",
+              "required": [
+                "columns"
+              ],
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Grid of `columns` piles per row where pile `i` is movable iff `i + columns` is out of bounds or empty, and accepts a card iff `i` is non-empty and vertically isolated.",
+          "type": "object",
+          "required": [
+            "grid_bottom_open"
+          ],
+          "properties": {
+            "grid_bottom_open": {
               "type": "object",
               "required": [
                 "columns"
@@ -2334,6 +2421,48 @@
           "enum": [
             "deal_staircase"
           ]
+        },
+        {
+          "description": "Grid games: slide cards in each column upward to the topmost empty cells (preserving relative order), then fill remaining empty cells in row-major order (one face-up card each) from `refill_from`.",
+          "type": "object",
+          "required": [
+            "compact_columns"
+          ],
+          "properties": {
+            "compact_columns": {
+              "type": "object",
+              "properties": {
+                "refill_from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Fill empty cells in row-major order (one face-up card each) from `refill_from` without shifting existing cards.",
+          "type": "object",
+          "required": [
+            "fill_empty"
+          ],
+          "properties": {
+            "fill_empty": {
+              "type": "object",
+              "required": [
+                "refill_from"
+              ],
+              "properties": {
+                "refill_from": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },
@@ -2489,7 +2618,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Remove `1..=max_len` consecutive non-empty piles in a group when the sum of their ranks is a multiple of `divisor`.",
+          "description": "Remove `min_len..=max_len` (default `min_len`: 1) consecutive non-empty piles in a group when the sum of their ranks (with J/Q/K counting as 10 if `face_ten` is set) is a multiple of `divisor` and at most `max_sum` (if set).",
           "type": "object",
           "required": [
             "contiguous_sum_multiple"
@@ -2507,8 +2636,27 @@
                   "format": "uint8",
                   "minimum": 0.0
                 },
+                "face_ten": {
+                  "type": "boolean"
+                },
                 "max_len": {
                   "type": "integer",
+                  "format": "uint8",
+                  "minimum": 0.0
+                },
+                "max_sum": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint8",
+                  "minimum": 0.0
+                },
+                "min_len": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
                   "format": "uint8",
                   "minimum": 0.0
                 }
@@ -2808,6 +2956,10 @@
           "description": "Keep the top card of the stock turned face up so it may be played or removed directly.",
           "type": "boolean"
         },
+        "fill_grid_holes_then_row": {
+          "description": "For a grid target group: deal either into a new row below when the grid is empty or all columns are full to the same height with a full top row, or run a two-phase hole fill within the occupied rows.",
+          "type": "boolean"
+        },
         "final_also_to": {
           "description": "When exactly as many cards are left as the target and this group have piles together, the deal also puts one card on each pile of this group (Baroness's last seven cards).",
           "type": [
@@ -2857,6 +3009,15 @@
         "only_when_empty": {
           "description": "Deal only when the target pile is empty: each card must be played before the next is turned (Calculation, Sir Tommy).",
           "type": "boolean"
+        },
+        "open_next_on_rank": {
+          "description": "For a multi-pile target: deal one card at a time; if its rank equals this rank, deal it to the first empty target pile (falling back to the last non-empty pile, or the first pile if all are empty); otherwise deal it to the last non-empty target pile (or the first pile if all are empty).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
         },
         "piles": {
           "description": "Specific piles of `to` to deal to (indices within the group). Default: all piles.",
@@ -3427,6 +3588,33 @@
                   "type": "integer",
                   "format": "uint16",
                   "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Every group in `empty` is empty and every non-empty pile in `group` (a grid group) is vertically isolated (no non-empty pile directly above or below it in the grid).",
+          "type": "object",
+          "required": [
+            "all_isolated"
+          ],
+          "properties": {
+            "all_isolated": {
+              "type": "object",
+              "required": [
+                "group"
+              ],
+              "properties": {
+                "empty": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "group": {
+                  "type": "string"
                 }
               }
             }

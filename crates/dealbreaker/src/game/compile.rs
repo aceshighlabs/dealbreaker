@@ -4,7 +4,8 @@ use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
 use super::{
-    err, CompiledChooseBase, Game, Group, PileRules, Redeal, Removal, RulesError, Stock, Win,
+    err, CompiledChooseBase, CompiledFromPileMap, Game, Group, PileRules, Redeal, Removal,
+    RulesError, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -33,6 +34,27 @@ fn check_refill_cycles(groups: &[Group]) -> Result<(), RulesError> {
     for i in 0..groups.len() {
         if state[i] == 0 && dfs(i, groups, &mut state) {
             return err("refill_from cannot contain cycles");
+        }
+    }
+    Ok(())
+}
+
+fn check_push_off_cycles(groups: &[Group]) -> Result<(), RulesError> {
+    let mut state = vec![0u8; groups.len()];
+    fn dfs(u: usize, groups: &[Group], state: &mut [u8]) -> bool {
+        state[u] = 1;
+        for &v in &groups[u].push_off_to {
+            let v = v as usize;
+            if state[v] == 1 || (state[v] == 0 && dfs(v, groups, state)) {
+                return true;
+            }
+        }
+        state[u] = 2;
+        false
+    }
+    for i in 0..groups.len() {
+        if state[i] == 0 && dfs(i, groups, &mut state) {
+            return err("push_off_to cannot contain cycles");
         }
     }
     Ok(())
@@ -172,7 +194,10 @@ fn compile_pile_rules(
                 validate_rank(&g.name, r)?;
             }
         }
-        EmptyRule::AfterLeft { first } | EmptyRule::AfterNeighbor { first } => {
+        EmptyRule::AfterLeft { first } => {
+            validate_rank(&g.name, *first)?;
+        }
+        EmptyRule::AfterNeighbor { first } if *first != 0 => {
             validate_rank(&g.name, *first)?;
         }
         _ => {}
@@ -238,6 +263,7 @@ fn compile_pile_rules(
         && g.rank_sequence.is_empty()
         && g.unrestricted_from.is_none()
         && g.final_from_same_index.is_none()
+        && g.from_pile_map.is_none()
         && build.by == BuildBy::Suit
         && matches!(build.dir, Dir::Up | Dir::Down)
         && (!build.wrap || max_cards <= pack.nranks as u16)
@@ -308,6 +334,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.first_empty
             || sr.deal_empty_first
             || sr.open_next_on_rank.is_some()
+            || sr.fill_grid_holes_then_row
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
     // dealt, so no foundation play is free of consequences. A joker can stand on any card, so
@@ -324,6 +351,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.accept_any_on_single
                 || gr.empty_requires_same_index_non_empty.is_some()
                 || gr.empty_match_suit_of.is_some()
+                || gr.from_requires_left_empty
+                || !gr.push_off_to.is_empty()
+                || gr.fission_shift
         });
 
     let mut groups = Vec::new();
@@ -472,8 +502,28 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         };
         let has_after_pile = (start as usize..start as usize + g.count as usize)
             .any(|p| pile_rules[p].after_pile.is_some())
-            || (start as usize..start as usize + g.count as usize)
-                .any(|p| matches!(pile_rules[p].empty, EmptyRule::AfterRing { .. }));
+            || (start as usize..start as usize + g.count as usize).any(|p| {
+                matches!(
+                    pile_rules[p].empty,
+                    EmptyRule::AfterRing { .. }
+                        | EmptyRule::AfterLeft { .. }
+                        | EmptyRule::AfterNeighbor { .. }
+                )
+            });
+        let columns = match g.layout {
+            Some(Layout::Grid { columns })
+            | Some(Layout::GridVertical { columns })
+            | Some(Layout::GridBottomOpen { columns }) => Some(columns),
+            _ => None,
+        };
+        if g.fission_shift && columns.is_none() {
+            return err(format!("{:?}: fission_shift needs a grid layout", g.name));
+        }
+        let push_off_to = g
+            .push_off_to
+            .iter()
+            .map(|n| find_group(rules, n))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut grp = Group {
             name: g.name.clone(),
             kind: g.kind,
@@ -487,10 +537,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             symmetric_when_no_stock: false,
             symmetric_when_no_redeal: false,
             sym_classes: Vec::new(),
-            columns: match g.layout {
-                Some(Layout::Grid { columns }) => Some(columns),
-                _ => None,
-            },
+            columns,
             hidden: false,
             reach: g.reach.clone(),
             reach_both_ways: g.reach_both_ways,
@@ -504,7 +551,12 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             dropdown: g.dropdown,
             from_pile_map: match &g.from_pile_map {
                 None => None,
-                Some(m) => Some((find_group(rules, &m.group)?, m.to.clone())),
+                Some(m) => Some(CompiledFromPileMap {
+                    group: find_group(rules, &m.group)?,
+                    to: m.to.clone(),
+                    only_when_stock_non_empty: m.only_when_stock_non_empty,
+                    only_non_empty_dest: m.only_non_empty_dest,
+                }),
             },
             clear_tops: match &g.clear_tops {
                 None => None,
@@ -593,6 +645,11 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             accept_any_on_single: g.accept_any_on_single,
             empty_requires_same_index_non_empty,
             empty_match_suit_of,
+            from_requires_left_empty: g.from_requires_left_empty,
+            grid_vertical: matches!(g.layout, Some(Layout::GridVertical { .. })),
+            grid_bottom_open: matches!(g.layout, Some(Layout::GridBottomOpen { .. })),
+            push_off_to,
+            fission_shift: g.fission_shift,
         };
         grp.symmetric = g.layout.is_none()
             && g.piles.is_empty()
@@ -602,6 +659,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         start = next_start;
     }
     check_refill_cycles(&groups)?;
+    check_push_off_cycles(&groups)?;
     Ok(CompiledGroups {
         groups,
         pile_group,
@@ -630,11 +688,32 @@ fn compile_redeal(
     groups[gi as usize].symmetric = false;
     if matches!(
         rd.how,
-        RedealHow::GridShuffle | RedealHow::GridShuffleRandomGaps | RedealHow::GridShuffleEndGaps
+        RedealHow::GridShuffle
+            | RedealHow::GridShuffleRandomGaps
+            | RedealHow::GridShuffleEndGaps
+            | RedealHow::CompactColumns { .. }
     ) && groups[gi as usize].columns.is_none()
     {
-        return err("grid_shuffle redeals need a grid layout");
+        return err("grid redeals need a grid layout");
     }
+    let refill = match &rd.how {
+        RedealHow::Compact {
+            refill_from: Some(n),
+        }
+        | RedealHow::CompactColumns {
+            refill_from: Some(n),
+        }
+        | RedealHow::FillEmpty { refill_from: n } => {
+            let rf = find_group(rules, n)?;
+            if groups[rf as usize].count > 1 {
+                groups[rf as usize].symmetric = false;
+                groups[rf as usize].symmetric_when_no_stock = false;
+                groups[rf as usize].symmetric_when_no_redeal = false;
+            }
+            Some(rf)
+        }
+        _ => None,
+    };
     if let RedealHow::Regroup { per_pile: 0 }
     | RedealHow::Shuffle { per_pile: 0 }
     | RedealHow::ShuffleTopUp { per_pile: 0 } = rd.how
@@ -672,12 +751,7 @@ fn compile_redeal(
         times: if rd.unlimited { u32::MAX } else { rd.times },
         how: rd.how.clone(),
         gather: *start - 1,
-        refill: match &rd.how {
-            RedealHow::Compact {
-                refill_from: Some(n),
-            } => Some(find_group(rules, n)?),
-            _ => None,
-        },
+        refill,
     }))
 }
 
@@ -690,11 +764,24 @@ fn compile_covers(
     let mut has_covers = false;
     for (gi, g) in rules.groups.iter().enumerate() {
         let Some(layout) = &g.layout else { continue };
-        if let Layout::Grid { columns } = layout {
-            if *columns == 0 || g.count % columns != 0 {
+        match layout {
+            Layout::Grid { columns } => {
+                if *columns == 0 || g.count % columns != 0 {
+                    return err(format!("{:?}: a grid's piles must fill whole rows", g.name));
+                }
+                continue;
+            }
+            Layout::GridVertical { columns } => {
+                if *columns == 0 || g.count % columns != 0 {
+                    return err(format!("{:?}: a grid's piles must fill whole rows", g.name));
+                }
+                has_covers = true;
+                continue;
+            }
+            Layout::GridBottomOpen { columns } if *columns == 0 || g.count % columns != 0 => {
                 return err(format!("{:?}: a grid's piles must fill whole rows", g.name));
             }
-            continue;
+            _ => {}
         }
         has_covers = true;
         let base = groups[gi].start;
@@ -800,6 +887,9 @@ fn compile_stock(
                     "stock skip_empty can't be combined with require_no_empty or first_empty",
                 );
             }
+            if sr.fill_grid_holes_then_row && groups[target as usize].columns.is_none() {
+                return err("stock fill_grid_holes_then_row needs a grid target group");
+            }
             // A group that receives one card per pile from the stock isn't symmetric while the
             // stock can still deal: which pile gets which card depends on its position. Once the
             // stock is empty (and cannot redeal), the group becomes symmetric.
@@ -856,6 +946,7 @@ fn compile_stock(
                 max_deals: sr.max_deals,
                 skip_run_with_rank: sr.skip_run_with_rank,
                 open_next_on_rank: sr.open_next_on_rank,
+                fill_grid_holes_then_row: sr.fill_grid_holes_then_row,
             };
             if s.redeals > 0 && s.target_kind == PileKind::Foundation {
                 return err("redeals can't gather from a foundation group");
@@ -908,6 +999,9 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
         }
         if let Some(r) = groups[i].flip_when_same_index_full {
             mark(groups, r as usize, false);
+        }
+        if let Some(m) = &groups[i].from_pile_map {
+            mark(groups, m.group as usize, true);
         }
         for p in groups[i].piles() {
             if let Some((r, _)) = pile_rules[p as usize].after_pile {
@@ -1070,7 +1164,8 @@ fn compile_win(
                 RulesError(format!("win by rows needs {group:?} to have a grid layout"))
             })?;
             let first = match pile_rules[g.start as usize].empty {
-                EmptyRule::AfterLeft { first } | EmptyRule::AfterNeighbor { first } => first,
+                EmptyRule::AfterLeft { first } => first,
+                EmptyRule::AfterNeighbor { first } if first != 0 => first,
                 _ => match g.row_start {
                     Some(first) => first,
                     None => {
@@ -1137,6 +1232,22 @@ fn compile_win(
                 bottom: *bottom,
             })
         }
+        WinRule::AllIsolated { group, empty } => {
+            let gi = find_group(rules, group)?;
+            if groups[gi as usize].columns.is_none() {
+                return err(format!(
+                    "all_isolated win needs {group:?} to have a grid layout"
+                ));
+            }
+            let empty_gs = empty
+                .iter()
+                .map(|n| find_group(rules, n))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Win::AllIsolated {
+                group: gi,
+                empty: empty_gs,
+            })
+        }
     }
 }
 
@@ -1153,6 +1264,7 @@ fn can_compress_talon(
             if s.target_kind == PileKind::Waste
                 && !s.face_up
                 && s.open_next_on_rank.is_none()
+                && !s.fill_grid_holes_then_row
                 && !groups.iter().any(|g| g.depends_on_stock_empty()) =>
         {
             let wg = &groups[s.target as usize];
@@ -1503,7 +1615,7 @@ impl Game {
                 || self
                     .redeal
                     .as_ref()
-                    .is_some_and(|rd| rd.group as usize == gi)
+                    .is_some_and(|rd| rd.group as usize == gi || rd.refill == Some(gi as u16))
                 || self.stock.as_ref().is_some_and(|st| {
                     (st.target as usize == gi
                         && st.target_kind != PileKind::Waste
@@ -1598,6 +1710,7 @@ impl Game {
                         }
                         tr.complete_runs
                             || !tg.rank_sequence.is_empty()
+                            || !tg.push_off_to.is_empty()
                             || tg.unrestricted_from & (1 << fg) != 0
                             || tg.accept_any_on_single
                             || tr.empty != EmptyRule::None
@@ -1869,7 +1982,16 @@ fn layout_covers(layout: &Layout, count: u16) -> Result<Vec<Vec<u16>>, String> {
             }
             Ok(v)
         }
-        Layout::Grid { .. } => Ok(vec![Vec::new(); count as usize]),
+        Layout::Grid { .. } | Layout::GridVertical { .. } => Ok(vec![Vec::new(); count as usize]),
+        Layout::GridBottomOpen { columns } => Ok((0..count)
+            .map(|i| {
+                if i + columns < count {
+                    vec![i + columns]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect()),
         Layout::Covers { covered_by } => {
             if covered_by.len() != count as usize {
                 return Err("covered_by needs one entry per pile".into());
@@ -2124,6 +2246,38 @@ mod tests {
             cr.starter = Some("tableau".into());
         }
         assert!(Game::new(r).unwrap_err().0.contains("starter"));
+
+        // Batch R2 validation errors: CompactColumns/fission_shift/fill_grid_holes_then_row/AllIsolated/push_off_to cycle.
+        let mut r = presets::la_belle_lucie();
+        r.redeal.as_mut().unwrap().how = RedealHow::CompactColumns { refill_from: None };
+        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+
+        let mut r = presets::freecell();
+        r.groups[2].fission_shift = true;
+        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+
+        let mut r = presets::freecell();
+        r.win = WinRule::AllIsolated {
+            group: "tableau".into(),
+            empty: vec![],
+        };
+        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+
+        let mut r = presets::klondike1();
+        r.stock.as_mut().unwrap().fill_grid_holes_then_row = true;
+        assert!(Game::new(r).unwrap_err().0.contains("grid target"));
+
+        let mut r = presets::freecell();
+        r.groups[2].push_off_to = vec!["tableau".into()];
+        assert!(Game::new(r).unwrap_err().0.contains("cycle"));
+
+        let mut r = presets::freecell();
+        r.groups[2].layout = Some(Layout::GridVertical { columns: 3 });
+        assert!(Game::new(r).unwrap_err().0.contains("whole rows"));
+
+        let mut r = presets::freecell();
+        r.groups[2].layout = Some(Layout::GridBottomOpen { columns: 3 });
+        assert!(Game::new(r).unwrap_err().0.contains("whole rows"));
     }
 
     #[test]
