@@ -2151,6 +2151,10 @@ pub struct StockRules {
     /// than `count` rounds of one card per pile.
     #[serde(default, skip_serializing_if = "is_false")]
     pub deal_per_pile: bool,
+    /// Before dealing to a multi-pile target, move the top card of each non-empty target pile `i`
+    /// onto pile `i` of the named group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_to_before_deal: Option<String>,
     /// For a multi-pile target with `count > 1`: deal the first round face down and the remaining
     /// rounds face up.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2323,6 +2327,7 @@ impl StockRules {
             piles: None,
             final_piles: None,
             deal_per_pile: false,
+            drop_to_before_deal: None,
             deal_down_then_up: false,
             redeal_reverse: false,
             redeal_flip_stock: false,

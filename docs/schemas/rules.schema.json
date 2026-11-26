@@ -3922,6 +3922,13 @@
             "minimum": 0.0
           }
         },
+        "drop_to_before_deal": {
+          "description": "Before dealing to a multi-pile target, move the top card of each non-empty target pile `i` onto pile `i` of the named group.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "face_up": {
           "description": "Keep the top card of the stock turned face up so it may be played or removed directly.",
           "type": "boolean"

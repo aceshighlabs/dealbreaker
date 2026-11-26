@@ -395,7 +395,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         && !stock_redeals_non_waste
         && !stock_sensitive_to_empty
         && !rules.stock.as_ref().is_some_and(|sr| {
-            sr.redeal_redistribute_reverse || sr.skip_when_same_index_full.is_some()
+            sr.redeal_redistribute_reverse
+                || sr.skip_when_same_index_full.is_some()
+                || sr.drop_to_before_deal.is_some()
         })
         && rules.pack.jokers == 0
         && !rules.groups.iter().any(|gr| {
@@ -1201,6 +1203,25 @@ fn compile_stock(
                     Some(ogi)
                 }
             };
+            let drop_to_before_deal = match &sr.drop_to_before_deal {
+                None => None,
+                Some(name) => {
+                    let ogi = find_group(rules, name)?;
+                    let tg_start = groups[target as usize].start;
+                    let og_count = groups[ogi as usize].count;
+                    if let Some(&p) = targets
+                        .iter()
+                        .chain(piles_per_round.iter().flatten())
+                        .find(|&&p| (p - tg_start) >= og_count)
+                    {
+                        return err(format!(
+                            "stock drop_to_before_deal group {name:?} has no pile {}",
+                            p - tg_start
+                        ));
+                    }
+                    Some(ogi)
+                }
+            };
             let mut redeal_from_groups = Vec::with_capacity(sr.redeal_from_groups.len());
             for name in &sr.redeal_from_groups {
                 let gi = find_group(rules, name)?;
@@ -1326,19 +1347,28 @@ fn compile_stock(
                 } else {
                     if !sr.redeal_redistribute_reverse
                         && skip_when_same_index_full.is_none()
+                        && drop_to_before_deal.is_none()
                         && groups[target as usize].symmetric
                         && groups[target as usize].count > 1
                     {
                         groups[target as usize].symmetric_when_no_stock = true;
                     }
                     groups[target as usize].symmetric = false;
-                    if sr.redeal_redistribute_reverse || skip_when_same_index_full.is_some() {
+                    if sr.redeal_redistribute_reverse
+                        || skip_when_same_index_full.is_some()
+                        || drop_to_before_deal.is_some()
+                    {
                         groups[target as usize].symmetric_when_no_stock = false;
                         groups[target as usize].symmetric_when_no_redeal = false;
                     }
                 }
             }
             if let Some(ogi) = skip_when_same_index_full {
+                groups[ogi as usize].symmetric = false;
+                groups[ogi as usize].symmetric_when_no_stock = false;
+                groups[ogi as usize].symmetric_when_no_redeal = false;
+            }
+            if let Some(ogi) = drop_to_before_deal {
                 groups[ogi as usize].symmetric = false;
                 groups[ogi as usize].symmetric_when_no_stock = false;
                 groups[ogi as usize].symmetric_when_no_redeal = false;
@@ -1381,6 +1411,7 @@ fn compile_stock(
                 skip_empty: sr.skip_empty,
                 face_up: sr.face_up,
                 deal_per_pile: sr.deal_per_pile,
+                drop_to_before_deal,
                 deal_down_then_up: sr.deal_down_then_up,
                 redeal_reverse: sr.redeal_reverse,
                 redeal_flip_stock: sr.redeal_flip_stock,
@@ -1774,6 +1805,7 @@ fn can_compress_talon(
                 && !s.fill_grid_holes_repeat
                 && !s.redeal_redistribute_reverse
                 && s.skip_when_same_index_full.is_none()
+                && s.drop_to_before_deal.is_none()
                 && !s.only_when_empty_first_round
                 && s.redeal_from_groups.is_empty()
                 && s.top_up_group_to.is_none()
@@ -2227,6 +2259,7 @@ impl Game {
                         && st.target_kind != PileKind::Foundation)
                         || st.final_to == Some(gi as u16)
                         || st.skip_when_same_index_full == Some(gi as u16)
+                        || st.drop_to_before_deal == Some(gi as u16)
                         || st.redeal_from_groups.contains(&(gi as u16))
                         || st.bookend == Some(gi as u16)
                         || st.top_up_group_to.is_some_and(|(t, _)| t as usize == gi)

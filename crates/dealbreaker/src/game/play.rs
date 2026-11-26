@@ -662,6 +662,24 @@ impl Game {
                 }
             }
             _ => {
+                if let Some(drop_gi) = st.drop_to_before_deal {
+                    let tg_start = self.groups[st.target as usize].start;
+                    let dg_start = self.groups[drop_gi as usize].start;
+                    for &p in round_targets {
+                        if !s.piles[p as usize].is_empty() {
+                            let dst = dg_start + (p - tg_start);
+                            self.push(
+                                s,
+                                j,
+                                Op::Shift {
+                                    from: p,
+                                    to: dst,
+                                    count: 1,
+                                },
+                            );
+                        }
+                    }
+                }
                 for r in 0..count {
                     let face_up = !(st.deal_down_then_up && r == 0);
                     for &p in round_targets {

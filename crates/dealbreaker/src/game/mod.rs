@@ -720,6 +720,7 @@ pub(crate) struct Stock {
     pub skip_empty: bool,
     pub face_up: bool,
     pub deal_per_pile: bool,
+    pub drop_to_before_deal: Option<u16>,
     pub deal_down_then_up: bool,
     pub redeal_reverse: bool,
     pub redeal_flip_stock: bool,

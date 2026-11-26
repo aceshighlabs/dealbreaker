@@ -5942,3 +5942,41 @@ fn group_no_jokers() {
     };
     check(r, 0..40);
 }
+
+#[test]
+fn stock_drop_to_before_deal() {
+    let pack = Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3, 4]);
+    let mut r = Rules::new(
+        "mini-drop-before-deal",
+        pack,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("reserve", PileKind::Reserve, 2),
+            GroupRules::new("foundation", PileKind::Foundation, 2).max_cards(4),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("reserve").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut stock = StockRules::to("reserve");
+    stock.drop_to_before_deal = Some("tableau".into());
+    r.stock = Some(stock);
+    let g = Game::new(r.clone()).unwrap();
+    let mut s = g.deal(0);
+    let r0 = g.pile_index("reserve", 0).unwrap() as usize;
+    let t0 = g.pile_index("tableau", 0).unwrap() as usize;
+    let prev_r0 = s.piles[r0][0];
+    let prev_r1 = s.piles[r0 + 1][0];
+    g.play(&mut s, Move::new(Action::Deal)).unwrap();
+    assert_eq!(s.piles[t0].last().copied(), Some(prev_r0));
+    assert_eq!(s.piles[t0 + 1].last().copied(), Some(prev_r1));
+    assert_eq!(s.piles[r0].len(), 1);
+    assert_eq!(s.piles[r0 + 1].len(), 1);
+    check(r, 0..40);
+}
