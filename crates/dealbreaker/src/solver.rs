@@ -1027,6 +1027,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         let bottom = pile[pile.len() - n];
         let suit_runs = gr.moves == crate::rules::MoveUnit::SuitRun || self.suit_complete_runs;
         let built = exposed.is_face_up()
+            && (g.group_of(from).move_fits.is_empty() || g.movable(s, from) > n)
             && gr.fits[exposed.face() as usize] >> bottom.face() & 1 != 0
             && (!suit_runs || exposed.suit() == bottom.suit());
         if !built {

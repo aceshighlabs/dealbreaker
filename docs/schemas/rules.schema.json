@@ -680,6 +680,27 @@
             "minimum": 0.0
           }
         },
+        "not_over": {
+          "description": "`(under, over)` rank pairs that never build, in that order, though the step would allow them (an ace never goes on a three in a step-2 build).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0.0
+              },
+              {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0.0
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
         "step": {
           "description": "Ranks between consecutive cards (default 1).",
           "type": "integer",
@@ -2153,6 +2174,13 @@
               "type": "null"
             }
           ]
+        },
+        "move_runs_by": {
+          "description": "With `moves: run`: cards leave a pile as a run only if each adjacent pair fits at least one of these builds, instead of the pile's own build (which then governs only what the pile accepts). Without jokers.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Build"
+          }
         },
         "moves": {
           "description": "Which cards may leave a pile. Default: one card for tableaux, cells, reserves and the waste; none for foundations and the stock.",

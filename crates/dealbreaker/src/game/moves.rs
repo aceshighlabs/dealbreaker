@@ -74,6 +74,9 @@ impl Game {
         if !ok_suit || b.blocked_ranks.contains(&under.rank()) {
             return false;
         }
+        if b.not_over.contains(&(under.rank(), over.rank())) {
+            return false;
+        }
         if b.extra_over.contains(&(under.rank(), over.rank())) {
             return true;
         }
@@ -642,6 +645,22 @@ impl Game {
                 }
             }
             MoveUnit::AnyFaceUp => cards.iter().rev().take_while(|c| c.is_face_up()).count(),
+            MoveUnit::Run if !grp.move_fits.is_empty() => {
+                let mut n = 1;
+                while n < cards.len() {
+                    let (under, over) = (cards[cards.len() - n - 1], cards[cards.len() - n]);
+                    if !under.is_face_up()
+                        || !grp
+                            .move_fits
+                            .iter()
+                            .any(|t| t[under.face() as usize] >> over.face() & 1 != 0)
+                    {
+                        break;
+                    }
+                    n += 1;
+                }
+                n
+            }
             MoveUnit::SuitSequence => {
                 let mut n = 1;
                 while n < cards.len() {
@@ -894,15 +913,9 @@ impl Game {
     }
 
     /// Is the top `n` cards of `cards` a complete sequence matching `by`, ready for a complete-run foundation?
-    fn is_complete_run(
-        &self,
-        cards: &[Card],
-        n: usize,
-        want: usize,
-        by: BuildBy,
-        wrap: bool,
-        same: bool,
-    ) -> bool {
+    fn is_complete_run(&self, cards: &[Card], n: usize, want: usize, build: &Build) -> bool {
+        let (by, wrap, step) = (build.by, build.wrap, build.step);
+        let same = build.dir == Dir::Same;
         if n != want || cards.len() < n {
             return false;
         }
@@ -911,12 +924,14 @@ impl Game {
             by,
             dir: Dir::Down,
             wrap,
+            step,
             ..Build::default()
         };
         let b_up = Build {
             by,
             dir: Dir::Up,
             wrap,
+            step,
             ..Build::default()
         };
         let all = |b: &Build| {
@@ -1505,14 +1520,7 @@ impl Game {
         if tr.complete_runs {
             let want = tg.run_len.map_or(self.nranks as usize, |l| l as usize);
             return (dst.is_empty() || tg.run_len.is_some())
-                && self.is_complete_run(
-                    src,
-                    n,
-                    want,
-                    tr.build.by,
-                    tr.build.wrap,
-                    tr.build.dir == Dir::Same,
-                );
+                && self.is_complete_run(src, n, want, &tr.build);
         }
         let ok = if unrestricted
             || (tg.accept_on_face_down && dst.last().is_some_and(|c| !c.is_face_up()))

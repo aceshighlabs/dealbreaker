@@ -315,6 +315,7 @@ fn compile_pile_rules(
         && build.gap_ranks.is_empty()
         && build.extra_pairs.is_empty()
         && build.extra_over.is_empty()
+        && build.not_over.is_empty()
         && matches!(
             empty,
             EmptyRule::Rank(_) | EmptyRule::DealtBase | EmptyRule::DealtBaseOffset(_)
@@ -463,6 +464,12 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         if matches!(g.kind, PileKind::Stock | PileKind::Waste) && g.count != 1 {
             return err(format!(
                 "{:?}: stock and waste groups have exactly one pile",
+                g.name
+            ));
+        }
+        if !g.move_runs_by.is_empty() && (g.moves != Some(MoveUnit::Run) || rules.pack.jokers > 0) {
+            return err(format!(
+                "{:?}: move_runs_by needs moves: run and a pack without jokers",
                 g.name
             ));
         }
@@ -835,6 +842,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             },
             accept_whole_from_group: g.accept_whole_from_group,
             run_must_fit_build: g.run_must_fit_build,
+            move_fits: Vec::new(),
             repeat_rank: g.repeat_rank,
             dropdown: g.dropdown,
             from_pile_map: match &g.from_pile_map {
@@ -2115,6 +2123,22 @@ impl Game {
             }
             self.pile_rules[p].fits = t;
         }
+        for gi in 0..self.groups.len() {
+            let builds = self.rules.groups[gi].move_runs_by.clone();
+            let mut tables = Vec::new();
+            for b in &builds {
+                let mut t = [0u64; FACES];
+                for (u, row) in t.iter_mut().enumerate().take(JOKER as usize) {
+                    for o in 0..JOKER as usize {
+                        if self.fits(b, Card::from_face(u as u8), Card::from_face(o as u8)) {
+                            *row |= 1 << o;
+                        }
+                    }
+                }
+                tables.push(t);
+            }
+            self.groups[gi].move_fits = tables;
+        }
         let win_build = match &self.rules.win {
             WinRule::RowsBuilt { build, .. } => Some(build),
             WinRule::PilesBuilt { build: Some(b), .. } => Some(b),
@@ -2238,6 +2262,7 @@ impl Game {
                     && pr.build.gap_ranks.is_empty()
                     && pr.build.extra_pairs.is_empty()
                     && pr.build.extra_over.is_empty()
+                    && pr.build.not_over.is_empty()
                     && pr.empty == EmptyRule::Any
                     && pr.empty_suit.is_none()
                     && pr.max_cards == u16::MAX

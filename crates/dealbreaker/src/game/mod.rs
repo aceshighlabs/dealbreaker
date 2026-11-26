@@ -178,6 +178,8 @@ pub(crate) struct Group {
     pub accept_whole_from_group: bool,
     /// A run of several cards put here must also be a valid run under this pile's build rule.
     pub run_must_fit_build: bool,
+    /// `[under][over]` tables for `GroupRules::move_runs_by` (empty: the pile's own build).
+    pub move_fits: Vec<[u64; FACES]>,
     pub repeat_rank: Option<u16>,
     pub dropdown: bool,
     /// (source group, for each source pile the target index in this group or -1, plus gating flags and except_ranks).
@@ -622,6 +624,7 @@ impl Group {
             empty_needs_group_empty: None,
             accept_whole_from_group: false,
             run_must_fit_build: false,
+            move_fits: Vec::new(),
             repeat_rank: None,
             dropdown: false,
             from_pile_map: None,

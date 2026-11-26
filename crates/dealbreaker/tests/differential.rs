@@ -6176,3 +6176,91 @@ fn spill_when_hollow() {
     assert!(spilled, "the spill never happened");
     check(r, 0..40);
 }
+
+// ----- Step-2 rows, aces only on aces, two kinds of completed set ---------------------------
+
+/// Rows build down by two ranks in any suit, an ace goes only on an ace (never on a three), a
+/// run leaves a row only if it is one suit stepping by two, or aces of one colour. Two-card step-2
+/// suit runs and two same-colour aces go to separate foundations.
+fn mini_step_two() -> Rules {
+    let mut r = presets::spider(2);
+    r.name = "mini step-two".into();
+    r.pack = small(1..=5, &Suit::ALL, 1);
+    let mut by_suit = Build::new(BuildBy::Suit, Dir::Down).step(2);
+    by_suit.not_over = vec![(3, 1)];
+    let mut aces = Build::new(BuildBy::SameColor, Dir::Same);
+    aces.blocked_ranks = vec![2, 3, 4, 5];
+    let mut build = Build::new(BuildBy::Any, Dir::Down).step(2);
+    build.extra_over = vec![(1, 1)];
+    build.not_over = vec![(3, 1)];
+    let mut sets = GroupRules::new("sets", PileKind::Foundation, 8)
+        .complete_runs()
+        .build_rule(Build::new(BuildBy::Suit, Dir::Down).step(2))
+        .max_cards(2);
+    sets.run_len = Some(2);
+    let mut ace_sets = GroupRules::new("ace sets", PileKind::Foundation, 2)
+        .complete_runs()
+        .build_rule(Build::new(BuildBy::SameColor, Dir::Same))
+        .max_cards(2);
+    ace_sets.run_len = Some(2);
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 4)
+        .build_rule(build)
+        .moves(MoveUnit::Run)
+        .empty(EmptyRule::Any);
+    tab.move_runs_by = vec![by_suit, aces];
+    r.groups = vec![r.groups.remove(0), sets, ace_sets, tab];
+    r.deal = vec![
+        DealStep::to("tableau").each(2).down(),
+        DealStep::to("tableau").each(1),
+        DealStep::to("stock").rest().down(),
+    ];
+    r
+}
+
+#[test]
+fn step_two_rows_with_aces() {
+    check(mini_step_two(), 0..40);
+}
+
+/// Each new field changes what can be played: clearing it gives different legal moves.
+#[test]
+fn step_two_fields_each_matter() {
+    let base = Game::new(mini_step_two()).unwrap();
+    type Edit = fn(&mut Rules);
+    let variants: [(&str, Edit); 2] = [
+        ("not_over", |r| {
+            r.groups[3].build.as_mut().unwrap().not_over.clear()
+        }),
+        ("move_runs_by", |r| r.groups[3].move_runs_by.clear()),
+    ];
+    for (name, edit) in variants {
+        let mut r = mini_step_two();
+        edit(&mut r);
+        let alt = Game::new(r).unwrap();
+        let differs = (0..40).any(|seed| {
+            let mut s = base.deal(seed);
+            // Look past the first row too, once the stock has been dealt.
+            let mut seen = vec![base.legal_moves(&s)];
+            if let Some(d) = base
+                .legal_moves(&s)
+                .into_iter()
+                .find(|m| matches!(m.action, Action::Deal))
+            {
+                base.play(&mut s, d).unwrap();
+                seen.push(base.legal_moves(&s));
+            }
+            let mut t = alt.deal(seed);
+            let mut seen_alt = vec![alt.legal_moves(&t)];
+            if let Some(d) = alt
+                .legal_moves(&t)
+                .into_iter()
+                .find(|m| matches!(m.action, Action::Deal))
+            {
+                alt.play(&mut t, d).unwrap();
+                seen_alt.push(alt.legal_moves(&t));
+            }
+            seen != seen_alt
+        });
+        assert!(differs, "{name} never changes the legal moves");
+    }
+}

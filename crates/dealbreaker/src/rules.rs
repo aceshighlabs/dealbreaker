@@ -488,6 +488,11 @@ pub struct GroupRules {
     /// pile's own build rule (a descending run cannot go on a pile that builds up).
     #[serde(default, skip_serializing_if = "is_false")]
     pub run_must_fit_build: bool,
+    /// With `moves: run`: cards leave a pile as a run only if each adjacent pair fits at least one
+    /// of these builds, instead of the pile's own build (which then governs only what the pile
+    /// accepts). Without jokers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub move_runs_by: Vec<Build>,
     /// A pile takes this many cards of one rank in a row, then goes on to the next rank of the
     /// pack, wrapping round (Four by Four). Use with `build: any/any` so nothing is ruled out
     /// before the pile itself is looked at.
@@ -1387,6 +1392,7 @@ impl GroupRules {
             empty_needs_group_empty: None,
             accept_whole_from_group: false,
             run_must_fit_build: false,
+            move_runs_by: Vec::new(),
             repeat_rank: None,
             dropdown: false,
             from_pile_map: None,
@@ -1898,6 +1904,10 @@ pub struct Build {
     /// (Napoleon's Tomb: a six goes on an ace).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_over: Vec<(u8, u8)>,
+    /// `(under, over)` rank pairs that never build, in that order, though the step would allow
+    /// them (an ace never goes on a three in a step-2 build).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_over: Vec<(u8, u8)>,
     /// With `by: suit_cycle`: the suits in the order they follow each other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suit_cycle: Vec<Suit>,
@@ -1956,6 +1966,7 @@ impl Default for Build {
             gap_ranks: Vec::new(),
             extra_pairs: Vec::new(),
             extra_over: Vec::new(),
+            not_over: Vec::new(),
             suit_cycle: Vec::new(),
         }
     }
