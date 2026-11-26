@@ -5051,3 +5051,41 @@ fn staging_limits() {
     };
     check(r, 0..40);
 }
+
+/// Rows play only while the draw pile is empty; the draw card must be played to a foundation, and
+/// that refills the empty rows from the stock, reshuffling the discard into it if it runs dry.
+#[test]
+fn refill_group_on_leave_with_reshuffle() {
+    let mut r = Rules::new(
+        "mini refill on leave",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::DownAny)
+                .empty(EmptyRule::Any)
+                .accepts_from(&["tableau", "draw"]),
+            GroupRules::new("draw", PileKind::Reserve, 1)
+                .moves(MoveUnit::Top)
+                .refill_group_on_leave(LeaveRefill::new("tableau").reshuffle_from("discard")),
+            GroupRules::new("discard", PileKind::Reserve, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .accepts_from(&["tableau"])
+                .moves(MoveUnit::None),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_cards(1)
+                .moves_when_any_empty("draw"),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("draw");
+    st.only_when_empty = true;
+    r.stock = Some(st);
+    check(r, 0..40);
+}

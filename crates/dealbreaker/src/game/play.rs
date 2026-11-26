@@ -1990,6 +1990,44 @@ impl Game {
         }
     }
 
+    /// Deal one card onto each empty pile of `lr.group`; if the stock runs out first, shuffle the
+    /// reshuffle group back into it and carry on.
+    fn refill_on_leave(&self, s: &mut State, j: &mut Vec<Op>, lr: super::CompiledLeaveRefill) {
+        let Some(sp) = self.stock_pile else { return };
+        let group = &self.groups[lr.group as usize];
+        for pass in 0..2 {
+            for p in group.piles() {
+                if s.piles[sp as usize].is_empty() {
+                    break;
+                }
+                if s.piles[p as usize].is_empty() {
+                    self.deal_from_stock(s, j, sp, p, 1);
+                }
+            }
+            let still_empty = group.piles().any(|p| s.piles[p as usize].is_empty());
+            let Some(rg) = lr.reshuffle_from.filter(|_| pass == 0 && still_empty) else {
+                break;
+            };
+            let discard = self.groups[rg as usize].start;
+            let n = s.piles[discard as usize].len() as u16;
+            if n == 0 {
+                break;
+            }
+            self.push(
+                s,
+                j,
+                Op::Turn {
+                    from: discard,
+                    to: sp,
+                    count: n,
+                    up: false,
+                },
+            );
+            self.shuffle_pile(s, j, sp);
+            self.push(s, j, Op::Redeal);
+        }
+    }
+
     /// Play a move, recording how to undo it in `j`. The move must be legal.
     pub(crate) fn apply(&self, s: &mut State, mv: Move, j: &mut Vec<Op>) {
         for _ in 0..mv.talon {
@@ -2039,6 +2077,11 @@ impl Game {
                         self.push(s, j, Op::Flip(from));
                     }
                     self.push(s, j, Op::Shift { from, to, count });
+                    if let Some(lr) = self.group_of(from).refill_group_on_leave {
+                        if s.piles[from as usize].is_empty() {
+                            self.refill_on_leave(s, j, lr);
+                        }
+                    }
                     if let Some(lg) = self.latch_group {
                         if self.stock_pile == Some(from) {
                             let now = s.piles[from as usize].is_empty()

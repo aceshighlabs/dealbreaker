@@ -805,6 +805,10 @@ pub struct GroupRules {
     /// A pile in this group accepts cards only when it already holds at least `n` cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_accept_len: Option<u16>,
+    /// When a move takes the last card from a pile of this group, every empty pile of another
+    /// group is refilled from the stock. See [`LeaveRefill`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refill_group_on_leave: Option<LeaveRefill>,
     /// A holding pile whose cards are cleared as a set once their total comes right (the
     /// reserve in games that discard card combinations). See [`Staging`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -998,6 +1002,35 @@ impl FlushAtLen {
 
     pub fn pull_from(mut self, group: &str) -> Self {
         self.pull_from = Some(group.to_string());
+        self
+    }
+}
+
+/// Part of [`GroupRules::refill_group_on_leave`]: one face-up card from the stock goes onto each
+/// empty pile of `group`, in order. If the stock runs out first and `reshuffle_from` still holds
+/// cards, they are turned over, shuffled into the stock, and the refilling goes on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct LeaveRefill {
+    /// Group whose empty piles are refilled.
+    pub group: String,
+    /// Group (its first pile) shuffled back into an exhausted stock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reshuffle_from: Option<String>,
+}
+
+impl LeaveRefill {
+    pub fn new(group: &str) -> LeaveRefill {
+        LeaveRefill {
+            group: group.to_string(),
+            reshuffle_from: None,
+        }
+    }
+
+    pub fn reshuffle_from(mut self, group: &str) -> Self {
+        self.reshuffle_from = Some(group.to_string());
         self
     }
 }
@@ -1322,6 +1355,7 @@ impl GroupRules {
             moves_when_group_cards_at_least: None,
             accept_first_round_only: false,
             min_accept_len: None,
+            refill_group_on_leave: None,
             staging: None,
             pair_flush: Vec::new(),
         }
@@ -1644,6 +1678,11 @@ impl GroupRules {
 
     pub fn staging(mut self, staging: Staging) -> Self {
         self.staging = Some(staging);
+        self
+    }
+
+    pub fn refill_group_on_leave(mut self, refill: LeaveRefill) -> Self {
+        self.refill_group_on_leave = Some(refill);
         self
     }
 

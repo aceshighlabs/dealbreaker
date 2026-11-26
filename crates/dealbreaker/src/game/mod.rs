@@ -301,8 +301,15 @@ pub(crate) struct Group {
     pub moves_when_group_cards_at_least: Option<(u16, u16)>,
     pub accept_first_round_only: bool,
     pub min_accept_len: Option<u16>,
+    pub refill_group_on_leave: Option<CompiledLeaveRefill>,
     pub staging: Option<CompiledStaging>,
     pub pair_flush: Vec<CompiledPairFlush>,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct CompiledLeaveRefill {
+    pub group: u16,
+    pub reshuffle_from: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -657,6 +664,7 @@ impl Group {
             moves_when_group_cards_at_least: None,
             accept_first_round_only: false,
             min_accept_len: None,
+            refill_group_on_leave: None,
             staging: None,
             pair_flush: Vec::new(),
         }

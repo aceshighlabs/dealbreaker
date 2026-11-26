@@ -4,9 +4,9 @@ use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
 use super::{
-    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledPairFlush,
-    CompiledSecondaryStock, CompiledStaging, Game, Group, PileRules, Redeal, Removal, RulesError,
-    Stock, Win,
+    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledLeaveRefill,
+    CompiledPairFlush, CompiledSecondaryStock, CompiledStaging, Game, Group, PileRules, Redeal,
+    Removal, RulesError, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -399,6 +399,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || !gr.requires_same_index_groups_non_empty.is_empty()
                 || gr.flush_at_len.is_some()
                 || !gr.pair_flush.is_empty()
+                || gr.refill_group_on_leave.is_some()
                 || gr.staging.is_some()
                 || gr.match_depth_suit
                 || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
@@ -605,6 +606,17 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 }
                 Some((fg, fps.to.clone()))
             }
+        };
+        let refill_group_on_leave = match &g.refill_group_on_leave {
+            None => None,
+            Some(lr) => Some(CompiledLeaveRefill {
+                group: find_group(rules, &lr.group)?,
+                reshuffle_from: lr
+                    .reshuffle_from
+                    .as_ref()
+                    .map(|n| find_group(rules, n))
+                    .transpose()?,
+            }),
         };
         let staging = match &g.staging {
             None => None,
@@ -843,6 +855,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             moves_when_group_cards_at_least,
             accept_first_round_only: g.accept_first_round_only,
             min_accept_len: g.min_accept_len,
+            refill_group_on_leave,
             staging,
             pair_flush,
         };
