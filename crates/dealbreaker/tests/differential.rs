@@ -1588,6 +1588,35 @@ fn card_dependent_deal_steps() {
     );
     check(r, 0..40);
 
+    // split_after + deck_last_rank: each pile ends with an ace, the last ace is dealt last.
+    let mut after_step = DealStep::to("tableau").rest();
+    after_step.split_on_rank = Some(1);
+    after_step.split_after = true;
+    let mut r_after = Rules::new(
+        "mini split after + last rank",
+        Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 3),
+            GroupRules::new("cell", PileKind::Cell, 1),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Suit, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None),
+        ],
+        vec![after_step],
+    );
+    r_after.deck_last_rank = Some(1);
+    {
+        let g = Game::new(r_after.clone()).unwrap();
+        for seed in 0..20 {
+            let s = g.deal(seed);
+            for p in 0..3 {
+                assert_eq!(s.piles[4 + p].last().map(|c| c.rank()), Some(1));
+            }
+        }
+    }
+    check(r_after, 0..40);
+
     let mut drain_step = DealStep::to("tableau").each(3);
     drain_step.drain_foundations = true;
     let r2 = Rules::new(
@@ -2318,7 +2347,7 @@ fn moves_when_empty_gates() {
     // 2) moves_when_same_index_empty
     let r_same = Rules::new(
         "mini-moves-when-same-index-empty",
-        pack,
+        pack.clone(),
         vec![
             GroupRules::new("foundation", PileKind::Foundation, 2),
             GroupRules::new("cell", PileKind::Cell, 2).moves_when_same_index_empty("reserve"),
@@ -2334,6 +2363,22 @@ fn moves_when_empty_gates() {
         ],
     );
     check(r_same, 0..40);
+
+    // 3) moves_when_slice_empty: cell i unlocks once tableau piles 2i and 2i+1 are empty.
+    let r_slice = Rules::new(
+        "mini-moves-when-slice-empty",
+        pack.clone(),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2),
+            GroupRules::new("cell", PileKind::Cell, 2).moves_when_slice_empty("tableau"),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::Suit, Dir::Either)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 2, 2])],
+    );
+    check(r_slice, 0..40);
 }
 
 #[test]
@@ -3756,6 +3801,30 @@ fn reserve_flips_only_once_dealt_out() {
     );
     r.stock = Some(StockRules::to("waste"));
     check(r, 0..60);
+}
+
+#[test]
+fn per_suit_build_steps() {
+    // Hearts build down by two (wrapping), clubs by one.
+    let r = Rules::new(
+        "mini per-suit step",
+        Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3, 4, 5]),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build_rule(Build::new(BuildBy::Suit, Dir::Up).wrap())
+                .empty(EmptyRule::Rank(1)),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build_rule(
+                    Build::new(BuildBy::Suit, Dir::Down)
+                        .wrap()
+                        .suit_steps(&[(Suit::Hearts, 2)]),
+                )
+                .moves(MoveUnit::Run)
+                .empty(EmptyRule::None),
+        ],
+        vec![DealStep::to("tableau").counts(&[4, 3, 3])],
+    );
+    check(r, 0..40);
 }
 
 #[test]

@@ -90,7 +90,11 @@ impl Game {
             return false;
         }
         let n = self.nranks as i16;
-        let step = b.step as i16;
+        let step = b
+            .suit_steps
+            .iter()
+            .find(|&&(s, _)| s == under.suit())
+            .map_or(b.step, |&(_, k)| k) as i16;
         let up = |from: u8, to: u8, to_rank: u8| -> bool {
             let d = to as i16 - from as i16;
             (d == step && !(step == 1 && b.gap_ranks.contains(&to_rank)))
@@ -609,6 +613,14 @@ impl Game {
         if let Some(ref_gi) = grp.moves_when_same_index_empty {
             let ref_pile = self.groups[ref_gi as usize].start + (pile - grp.start);
             if !s.piles[ref_pile as usize].is_empty() {
+                return 0;
+            }
+        }
+        if let Some(ref_gi) = grp.moves_when_slice_empty {
+            let rg = &self.groups[ref_gi as usize];
+            let k = rg.count / grp.count;
+            let lo = rg.start + (pile - grp.start) * k;
+            if (lo..lo + k).any(|p| !s.piles[p as usize].is_empty()) {
                 return 0;
             }
         }

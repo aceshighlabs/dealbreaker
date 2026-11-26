@@ -112,6 +112,10 @@ pub struct Rules {
     /// (Royal Marriage: the king of hearts last). Only for seeded deals.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deck_last: Vec<CardRef>,
+    /// Move the first card of this rank in the shuffled pack to the bottom, so it is dealt last.
+    /// Only for seeded deals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_last_rank: Option<u8>,
     /// Two general-purpose counters that rules can update on events and test in conditions
     /// (see [`AuxRules`]). Games that use them are never auto-played or talon-compressed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +239,7 @@ impl Rules {
             deck_first: Vec::new(),
             separate_decks: false,
             deck_last: Vec::new(),
+            deck_last_rank: None,
             aux: None,
             extract_second: None,
         }
@@ -586,6 +591,10 @@ pub struct GroupRules {
     /// Cards may leave pile `i` of this group only once pile `i` of the named group is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moves_when_same_index_empty: Option<String>,
+    /// Cards may leave pile `i` of this group only once every pile of the `i`-th equal slice of
+    /// the named group is empty (that group's pile count must be a multiple of this group's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves_when_slice_empty: Option<String>,
     /// Cards may be added to pile `i` of this group only once pile `i` of the named group is
     /// non-empty (the groups must have the same pile count).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1408,6 +1417,7 @@ impl GroupRules {
             moves_when_stock_empty: false,
             moves_when_any_empty: None,
             moves_when_same_index_empty: None,
+            moves_when_slice_empty: None,
             requires_same_index_non_empty: None,
             accept_when_same_index_empty: None,
             move_from_frontier: None,
@@ -1647,6 +1657,11 @@ impl GroupRules {
         self
     }
 
+    pub fn moves_when_slice_empty(mut self, group: &str) -> Self {
+        self.moves_when_slice_empty = Some(group.to_string());
+        self
+    }
+
     pub fn flip_only_last(mut self) -> Self {
         self.flip_only_last = true;
         self
@@ -1864,6 +1879,10 @@ pub struct Build {
     /// Ranks between consecutive cards (default 1).
     #[serde(default = "one_u8", skip_serializing_if = "is_one_u8")]
     pub step: u8,
+    /// Per-suit override of `step`, keyed by the suit of the lower card (the build step of a
+    /// suit-matched build differing by suit). Suits not listed use `step`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suit_steps: Vec<(Suit, u8)>,
     /// Nothing may be built on cards of these ranks (Golf: kings).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_ranks: Vec<u8>,
@@ -1904,6 +1923,11 @@ impl Build {
         self
     }
 
+    pub fn suit_steps(mut self, steps: &[(Suit, u8)]) -> Self {
+        self.suit_steps = steps.to_vec();
+        self
+    }
+
     pub fn blocked_ranks(mut self, ranks: &[u8]) -> Self {
         self.blocked_ranks = ranks.to_vec();
         self
@@ -1927,6 +1951,7 @@ impl Default for Build {
             dir: Dir::Down,
             wrap: false,
             step: 1,
+            suit_steps: Vec::new(),
             blocked_ranks: Vec::new(),
             gap_ranks: Vec::new(),
             extra_pairs: Vec::new(),
@@ -2619,6 +2644,10 @@ pub struct DealStep {
     /// a card of this rank is dealt to a non-empty pile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_on_rank: Option<u8>,
+    /// With `split_on_rank`: advance to the next pile after placing a card of that rank (on any
+    /// pile) instead of before placing it on a non-empty pile.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub split_after: bool,
     /// During this step, place any dealt card directly on the first foundation that accepts it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto_foundation: bool,
