@@ -1457,6 +1457,7 @@ fn stock_final_to() {
                 .empty(EmptyRule::Any),
         ],
         vec![
+            DealStep::to("tableau").each(1).down(),
             DealStep::to("tableau").each(1),
             DealStep::to("reserve").each(1),
             DealStep::to("stock").rest().down(),
@@ -2004,6 +2005,7 @@ fn grid_shuffle_random_gaps_and_after_pile_final() {
             GroupRules::new("stock", PileKind::Stock, 1),
         ],
         vec![
+            DealStep::to("tableau").each(1).down(),
             DealStep::to("tableau").each(1),
             DealStep::to("reserve").each(1),
             DealStep::to("stock").rest().down(),
@@ -4389,4 +4391,203 @@ fn from_pile_map_gated() {
         vec![DealStep::to("tableau").counts(&[3, 3, 2])],
     );
     check(r2, 0..40);
+}
+
+#[test]
+fn secondary_stock_unlock() {
+    let mut r = Rules::new(
+        "mini secondary stock unlock",
+        small(1..=5, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("secondary", PileKind::Reserve, 1)
+                .moves(MoveUnit::None)
+                .empty(EmptyRule::None)
+                .secondary_stock(
+                    SecondaryStock::to("waste2")
+                        .unlock_when_to_empty()
+                        .stay_unlocked_below(3),
+                ),
+            GroupRules::new("waste2", PileKind::Reserve, 1)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run),
+        ],
+        vec![
+            DealStep::to("secondary").each(4).down(),
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste");
+    st.redeals = 1;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
+fn redeal_from_groups_and_first_round_gates() {
+    let mut r = Rules::new(
+        "mini redeal from groups and first round gates",
+        small(1..=5, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("buffer", PileKind::Reserve, 2)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top)
+                .accept_first_round_only(),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top)
+                .moves_when_group_cards_at_least("foundation", 2),
+        ],
+        vec![
+            DealStep::to("tableau").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste")
+        .redeal_from_groups(&["buffer"])
+        .only_when_empty_first_round();
+    st.redeals = 1;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
+fn min_accept_len_and_top_up() {
+    let mut r = Rules::new(
+        "mini min accept len and top up",
+        small(1..=5, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .min_accept_len(2),
+        ],
+        vec![
+            DealStep::to("tableau").counts(&[2, 1, 1]),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste").top_up_group_to("tableau", 2);
+    st.redeals = 1;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
+fn redeal_switch_to_auto_refill() {
+    let mut r = Rules::new(
+        "mini redeal switch to auto refill",
+        small(1..=6, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("tableau").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste").redeal_switch_to_auto_refill("tableau");
+    st.redeals = 1;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
+fn sweep_to_discard_round1() {
+    let mut r = Rules::new(
+        "mini sweep to discard round1",
+        small(1..=6, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("reserve", PileKind::Reserve, 3)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+            GroupRules::new("discard", PileKind::Reserve, 1)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::None),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("reserve").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("reserve").sweep_to_discard_round1("discard");
+    st.redeals = 1;
+    st.auto = true;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
+fn sweep_group_on_waste() {
+    let mut r = Rules::new(
+        "mini sweep group on waste",
+        small(1..=6, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("reserve", PileKind::Reserve, 3)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("tableau").each(1).down(),
+            DealStep::to("tableau").each(1),
+            DealStep::to("reserve").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.stock = Some(StockRules::to("waste").sweep_group_on_waste("reserve"));
+    check(r, 0..40);
 }

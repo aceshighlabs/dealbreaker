@@ -151,6 +151,7 @@ fn hint_with_hidden_cards_is_legal() {
                     assert!(g.is_legal(&s, m), "{m:?}");
                 }
                 Step::Remove { .. } => panic!("no removals in Klondike"),
+                Step::DealSecondary { .. } => panic!("no secondary deals in Klondike"),
                 other => panic!("unexpected step {other:?}"),
             }
         }

@@ -749,6 +749,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         .is_some_and(|st| st.target_kind == PileKind::Foundation)
             }
             Action::Remove { .. } | Action::RemoveRange { .. } => false,
+            Action::DealSecondary { to, .. } => self.g.pile_kind(to) == PileKind::Foundation,
         }
     }
 
@@ -1070,7 +1071,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
                                 && tgr.empty_requires_same_index_non_empty.is_none()
                                 && tgr.empty_match_suit_of.is_none()
                                 && !tgr.requires_rank_on_prev
-                                && !tgr.match_longest_rank));
+                                && !tgr.match_longest_rank
+                                && !tgr.accept_first_round_only
+                                && tgr.min_accept_len.is_none()));
                     if !self.autoplay || count != 1 || (!tg.autoplay && !fast_found) {
                         continue;
                     }

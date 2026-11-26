@@ -1108,6 +1108,10 @@
           "description": "When the destination pile holds a single card, accept any single card regardless of `build` rules.",
           "type": "boolean"
         },
+        "accept_first_round_only": {
+          "description": "This group accepts cards only while `redeals_used == 0`.",
+          "type": "boolean"
+        },
         "accept_on_face_down": {
           "description": "A pile whose top card is face down takes any cards at all (Blind Patience).",
           "type": "boolean"
@@ -1445,6 +1449,15 @@
           "format": "uint8",
           "minimum": 0.0
         },
+        "min_accept_len": {
+          "description": "A pile in this group accepts cards only when it already holds at least `n` cards.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0.0
+        },
         "min_cards": {
           "description": "Fewest cards that must remain on the pile (cards at or below this depth cannot leave).",
           "type": [
@@ -1486,6 +1499,25 @@
             "string",
             "null"
           ]
+        },
+        "moves_when_group_cards_at_least": {
+          "description": "Cards in this group may only be moved out when the total number of cards across all piles of the named group is at least `n`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0.0
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2
         },
         "moves_when_same_index_empty": {
           "description": "Cards may leave pile `i` of this group only once pile `i` of the named group is empty.",
@@ -1674,6 +1706,17 @@
         "same_suit_group": {
           "description": "Every non-empty pile in this group must have the same suit on its bottom card as the others (Suit Elevens' reserves).",
           "type": "boolean"
+        },
+        "secondary_stock": {
+          "description": "For a single-pile source group: deals one card face up onto `to[0]` via a dedicated action.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SecondaryStock"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "suit": {
           "description": "Piles accept only cards of this suit.",
@@ -2902,6 +2945,33 @@
       },
       "additionalProperties": false
     },
+    "SecondaryStock": {
+      "description": "Secondary stock rule for a single-pile source group that deals one card face up onto `to[0]`.",
+      "type": "object",
+      "required": [
+        "to"
+      ],
+      "properties": {
+        "stay_unlocked_below": {
+          "description": "With `unlock_when_to_empty`: once this source pile holds fewer than `n` cards, allow dealing even when `to[0]` is non-empty.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "to": {
+          "description": "Target group whose first pile receives dealt cards.",
+          "type": "string"
+        },
+        "unlock_when_to_empty": {
+          "description": "Only allow dealing while `to[0]` is empty (unless `stay_unlocked_below` applies).",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "StockRules": {
       "description": "How the stock deals.",
       "type": "object",
@@ -3010,6 +3080,10 @@
           "description": "Deal only when the target pile is empty: each card must be played before the next is turned (Calculation, Sir Tommy).",
           "type": "boolean"
         },
+        "only_when_empty_first_round": {
+          "description": "In round 1 (`redeals_used == 0`), dealing requires `to` to be empty; in later rounds, normal stock dealing is allowed even when `to` is non-empty.",
+          "type": "boolean"
+        },
         "open_next_on_rank": {
           "description": "For a multi-pile target: deal one card at a time; if its rank equals this rank, deal it to the first empty target pile (falling back to the last non-empty pile, or the first pile if all are empty); otherwise deal it to the last non-empty target pile (or the first pile if all are empty).",
           "type": [
@@ -3051,6 +3125,13 @@
           "description": "When gathering a multi-pile target back into the stock on redeal, turn the gathered stock upside down, so the first card gathered is the first one dealt again.",
           "type": "boolean"
         },
+        "redeal_from_groups": {
+          "description": "Additional groups whose piles are swept (in reverse index order, top-to-bottom face-down) back into the stock on redeal after `to`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "redeal_gather_only": {
           "description": "On redeal only gather the target group back into the stock (nothing is dealt); the stock is played from its top (Puss in the Corner).",
           "type": "boolean"
@@ -3062,6 +3143,13 @@
         "redeal_shuffle": {
           "description": "When gathering a multi-pile target back into the stock on redeal, shuffle the gathered cards before dealing them out again.",
           "type": "boolean"
+        },
+        "redeal_switch_to_auto_refill": {
+          "description": "On the first redeal (`0 -> 1`), deal 1 face-up card to `to[0]` and 1 to each pile of the named group; thereafter manual deals are disabled and any emptied pile of `to[0]` or the named group automatically refills 1 face-up card from stock.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "redeals": {
           "description": "Times the waste may be turned back into the stock.",
@@ -3109,9 +3197,42 @@
           "format": "uint8",
           "minimum": 0.0
         },
+        "sweep_group_on_waste": {
+          "description": "For a waste-dealing stock: if `to[0]` is empty and stock non-empty, deals 1 to `to[0]`; otherwise sweeps `grp` in reverse pile order face-down to the bottom of stock, refills `grp` from `to[0]` then stock, and deals 1 to `to[0]` if stock remains.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sweep_to_discard_round1": {
+          "description": "Round 1 sweeps `to` face-down onto the named single-pile discard group before dealing 1 card to each pile of `to`; on redeal sweeps `to` to discard and turns discard back into stock; in round 2+ deals 1 card onto `to[0]` only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "to": {
           "description": "Group the stock deals to. If it is a waste or foundation, `count` cards go onto its first pile. Otherwise (tableau, reserve, cell), `count` rounds of one card go to each pile in turn while cards remain.",
           "type": "string"
+        },
+        "top_up_group_to": {
+          "description": "When dealing from a non-empty stock: if any pile in the named group has fewer than `n` cards, deal 1 face-up card at a time round-robin across short piles of that group until all have at least `n` cards or stock empties, instead of dealing to `to`.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0.0
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2
         },
         "unlimited_redeals": {
           "description": "The waste may be turned back any number of times (overrides `redeals`).",

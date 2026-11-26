@@ -4,8 +4,8 @@ use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
 use super::{
-    err, CompiledChooseBase, CompiledFromPileMap, Game, Group, PileRules, Redeal, Removal,
-    RulesError, Stock, Win,
+    err, CompiledChooseBase, CompiledFromPileMap, CompiledSecondaryStock, Game, Group, PileRules,
+    Redeal, Removal, RulesError, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -335,6 +335,11 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.deal_empty_first
             || sr.open_next_on_rank.is_some()
             || sr.fill_grid_holes_then_row
+            || !sr.redeal_from_groups.is_empty()
+            || sr.top_up_group_to.is_some()
+            || sr.redeal_switch_to_auto_refill.is_some()
+            || sr.sweep_to_discard_round1.is_some()
+            || sr.sweep_group_on_waste.is_some()
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
     // dealt, so no foundation play is free of consequences. A joker can stand on any card, so
@@ -354,6 +359,10 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.from_requires_left_empty
                 || !gr.push_off_to.is_empty()
                 || gr.fission_shift
+                || gr.secondary_stock.is_some()
+                || gr.moves_when_group_cards_at_least.is_some()
+                || gr.accept_first_round_only
+                || gr.min_accept_len.is_some()
         });
 
     let mut groups = Vec::new();
@@ -524,6 +533,39 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             .iter()
             .map(|n| find_group(rules, n))
             .collect::<Result<Vec<_>, _>>()?;
+        let secondary_stock = match &g.secondary_stock {
+            None => None,
+            Some(ss) => {
+                if g.count != 1 {
+                    return err(format!(
+                        "{:?}: secondary_stock requires a single-pile group",
+                        g.name
+                    ));
+                }
+                let to_gi = find_group(rules, &ss.to)?;
+                if to_gi as usize == gi {
+                    return err(format!(
+                        "{:?}: secondary_stock can't deal to itself",
+                        g.name
+                    ));
+                }
+                if matches!(rules.groups[to_gi as usize].kind, PileKind::Stock) {
+                    return err(format!(
+                        "{:?}: secondary_stock can't deal to the stock",
+                        g.name
+                    ));
+                }
+                Some(CompiledSecondaryStock {
+                    to: to_gi,
+                    unlock_when_to_empty: ss.unlock_when_to_empty,
+                    stay_unlocked_below: ss.stay_unlocked_below,
+                })
+            }
+        };
+        let moves_when_group_cards_at_least = match &g.moves_when_group_cards_at_least {
+            None => None,
+            Some((name, n)) => Some((find_group(rules, name)?, *n)),
+        };
         let mut grp = Group {
             name: g.name.clone(),
             kind: g.kind,
@@ -650,6 +692,10 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             grid_bottom_open: matches!(g.layout, Some(Layout::GridBottomOpen { .. })),
             push_off_to,
             fission_shift: g.fission_shift,
+            secondary_stock,
+            moves_when_group_cards_at_least,
+            accept_first_round_only: g.accept_first_round_only,
+            min_accept_len: g.min_accept_len,
         };
         grp.symmetric = g.layout.is_none()
             && g.piles.is_empty()
@@ -666,6 +712,41 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         pile_rules,
         start,
     })
+}
+
+fn add_hidden_scratch(
+    name: &str,
+    groups: &mut Vec<Group>,
+    pile_group: &mut Vec<u16>,
+    pile_rules: &mut Vec<PileRules>,
+    start: &mut u16,
+) -> Result<u16, RulesError> {
+    groups.push(Group::hidden_scratch(name, *start));
+    pile_rules.push(PileRules {
+        build: Build::default(),
+        empty: EmptyRule::None,
+        moves: MoveUnit::None,
+        max_cards: u16::MAX,
+        min_cards: 0,
+        max_accept: 0,
+        empty_max_accept: 0,
+        non_empty_max_accept: 0,
+        complete_runs: false,
+        autoplay: false,
+        competing_foundation: false,
+        sink: false,
+        admits: 0,
+        empty_suit: None,
+        fits: [0; FACES],
+        wild: false,
+        after_pile: None,
+    });
+    pile_group.push(groups.len() as u16 - 1);
+    *start = start
+        .checked_add(1)
+        .filter(|&n| n <= MAX_PILES)
+        .ok_or_else(|| RulesError(format!("too many piles (at most {MAX_PILES})")))?;
+    Ok(*start - 1)
 }
 
 fn compile_redeal(
@@ -721,36 +802,12 @@ fn compile_redeal(
         return err("redeal per_pile must be at least 1");
     }
     // A redeal gathers cards on a hidden scratch pile.
-    groups.push(Group::hidden_scratch("__gather", *start));
-    pile_rules.push(PileRules {
-        build: Build::default(),
-        empty: EmptyRule::None,
-        moves: MoveUnit::None,
-        max_cards: u16::MAX,
-        min_cards: 0,
-        max_accept: 0,
-        empty_max_accept: 0,
-        non_empty_max_accept: 0,
-        complete_runs: false,
-        autoplay: false,
-        competing_foundation: false,
-        sink: false,
-        admits: 0,
-        empty_suit: None,
-        fits: [0; FACES],
-        wild: false,
-        after_pile: None,
-    });
-    pile_group.push(groups.len() as u16 - 1);
-    *start = start
-        .checked_add(1)
-        .filter(|&n| n <= MAX_PILES)
-        .ok_or_else(|| RulesError(format!("too many piles (at most {MAX_PILES})")))?;
+    let gather = add_hidden_scratch("__gather", groups, pile_group, pile_rules, start)?;
     Ok(Some(Redeal {
         group: gi,
         times: if rd.unlimited { u32::MAX } else { rd.times },
         how: rd.how.clone(),
-        gather: *start - 1,
+        gather,
         refill,
     }))
 }
@@ -797,6 +854,7 @@ fn compile_covers(
 fn compile_stock(
     rules: &Rules,
     groups: &mut [Group],
+    sweep_scratch: Option<u16>,
 ) -> Result<(Option<Stock>, Option<u16>), RulesError> {
     let stock_groups: Vec<usize> = groups
         .iter()
@@ -890,14 +948,99 @@ fn compile_stock(
             if sr.fill_grid_holes_then_row && groups[target as usize].columns.is_none() {
                 return err("stock fill_grid_holes_then_row needs a grid target group");
             }
+            let mut redeal_from_groups = Vec::with_capacity(sr.redeal_from_groups.len());
+            for name in &sr.redeal_from_groups {
+                let gi = find_group(rules, name)?;
+                if groups[gi as usize].kind == PileKind::Stock {
+                    return err("stock redeal_from_groups can't include the stock");
+                }
+                if groups[gi as usize].kind == PileKind::Foundation {
+                    return err("stock redeal_from_groups can't include a foundation");
+                }
+                groups[gi as usize].symmetric = false;
+                groups[gi as usize].symmetric_when_no_stock = false;
+                groups[gi as usize].symmetric_when_no_redeal = false;
+                redeal_from_groups.push(gi);
+            }
+            let top_up_group_to = match &sr.top_up_group_to {
+                None => None,
+                Some((name, n)) => {
+                    let gi = find_group(rules, name)?;
+                    if groups[gi as usize].kind == PileKind::Stock {
+                        return err("stock top_up_group_to can't be the stock");
+                    }
+                    groups[gi as usize].symmetric = false;
+                    groups[gi as usize].symmetric_when_no_stock = false;
+                    groups[gi as usize].symmetric_when_no_redeal = false;
+                    Some((gi, *n))
+                }
+            };
+            let redeal_switch_to_auto_refill = match &sr.redeal_switch_to_auto_refill {
+                None => None,
+                Some(name) => {
+                    let gi = find_group(rules, name)?;
+                    if groups[gi as usize].kind == PileKind::Stock {
+                        return err("stock redeal_switch_to_auto_refill can't be the stock");
+                    }
+                    groups[gi as usize].symmetric = false;
+                    groups[gi as usize].symmetric_when_no_stock = false;
+                    groups[gi as usize].symmetric_when_no_redeal = false;
+                    Some(gi)
+                }
+            };
+            let sweep_to_discard_round1 = match &sr.sweep_to_discard_round1 {
+                None => None,
+                Some(name) => {
+                    let gi = find_group(rules, name)?;
+                    if groups[gi as usize].kind == PileKind::Stock {
+                        return err("stock sweep_to_discard_round1 can't be the stock");
+                    }
+                    if gi == target {
+                        return err(
+                            "stock sweep_to_discard_round1 discard can't be the target group",
+                        );
+                    }
+                    if groups[gi as usize].count != 1 {
+                        return err(
+                            "stock sweep_to_discard_round1 requires a single-pile discard group",
+                        );
+                    }
+                    groups[gi as usize].symmetric = false;
+                    groups[gi as usize].symmetric_when_no_stock = false;
+                    groups[gi as usize].symmetric_when_no_redeal = false;
+                    Some(gi)
+                }
+            };
+            let sweep_group_on_waste = match &sr.sweep_group_on_waste {
+                None => None,
+                Some(name) => {
+                    if tk != PileKind::Waste {
+                        return err("stock sweep_group_on_waste requires stock target to be waste");
+                    }
+                    let gi = find_group(rules, name)?;
+                    if groups[gi as usize].kind == PileKind::Stock || gi == target {
+                        return err("stock sweep_group_on_waste can't be the stock or waste");
+                    }
+                    groups[gi as usize].symmetric = false;
+                    groups[gi as usize].symmetric_when_no_stock = false;
+                    groups[gi as usize].symmetric_when_no_redeal = false;
+                    Some(gi)
+                }
+            };
             // A group that receives one card per pile from the stock isn't symmetric while the
             // stock can still deal: which pile gets which card depends on its position. Once the
             // stock is empty (and cannot redeal), the group becomes symmetric.
             if tk != PileKind::Waste && tk != PileKind::Foundation {
-                if groups[target as usize].symmetric && groups[target as usize].count > 1 {
-                    groups[target as usize].symmetric_when_no_stock = true;
+                if sweep_to_discard_round1.is_some() {
+                    groups[target as usize].symmetric = false;
+                    groups[target as usize].symmetric_when_no_stock = false;
+                    groups[target as usize].symmetric_when_no_redeal = false;
+                } else {
+                    if groups[target as usize].symmetric && groups[target as usize].count > 1 {
+                        groups[target as usize].symmetric_when_no_stock = true;
+                    }
+                    groups[target as usize].symmetric = false;
                 }
-                groups[target as usize].symmetric = false;
             }
             if let Some(ft) = final_to {
                 if groups[ft as usize].symmetric && groups[ft as usize].count > 1 {
@@ -947,6 +1090,13 @@ fn compile_stock(
                 skip_run_with_rank: sr.skip_run_with_rank,
                 open_next_on_rank: sr.open_next_on_rank,
                 fill_grid_holes_then_row: sr.fill_grid_holes_then_row,
+                redeal_from_groups,
+                only_when_empty_first_round: sr.only_when_empty_first_round,
+                top_up_group_to,
+                redeal_switch_to_auto_refill,
+                sweep_to_discard_round1,
+                sweep_group_on_waste,
+                sweep_scratch,
             };
             if s.redeals > 0 && s.target_kind == PileKind::Foundation {
                 return err("redeals can't gather from a foundation group");
@@ -1002,6 +1152,9 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
         }
         if let Some(m) = &groups[i].from_pile_map {
             mark(groups, m.group as usize, true);
+        }
+        if let Some(ss) = &groups[i].secondary_stock {
+            mark(groups, ss.to as usize, true);
         }
         for p in groups[i].piles() {
             if let Some((r, _)) = pile_rules[p as usize].after_pile {
@@ -1265,7 +1418,17 @@ fn can_compress_talon(
                 && !s.face_up
                 && s.open_next_on_rank.is_none()
                 && !s.fill_grid_holes_then_row
-                && !groups.iter().any(|g| g.depends_on_stock_empty()) =>
+                && !s.only_when_empty_first_round
+                && s.redeal_from_groups.is_empty()
+                && s.top_up_group_to.is_none()
+                && s.redeal_switch_to_auto_refill.is_none()
+                && s.sweep_to_discard_round1.is_none()
+                && s.sweep_group_on_waste.is_none()
+                && !groups.iter().any(|g| {
+                    g.depends_on_stock_empty()
+                        || g.secondary_stock.is_some()
+                        || g.accept_first_round_only
+                }) =>
         {
             let wg = &groups[s.target as usize];
             let sg = pile_group[s.pile as usize];
@@ -1301,6 +1464,21 @@ impl Game {
             &mut pile_rules,
             &mut start,
         )?;
+        let sweep_scratch = if rules
+            .stock
+            .as_ref()
+            .is_some_and(|s| s.sweep_group_on_waste.is_some())
+        {
+            Some(add_hidden_scratch(
+                "__sweep",
+                &mut groups,
+                &mut pile_group,
+                &mut pile_rules,
+                &mut start,
+            )?)
+        } else {
+            None
+        };
         let npiles = start as usize;
         for (gi, g) in rules.groups.iter().enumerate() {
             if let Some(name) = &g.replace_on_drop {
@@ -1309,7 +1487,7 @@ impl Game {
             }
         }
         let (covered_by, has_covers) = compile_covers(&rules, &groups, npiles)?;
-        let (stock, stock_pile) = compile_stock(&rules, &mut groups)?;
+        let (stock, stock_pile) = compile_stock(&rules, &mut groups, sweep_scratch)?;
         let mut is_refill_source = mark_positional_sources(&mut groups, &pile_rules);
         let removal = compile_removals(&rules, &mut groups, &mut is_refill_source)?;
         let win = compile_win(&rules, &groups, &pile_rules)?;
@@ -1356,8 +1534,11 @@ impl Game {
                 },
             }),
         };
-        let simple_settle =
-            !groups.iter().any(|g| g.needs_settle()) && !stock.as_ref().is_some_and(|st| st.auto);
+        let simple_settle = !groups.iter().any(|g| g.needs_settle())
+            && !stock
+                .as_ref()
+                .is_some_and(|st| st.auto || st.redeal_switch_to_auto_refill.is_some());
+        let any_secondary_stock = groups.iter().any(|g| g.secondary_stock.is_some());
         let copies = rules.pack.copies;
         let jokers = rules.pack.jokers;
         let mut game = Game {
@@ -1394,6 +1575,7 @@ impl Game {
             waste,
             choose_base,
             latch_group,
+            any_secondary_stock,
             hooks: None,
             score: None,
         };
@@ -1573,6 +1755,8 @@ impl Game {
                     && gr.empty_match_suit_of.is_none()
                     && !gr.match_longest_rank
                     && gr.max_same_rank.is_none()
+                    && gr.min_accept_len.is_none()
+                    && !gr.accept_first_round_only
                     && (pr.admits & all_real_in_pack) == all_real_in_pack
             })
             .collect();
@@ -1621,6 +1805,11 @@ impl Game {
                         && st.target_kind != PileKind::Waste
                         && st.target_kind != PileKind::Foundation)
                         || st.final_to == Some(gi as u16)
+                        || st.redeal_from_groups.contains(&(gi as u16))
+                        || st.top_up_group_to.is_some_and(|(t, _)| t as usize == gi)
+                        || st.redeal_switch_to_auto_refill == Some(gi as u16)
+                        || st.sweep_to_discard_round1 == Some(gi as u16)
+                        || st.sweep_group_on_waste == Some(gi as u16)
                 })
                 || gr.piles().any(|p| !self.covered_by[p as usize].is_empty())
             {
@@ -1661,13 +1850,16 @@ impl Game {
             && self.score.is_none()
             && self.removal.len() == 1
             && matches!(self.removal[0].kind, RemovalKind::LowerOfSuit)
-            && self
-                .stock
-                .as_ref()
-                .is_none_or(|st| !st.sensitive_to_empty_piles())
+            && self.stock.as_ref().is_none_or(|st| {
+                !st.sensitive_to_empty_piles() && st.redeal_from_groups.is_empty()
+            })
             && self.groups.iter().all(|gr| {
                 gr.kind == PileKind::Foundation
                     || (!gr.needs_settle()
+                        && gr.secondary_stock.is_none()
+                        && gr.moves_when_group_cards_at_least.is_none()
+                        && !gr.accept_first_round_only
+                        && gr.min_accept_len.is_none()
                         && gr
                             .piles()
                             .all(|p| self.pile_rules[p as usize].build.by == BuildBy::None))
