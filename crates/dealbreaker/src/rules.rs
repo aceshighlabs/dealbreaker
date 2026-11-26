@@ -796,6 +796,9 @@ pub struct GroupRules {
     /// game's seed). Needs a stock.
     #[serde(default, skip_serializing_if = "is_false")]
     pub joker_bomb: bool,
+    /// Cards are added only while the pile's total stays within a target (Ladybug's rows).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sum_limit: Option<SumLimit>,
     /// Fewest cards accepted in a single move onto a pile of this group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_accept: Option<u16>,
@@ -961,6 +964,40 @@ impl FromPileMap {
 
     pub fn except_ranks(mut self, ranks: &[u8]) -> Self {
         self.except_ranks = ranks.to_vec();
+        self
+    }
+}
+
+/// A limit on the total of a pile.
+///
+/// A card adds its `values` entry (ranks 1 to 13) to the pile's total. Cards of a `lift_rank`
+/// add nothing, but while the pile holds one, a total below `target` counts as `target`. A
+/// card may be added only if the total then stays at most `target`, and a pile that reaches
+/// `max_cards` must total exactly `target`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct SumLimit {
+    pub target: u16,
+    /// What each rank adds, from ace to king (13 entries).
+    pub values: Vec<u16>,
+    /// Ranks that lift a low total to the target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lift_ranks: Vec<u8>,
+}
+
+impl SumLimit {
+    pub fn new(target: u16, values: &[u16]) -> SumLimit {
+        SumLimit {
+            target,
+            values: values.to_vec(),
+            lift_ranks: Vec::new(),
+        }
+    }
+
+    pub fn lift_ranks(mut self, ranks: &[u8]) -> Self {
+        self.lift_ranks = ranks.to_vec();
         self
     }
 }
@@ -1237,6 +1274,7 @@ impl GroupRules {
             joker_only: false,
             accept_when_piles_full: None,
             joker_bomb: false,
+            sum_limit: None,
             min_accept: None,
             requires_same_index_groups_non_empty: Vec::new(),
             from_pile_sets: None,
@@ -1532,6 +1570,11 @@ impl GroupRules {
     /// Accept cards only while piles `piles` (all of them if empty) of `group` are full.
     pub fn accept_when_piles_full(mut self, group: &str, piles: &[u16]) -> Self {
         self.accept_when_piles_full = Some(PilesFull::new(group, piles));
+        self
+    }
+
+    pub fn sum_limit(mut self, s: SumLimit) -> Self {
+        self.sum_limit = Some(s);
         self
     }
 

@@ -1279,6 +1279,12 @@ impl Game {
         if tg.min_accept_len.is_some_and(|n| dst.len() < n as usize) {
             return false;
         }
+        if let Some(sl) = &tg.sum_limit {
+            let src = &s.piles[from as usize];
+            if n > src.len() || !sum_within(sl, dst, &src[src.len() - n..], tr.max_cards) {
+                return false;
+            }
+        }
         if self.can_swap(s, from, to) {
             return n == 1 && self.available(s, to);
         }
@@ -2842,6 +2848,27 @@ impl Game {
     }
 }
 
+/// Would a pile holding `have` stay within `sl` after `add` is put on it?
+fn sum_within(sl: &SumLimit, have: &[Card], add: &[Card], max_cards: u16) -> bool {
+    let mut total = 0u16;
+    let mut lifted = false;
+    for c in have.iter().chain(add) {
+        if c.is_joker() {
+            return false;
+        }
+        let r = c.rank();
+        if sl.lift_ranks.contains(&r) {
+            lifted = true;
+        } else {
+            total += sl.values[r as usize - 1];
+        }
+    }
+    if lifted && total < sl.target {
+        total = sl.target;
+    }
+    total <= sl.target && (have.len() + add.len() < max_cards as usize || total == sl.target)
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum RunFilter {
     Any,
@@ -2887,5 +2914,35 @@ fn removal_action(rule: usize, piles: &[u16]) -> Action {
         rule: rule as u8,
         n: v.len() as u8,
         piles: a,
+    }
+}
+
+#[cfg(test)]
+mod sum_tests {
+    use super::*;
+
+    fn c(s: &str) -> Card {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn totals_cap_lift_and_complete() {
+        let sl = SumLimit::new(10, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0]).lift_ranks(&[10]);
+        // 5 + 4 + 1 is fine, and a fourth card must finish the total.
+        assert!(sum_within(&sl, &[c("5S"), c("4H")], &[c("AS")], 4));
+        assert!(!sum_within(
+            &sl,
+            &[c("5S"), c("4H"), c("AS")],
+            &[c("2S")],
+            4
+        ));
+        assert!(sum_within(&sl, &[c("5S"), c("4H"), c("AS")], &[c("QS")], 4));
+        // Over the target.
+        assert!(!sum_within(&sl, &[c("9S")], &[c("2H")], 4));
+        // A ten lifts a low total to ten, as long as the pips themselves stay within it.
+        assert!(sum_within(&sl, &[c("3S")], &[c("10H")], 4));
+        assert!(sum_within(&sl, &[c("3S"), c("10H")], &[c("AS")], 4));
+        assert!(!sum_within(&sl, &[c("3S"), c("10H")], &[c("9S")], 4));
+        assert!(sum_within(&sl, &[c("3S"), c("10H")], &[c("KS")], 4));
     }
 }

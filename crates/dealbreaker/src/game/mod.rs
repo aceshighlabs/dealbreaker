@@ -309,6 +309,7 @@ pub(crate) struct Group {
     /// Accept only while these piles (group, indices; empty = all) are full.
     pub accept_when_piles_full: Option<(u16, Vec<u16>)>,
     pub joker_bomb: bool,
+    pub sum_limit: Option<crate::rules::SumLimit>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -591,6 +592,7 @@ impl Group {
             accept_first_round_only: false,
             accept_when_piles_full: None,
             joker_bomb: false,
+            sum_limit: None,
             min_accept_len: None,
         }
     }

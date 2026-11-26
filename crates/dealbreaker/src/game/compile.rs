@@ -624,6 +624,14 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some((fg, pf.piles.clone()))
             }
         };
+        if let Some(sl) = &g.sum_limit {
+            if sl.values.len() != 13 || sl.lift_ranks.iter().any(|r| !(1..=13).contains(r)) {
+                return err(format!(
+                    "{:?}: sum_limit needs 13 values and lift ranks 1..=13",
+                    g.name
+                ));
+            }
+        }
         if g.joker_bomb && rules.stock.is_none() {
             return err(format!("{:?}: joker_bomb needs a stock", g.name));
         }
@@ -820,6 +828,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             accept_first_round_only: g.accept_first_round_only,
             accept_when_piles_full,
             joker_bomb: g.joker_bomb,
+            sum_limit: g.sum_limit.clone(),
             min_accept_len: g.min_accept_len,
         };
         grp.symmetric = g.layout.is_none()

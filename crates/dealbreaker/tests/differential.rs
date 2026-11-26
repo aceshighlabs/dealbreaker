@@ -5118,3 +5118,220 @@ fn declared_rank_capped() {
 fn declared_rank_unlimited() {
     check(mini_declared_rank(false), 0..40);
 }
+
+// ----- Counters of deals, with gated foundation play and gated refills ------------------------
+
+fn counter_ge(slot: u8, value: i16) -> AuxCond {
+    AuxCond::Counter {
+        slot,
+        cmp: AuxCmp::Ge,
+        value,
+    }
+}
+
+fn not(c: AuxCond) -> AuxCond {
+    AuxCond::Not(Box::new(c))
+}
+
+/// Deals made while a reserve is empty are counted; after three such, the stock waits until
+/// every reserve is filled, and a deal with all reserves full clears the count. Tableau cards
+/// reach the foundations only while some reserve is empty.
+fn mini_deal_counter() -> Rules {
+    let mut r = Rules::new(
+        "mini deal counter",
+        small(1..=4, &Suit::ALL, 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            GroupRules::new("reserve", PileKind::Reserve, 2),
+            GroupRules::new("foundation", PileKind::Foundation, 4)
+                .accepts_from(&["tableau", "waste", "reserve"]),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .accepts_from(&["tableau", "waste"]),
+        ],
+        vec![
+            DealStep::to("reserve").each(1),
+            DealStep::to("tableau").each(2),
+            DealStep::to("waste").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.stock = Some(StockRules::to("waste"));
+    let any_empty = || AuxCond::AnyEmpty {
+        group: "reserve".into(),
+    };
+    r.aux = Some(
+        AuxRules::new([0, 0])
+            .update(
+                AuxEvent::Deal,
+                Some(any_empty()),
+                0,
+                AuxOp::Add {
+                    by: 1,
+                    modulo: None,
+                    floor: None,
+                },
+            )
+            .update(AuxEvent::Deal, Some(not(any_empty())), 0, AuxOp::Set(0))
+            .gate(
+                AuxEvent::Deal,
+                not(AuxCond::All(vec![counter_ge(0, 3), any_empty()])),
+            )
+            .gate(
+                AuxEvent::Transfer {
+                    from: Some("tableau".into()),
+                    to: Some("foundation".into()),
+                },
+                any_empty(),
+            ),
+    );
+    r
+}
+
+#[test]
+fn deal_counter_gates() {
+    check(mini_deal_counter(), 0..40);
+}
+
+/// The stock is also its own waste: its top card is played straight onto the (reserve-like)
+/// tableau piles, which take cards only from it. Each such play counts, round three; tableau
+/// cards go to the foundations only while the count is 0 or less, or once the stock is out.
+/// Emptied tableau piles refill from the stock only before the first play.
+fn mini_open_stock() -> Rules {
+    let mut r = Rules::new(
+        "mini open stock",
+        small(1..=4, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1).moves(MoveUnit::Top),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1)),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Any, Dir::Any)
+                .accepts_from(&["stock"])
+                .refill_from(&["stock"]),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest(),
+        ],
+    );
+    r.aux = Some(
+        AuxRules::new([-1, 0])
+            .update(
+                AuxEvent::Transfer {
+                    from: Some("stock".into()),
+                    to: Some("tableau".into()),
+                },
+                None,
+                0,
+                AuxOp::Add {
+                    by: 1,
+                    modulo: Some(3),
+                    floor: Some(0),
+                },
+            )
+            .gate(
+                AuxEvent::Transfer {
+                    from: Some("tableau".into()),
+                    to: Some("foundation".into()),
+                },
+                AuxCond::Any(vec![
+                    AuxCond::Counter {
+                        slot: 0,
+                        cmp: AuxCmp::Le,
+                        value: 0,
+                    },
+                    not(AuxCond::AnyNonEmpty {
+                        group: "stock".into(),
+                    }),
+                ]),
+            )
+            .gate(
+                AuxEvent::Refill {
+                    group: Some("tableau".into()),
+                },
+                AuxCond::Counter {
+                    slot: 0,
+                    cmp: AuxCmp::Eq,
+                    value: -1,
+                },
+            ),
+    );
+    r
+}
+
+#[test]
+fn open_stock_counter() {
+    check(mini_open_stock(), 0..40);
+}
+
+// ----- Capped-total piles with a play-between-deals rule ---------------------------------------
+
+/// Rows take up to four cards totalling exactly ten (pips count as themselves, jacks as nothing,
+/// a ten lifts a low total to ten), cards leaving none; the stock deals two at a time, over and
+/// over, but only once a card has been played from the waste since the last deal.
+fn mini_ten_rows() -> Rules {
+    let mut r = Rules::new(
+        "mini ten rows",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 10, 11]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Any, Dir::Any)
+                .moves(MoveUnit::None)
+                .max_cards(4)
+                .max_accept(1)
+                .accepts_from(&["waste"])
+                .sum_limit(
+                    SumLimit::new(10, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0, 0]).lift_ranks(&[10]),
+                ),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("waste").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.win = WinRule::AllFull {
+        group: "tableau".into(),
+    };
+    let mut st = StockRules::to("waste");
+    st.count = 2;
+    st.unlimited_redeals = true;
+    r.stock = Some(st);
+    r.aux = Some(
+        AuxRules::new([0, 0])
+            .update(AuxEvent::Deal, None, 0, AuxOp::Set(0))
+            .update(
+                AuxEvent::Transfer {
+                    from: Some("waste".into()),
+                    to: Some("tableau".into()),
+                },
+                None,
+                0,
+                AuxOp::Set(1),
+            )
+            .gate(
+                AuxEvent::Deal,
+                not(AuxCond::All(vec![
+                    AuxCond::Counter {
+                        slot: 0,
+                        cmp: AuxCmp::Eq,
+                        value: 0,
+                    },
+                    AuxCond::AnyNonEmpty {
+                        group: "waste".into(),
+                    },
+                ])),
+            ),
+    );
+    r
+}
+
+#[test]
+fn ten_rows_sum_limit() {
+    check(mini_ten_rows(), 0..40);
+}

@@ -2321,6 +2321,17 @@
             }
           ]
         },
+        "sum_limit": {
+          "description": "Cards are added only while the pile's total stays within a target (Ladybug's rows).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SumLimit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "supermove_complete_run": {
           "description": "With `moves: supermove`, also allow moving a complete suit-length built run regardless of empty cells and columns.",
           "type": "boolean"
@@ -3891,6 +3902,40 @@
         "hearts",
         "spades"
       ]
+    },
+    "SumLimit": {
+      "description": "A limit on the total of a pile.\n\nA card adds its `values` entry (ranks 1 to 13) to the pile's total. Cards of a `lift_rank` add nothing, but while the pile holds one, a total below `target` counts as `target`. A card may be added only if the total then stays at most `target`, and a pile that reaches `max_cards` must total exactly `target`.",
+      "type": "object",
+      "required": [
+        "target",
+        "values"
+      ],
+      "properties": {
+        "lift_ranks": {
+          "description": "Ranks that lift a low total to the target.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "target": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "values": {
+          "description": "What each rank adds, from ace to king (13 entries).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0.0
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "SwapBases": {
       "description": "When two piles in the same group may swap their contents on a move from one to the other.",
