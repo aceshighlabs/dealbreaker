@@ -59,6 +59,8 @@ pub enum Action {
     RemoveRange { rule: u8, start: u16, len: u16 },
     /// Deal one card face up from a secondary stock pile `from` onto `to`.
     DealSecondary { from: u16, to: u16 },
+    /// Move the second card from the top of `from` onto `to`, leaving the top card.
+    Extract { from: u16, to: u16 },
 }
 
 /// A move as the solver plays it: `talon` stock deals (or redeals) first, then the action.
@@ -803,6 +805,8 @@ pub struct Game {
     pub(crate) aux: Option<counters::CompiledAux>,
     /// Starting values of the counters.
     pub(crate) aux_initial: [i16; 2],
+    /// Source group and destination groups (in order) of the second-card draw.
+    pub(crate) extract: Option<(u16, Vec<u16>)>,
 }
 
 impl Game {
@@ -913,6 +917,10 @@ impl Game {
                     from: self.pile_ref(from),
                     to: self.pile_ref(to),
                 }),
+                Action::Extract { from, to } => out.push(Step::Extract {
+                    from: self.pile_ref(from),
+                    to: self.pile_ref(to),
+                }),
             }
             self.apply(&mut s, Move::new(mv.action), &mut j);
             j.clear();
@@ -946,6 +954,10 @@ impl Game {
                 count: *count,
             }),
             Step::DealSecondary { from, to } => Move::new(Action::DealSecondary {
+                from: idx(from)?,
+                to: idx(to)?,
+            }),
+            Step::Extract { from, to } => Move::new(Action::Extract {
                 from: idx(from)?,
                 to: idx(to)?,
             }),
@@ -1082,6 +1094,8 @@ pub enum Step {
     Remove { piles: Vec<PileRef> },
     /// Deal one card from a secondary stock `from` onto `to`.
     DealSecondary { from: PileRef, to: PileRef },
+    /// Take the second card from the top of `from` and put it on `to`, leaving the top card.
+    Extract { from: PileRef, to: PileRef },
 }
 
 impl fmt::Display for Step {
@@ -1096,6 +1110,7 @@ impl fmt::Display for Step {
                 write!(f, "remove {}", names.join(" + "))
             }
             Step::DealSecondary { from, to } => write!(f, "deal {from} -> {to}"),
+            Step::Extract { from, to } => write!(f, "{from} (second card) -> {to}"),
         }
     }
 }

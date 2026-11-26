@@ -5335,3 +5335,143 @@ fn mini_ten_rows() -> Rules {
 fn ten_rows_sum_limit() {
     check(mini_ten_rows(), 0..40);
 }
+
+// ----- Remembering the pile a card came from ---------------------------------------------------
+
+/// Covered piles play onto a wrapping up-or-down foundation that the stock also deals to. A
+/// card may not follow one taken from a pile sharing a wall (a set of piles) with it, until the
+/// stock next deals.
+fn mini_walls() -> Rules {
+    let mut r = Rules::new(
+        "mini walls",
+        small(1..=5, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 1)
+                .build_rule(Build::new(BuildBy::Any, Dir::Either).wrap())
+                .empty(EmptyRule::Any)
+                .accepts_from(&["tableau"]),
+            GroupRules::new("tableau", PileKind::Tableau, 5)
+                .empty(EmptyRule::None)
+                .layout(Layout::Covers {
+                    covered_by: vec![vec![3], vec![3, 4], vec![4], vec![], vec![]],
+                }),
+        ],
+        vec![
+            DealStep::to("foundation").each(1),
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.win = WinRule::Empty(vec!["tableau".into()]);
+    r.stock = Some(StockRules::to("foundation"));
+    r.aux = Some(
+        AuxRules::new([-1, 0])
+            .update(AuxEvent::Deal, None, 0, AuxOp::Set(-1))
+            .update(
+                AuxEvent::Transfer {
+                    from: Some("tableau".into()),
+                    to: Some("foundation".into()),
+                },
+                None,
+                0,
+                AuxOp::SourcePile,
+            )
+            .gate(
+                AuxEvent::Transfer {
+                    from: Some("tableau".into()),
+                    to: Some("foundation".into()),
+                },
+                not(AuxCond::SharesSetWithSource {
+                    slot: 0,
+                    sets: vec![vec![0, 1, 3], vec![1, 2, 4]],
+                }),
+            ),
+    );
+    r
+}
+
+#[test]
+fn walls_remember_source_pile() {
+    check(mini_walls(), 0..40);
+}
+
+// ----- A once-only draw of the second card ------------------------------------------------------
+
+/// La Belle Lucie where, once per game, the second card of a pile may be drawn out onto the
+/// first foundation or pile that takes it.
+#[test]
+fn extract_second_once() {
+    let mut r = mini_lucie();
+    r.name += ", draw once";
+    r.extract_second = Some(ExtractSecond::new("tableau", &["foundation", "tableau"]));
+    r.aux = Some(
+        AuxRules::new([0, 0])
+            .update(AuxEvent::Extract, None, 0, AuxOp::Set(1))
+            .gate(
+                AuxEvent::Extract,
+                AuxCond::Counter {
+                    slot: 0,
+                    cmp: AuxCmp::Eq,
+                    value: 0,
+                },
+            ),
+    );
+    check(r, 0..40);
+}
+
+/// The same with no limit.
+#[test]
+fn extract_second_unlimited() {
+    let mut r = mini_lucie();
+    r.name += ", draw any time";
+    r.extract_second = Some(ExtractSecond::new("tableau", &["tableau", "foundation"]));
+    check(r, 0..40);
+}
+
+#[test]
+fn extract_second_leaves_top_and_is_once() {
+    let mut r = mini_lucie();
+    r.extract_second = Some(ExtractSecond::new("tableau", &["tableau", "foundation"]));
+    r.aux = Some(
+        AuxRules::new([0, 0])
+            .update(AuxEvent::Extract, None, 0, AuxOp::Set(1))
+            .gate(
+                AuxEvent::Extract,
+                AuxCond::Counter {
+                    slot: 0,
+                    cmp: AuxCmp::Eq,
+                    value: 0,
+                },
+            ),
+    );
+    let g = Game::new(r).unwrap();
+    let mut seen = false;
+    for seed in 0..40 {
+        let mut s = g.deal(seed);
+        let Some(mv) = g
+            .legal_moves(&s)
+            .into_iter()
+            .find(|m| matches!(m.action, Action::Extract { .. }))
+        else {
+            continue;
+        };
+        let Action::Extract { from, to } = mv.action else {
+            unreachable!()
+        };
+        let pile = s.piles[from as usize].clone();
+        let (second, top) = (pile[pile.len() - 2], pile[pile.len() - 1]);
+        let before = s.piles[to as usize].len();
+        g.play(&mut s, mv).unwrap();
+        assert_eq!(s.piles[from as usize].last(), Some(&top));
+        assert_eq!(s.piles[from as usize].len(), pile.len() - 1);
+        assert_eq!(s.piles[to as usize].len(), before + 1);
+        assert_eq!(s.piles[to as usize].last(), Some(&second));
+        assert!(g
+            .legal_moves(&s)
+            .iter()
+            .all(|m| !matches!(m.action, Action::Extract { .. })));
+        seen = true;
+    }
+    assert!(seen);
+}

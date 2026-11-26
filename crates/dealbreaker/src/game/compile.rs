@@ -380,6 +380,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
     // with jokers about no card is ever done with.
     let autoplay_globally_allowed = rules.safe_autoplay
         && rules.aux.is_none()
+        && rules.extract_second.is_none()
         && rules.redeal.is_none()
         && !stock_redeals_non_waste
         && !stock_sensitive_to_empty
@@ -1771,6 +1772,26 @@ impl Game {
                 },
             }),
         };
+        let extract = match &rules.extract_second {
+            None => None,
+            Some(ex) => {
+                let from = find_group(&rules, &ex.from)?;
+                let mut to = Vec::new();
+                for n in &ex.to {
+                    to.push(find_group(&rules, n)?);
+                }
+                if to.is_empty() {
+                    return err("extract_second needs destination groups");
+                }
+                for &gi in to.iter().chain([&from]) {
+                    let g = &mut groups[gi as usize];
+                    g.symmetric = false;
+                    g.symmetric_when_no_stock = false;
+                    g.symmetric_when_no_redeal = false;
+                }
+                Some((from, to))
+            }
+        };
         let aux = super::counters::compile_aux(&rules)?;
         let aux_initial = rules.aux.as_ref().map_or([0, 0], |a| a.initial);
         if aux.as_ref().is_some_and(|a| a.positional) {
@@ -1780,7 +1801,7 @@ impl Game {
                 g.symmetric_when_no_redeal = false;
             }
         }
-        let compress_talon = compress_talon && aux.is_none();
+        let compress_talon = compress_talon && aux.is_none() && extract.is_none();
         let simple_settle = !groups.iter().any(|g| g.needs_settle())
             && !stock
                 .as_ref()
@@ -1827,6 +1848,7 @@ impl Game {
             score: None,
             aux,
             aux_initial,
+            extract,
         };
         game.score = game.compile_score()?;
         if let Some(sc) = &game.score {

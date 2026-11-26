@@ -65,6 +65,17 @@
         "$ref": "#/definitions/CardRef"
       }
     },
+    "extract_second": {
+      "description": "A move that takes the second card from the top of a pile (see [`ExtractSecond`]).",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ExtractSecond"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "groups": {
       "description": "The piles on the table, in groups of identical piles.",
       "type": "array",
@@ -427,6 +438,13 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "The second card of a pile is drawn out ([`Rules::extract_second`]).",
+          "type": "string",
+          "enum": [
+            "extract"
+          ]
         }
       ]
     },
@@ -1473,6 +1491,26 @@
           "additionalProperties": false
         }
       ]
+    },
+    "ExtractSecond": {
+      "description": "A move that draws out the second card of a pile, leaving the top card where it is.\n\nA pile of group `from` with at least two cards may send its second card to the first pile that accepts it, trying the groups of `to` in order (piles in order within a group, never the pile itself). Limit how often with [`AuxEvent::Extract`] gates and updates. Piles are not symmetric, since which pile is first matters.",
+      "type": "object",
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
     },
     "FirstRoundBan": {
       "description": "Cards from some piles of a group may not go to some piles of this group until the stock or redeal has been used once (St. Helena's foundations).",

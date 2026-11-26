@@ -106,6 +106,29 @@
           ]
         }
       }
+    },
+    {
+      "description": "Take the second card from the top of `from` and put it on `to`, leaving the top card.",
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "type"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/definitions/PileRef"
+        },
+        "to": {
+          "$ref": "#/definitions/PileRef"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "extract"
+          ]
+        }
+      }
     }
   ],
   "definitions": {

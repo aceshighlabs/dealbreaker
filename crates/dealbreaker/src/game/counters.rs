@@ -10,6 +10,7 @@ pub(crate) enum CEvent {
     Deal,
     Transfer { from: Option<u16>, to: Option<u16> },
     Refill { group: Option<u16> },
+    Extract,
 }
 
 #[derive(Clone, Debug)]
@@ -38,6 +39,7 @@ pub(crate) enum AuxCtx {
     Deal,
     Transfer { from: u16, to: u16, n: usize },
     Refill { group: u16 },
+    Extract,
 }
 
 fn cmp(c: AuxCmp, a: i16, b: i16) -> bool {
@@ -69,6 +71,7 @@ fn compile_event(rules: &Rules, e: &AuxEvent) -> Result<CEvent, RulesError> {
             from: opt(from)?,
             to: opt(to)?,
         },
+        AuxEvent::Extract => CEvent::Extract,
         AuxEvent::Refill { group } => CEvent::Refill { group: opt(group)? },
         #[allow(unreachable_patterns)]
         _ => return err("aux: unsupported event"),
@@ -202,6 +205,7 @@ impl CEvent {
             (CEvent::Refill { group }, AuxCtx::Refill { group: gi }) => {
                 group.is_none_or(|x| x == gi)
             }
+            (CEvent::Extract, AuxCtx::Extract) => true,
             _ => false,
         }
     }

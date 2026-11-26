@@ -2079,6 +2079,21 @@ impl Game {
                 let touched: Vec<u16> = (start..start + len).collect();
                 self.settle_with(s, j, &touched);
             }
+            Action::Extract { from, to } => {
+                self.aux_update(s, j, AuxCtx::Extract);
+                let n = s.piles[from as usize].len() as u16;
+                self.push(
+                    s,
+                    j,
+                    Op::Swap {
+                        pile: from,
+                        i: n - 2,
+                        j: n - 1,
+                    },
+                );
+                self.push(s, j, Op::Shift { from, to, count: 1 });
+                self.settle_with(s, j, &[from]);
+            }
             Action::DealSecondary { from, to } => {
                 self.deal_from_stock(s, j, from, to, 1);
                 self.settle_with(s, j, &[from]);

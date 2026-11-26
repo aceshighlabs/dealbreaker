@@ -116,6 +116,9 @@ pub struct Rules {
     /// (see [`AuxRules`]). Games that use them are never auto-played or talon-compressed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aux: Option<AuxRules>,
+    /// A move that takes the second card from the top of a pile (see [`ExtractSecond`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract_second: Option<ExtractSecond>,
 }
 
 /// A card named by suit and rank.
@@ -233,6 +236,7 @@ impl Rules {
             separate_decks: false,
             deck_last: Vec::new(),
             aux: None,
+            extract_second: None,
         }
     }
 }
@@ -2829,6 +2833,30 @@ pub struct PokerPoints {
 }
 
 #[cfg(feature = "json")]
+/// A move that draws out the second card of a pile, leaving the top card where it is.
+///
+/// A pile of group `from` with at least two cards may send its second card to the first pile
+/// that accepts it, trying the groups of `to` in order (piles in order within a group, never
+/// the pile itself). Limit how often with [`AuxEvent::Extract`] gates and updates. Piles are
+/// not symmetric, since which pile is first matters.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ExtractSecond {
+    pub from: String,
+    pub to: Vec<String>,
+}
+
+impl ExtractSecond {
+    pub fn new(from: &str, to: &[&str]) -> ExtractSecond {
+        ExtractSecond {
+            from: from.to_string(),
+            to: to.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+}
+
 /// Counter rules: two small signed counters kept with the position.
 ///
 /// `updates` change a counter when an event happens (a stock deal, a move between two groups);
@@ -2925,6 +2953,8 @@ pub enum AuxEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<String>,
     },
+    /// The second card of a pile is drawn out ([`Rules::extract_second`]).
+    Extract,
 }
 
 /// How a counter changes.

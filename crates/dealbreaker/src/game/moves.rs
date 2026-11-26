@@ -1958,6 +1958,9 @@ impl Game {
                 if self.any_secondary_stock {
                     self.gen_secondary_deals(s, only, out);
                 }
+                if self.extract.is_some() {
+                    self.gen_extracts(s, only, out);
+                }
                 return;
             }
         }
@@ -2199,6 +2202,9 @@ impl Game {
         if self.any_secondary_stock {
             self.gen_secondary_deals(s, only, out);
         }
+        if self.extract.is_some() {
+            self.gen_extracts(s, only, out);
+        }
     }
 
     /// Can secondary stock group `gi` deal one card onto its target's first pile?
@@ -2224,6 +2230,35 @@ impl Game {
             s.piles[to].is_empty() || ss.stay_unlocked_below.is_some_and(|n| src_len < n as usize)
         } else {
             true
+        }
+    }
+
+    /// The second-card draws: each pile of the source group sends it to the first pile that
+    /// accepts it (as it would be, once the top card is out of the way).
+    fn gen_extracts(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
+        let Some((fg, to_groups)) = &self.extract else {
+            return;
+        };
+        if !self.aux_allows(s, AuxCtx::Extract) {
+            return;
+        }
+        for from in self.groups[*fg as usize].piles() {
+            if only.is_some_and(|o| o != from) {
+                continue;
+            }
+            let pile = &s.piles[from as usize];
+            if pile.len() < 2 || !pile[pile.len() - 2].is_face_up() || !self.available(s, from) {
+                continue;
+            }
+            let mut tmp = s.clone();
+            tmp.piles[from as usize].pop();
+            let found = to_groups
+                .iter()
+                .flat_map(|&gi| self.groups[gi as usize].piles())
+                .find(|&t| t != from && self.can_place(&tmp, from, t, 1));
+            if let Some(to) = found {
+                out.push(Move::new(Action::Extract { from, to }));
+            }
         }
     }
 
@@ -2844,6 +2879,9 @@ impl Game {
         self.gen_removals(s, None, out);
         if self.any_secondary_stock {
             self.gen_secondary_deals(s, None, out);
+        }
+        if self.extract.is_some() {
+            self.gen_extracts(s, None, out);
         }
     }
 }

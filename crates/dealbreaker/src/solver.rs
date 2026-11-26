@@ -749,7 +749,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         .is_some_and(|st| st.target_kind == PileKind::Foundation)
             }
             Action::Remove { .. } | Action::RemoveRange { .. } => false,
-            Action::DealSecondary { to, .. } => self.g.pile_kind(to) == PileKind::Foundation,
+            Action::DealSecondary { to, .. } | Action::Extract { to, .. } => {
+                self.g.pile_kind(to) == PileKind::Foundation
+            }
         }
     }
 
