@@ -49,6 +49,8 @@ pub struct State {
 pub enum Action {
     /// Move the top `count` cards of `from` onto `to`, keeping their order.
     Transfer { from: u16, to: u16, count: u16 },
+    /// Move the single card at position `index` of `from` (0 = bottom) onto `to`.
+    Pick { from: u16, to: u16, index: u16 },
     /// Deal from the stock, or turn the waste back over if the stock is empty.
     Deal,
     /// Remove the top cards of some piles together, to the rule's discard pile.
@@ -85,6 +87,8 @@ impl Move {
 pub(crate) enum Op {
     /// Move `count` cards as a block.
     Shift { from: u16, to: u16, count: u16 },
+    /// Take the card at `index` out of `from` and put it on `to`.
+    Pick { from: u16, to: u16, index: u16 },
     /// Move `count` cards one at a time (reversing them), turning each face up or down.
     Turn {
         from: u16,
@@ -313,6 +317,90 @@ pub(crate) struct Group {
     pub joker_bomb: bool,
     pub sum_limit: Option<crate::rules::SumLimit>,
     pub refill_divert_ranks: Vec<u8>,
+    pub refill_group_on_leave: Option<CompiledLeaveRefill>,
+    pub staging: Option<CompiledStaging>,
+    pub pair_flush: Vec<CompiledPairFlush>,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct CompiledLeaveRefill {
+    pub group: u16,
+    pub reshuffle_from: Option<u16>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledStaging {
+    pub to: u16,
+    pub court_from: u8,
+    pub pip_sum: u16,
+    pub pip_courts: u8,
+    /// Sorted.
+    pub court_set: Vec<u8>,
+    pub distinct_ranks: bool,
+    pub max_courts: Option<u8>,
+    pub cap_pip_sum: bool,
+    pub exact_at_pips: Option<u8>,
+}
+
+impl CompiledStaging {
+    fn pips(&self, rank: u8) -> Option<u16> {
+        (rank < self.court_from).then_some(u16::from(rank))
+    }
+
+    /// May `card` be added to a staging pile holding `pile`?
+    pub(crate) fn accepts(&self, pile: &[Card], card: Card) -> bool {
+        if self.distinct_ranks && pile.iter().any(|c| c.rank() == card.rank()) {
+            return false;
+        }
+        match self.pips(card.rank()) {
+            None => {
+                let courts = pile
+                    .iter()
+                    .filter(|c| self.pips(c.rank()).is_none())
+                    .count();
+                self.max_courts.is_none_or(|m| courts < m as usize)
+            }
+            Some(p) => {
+                let (sum, n) = pile
+                    .iter()
+                    .filter_map(|c| self.pips(c.rank()))
+                    .fold((p, 1usize), |(s, n), q| (s + q, n + 1));
+                (!self.cap_pip_sum || sum <= self.pip_sum)
+                    && self
+                        .exact_at_pips
+                        .is_none_or(|k| n != k as usize || sum == self.pip_sum)
+            }
+        }
+    }
+
+    /// Does the pile `pile` clear?
+    pub(crate) fn clears(&self, pile: &[Card]) -> bool {
+        if pile.is_empty() {
+            return false;
+        }
+        if !self.court_set.is_empty() {
+            let mut ranks: Vec<u8> = pile.iter().map(|c| c.rank()).collect();
+            ranks.sort_unstable();
+            if ranks == self.court_set {
+                return true;
+            }
+        }
+        let courts = pile
+            .iter()
+            .filter(|c| self.pips(c.rank()).is_none())
+            .count();
+        let sum: u16 = pile.iter().filter_map(|c| self.pips(c.rank())).sum();
+        courts == self.pip_courts as usize && sum == self.pip_sum
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledPairFlush {
+    pub bottom_ranks: Vec<u8>,
+    pub to: u16,
+    /// Index within the destination group for each suit (indexed by `Suit as usize`).
+    pub suit_pos: [u8; 4],
+    pub first: Option<u8>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -491,6 +579,8 @@ impl Group {
             || self.flip_when_dealt_out
             || self.fission_shift
             || self.flush_at_len.is_some()
+            || !self.pair_flush.is_empty()
+            || self.staging.is_some()
     }
 
     /// Internal single-pile scratch group (used for redeal gathering).
@@ -598,6 +688,9 @@ impl Group {
             sum_limit: None,
             refill_divert_ranks: Vec::new(),
             min_accept_len: None,
+            refill_group_on_leave: None,
+            staging: None,
+            pair_flush: Vec::new(),
         }
     }
 }
@@ -643,6 +736,8 @@ pub(crate) struct Stock {
     pub redeal_redistribute_reverse: bool,
     pub skip_when_same_index_full: Option<u16>,
     pub redeal_from_groups: Vec<u16>,
+    pub redeal_waste_onto_group: bool,
+    pub bookend: Option<u16>,
     pub only_when_empty_first_round: bool,
     pub top_up_group_to: Option<(u16, u16)>,
     pub redeal_switch_to_auto_refill: Option<u16>,
@@ -695,6 +790,8 @@ impl Stock {
             || self.redeal_switch_to_auto_refill.is_some()
             || self.sweep_to_discard_round1.is_some()
             || self.sweep_group_on_waste.is_some()
+            || self.bookend.is_some()
+            || self.fill_empty_or_reshuffle
     }
 }
 
@@ -787,6 +884,7 @@ pub struct Game {
     pub(crate) simple_settle: bool,
     /// Piles that can ever be a move source (`moves != MoveUnit::None`).
     pub(crate) movable_piles: Vec<u16>,
+    pub(crate) pick_piles: Vec<u16>,
     /// For each source group, the destination piles that could ever accept from it.
     pub(crate) targets_for_group: Vec<Vec<u16>>,
     /// True if any pile uses `MoveUnit::Supermove`.
@@ -907,6 +1005,11 @@ impl Game {
                     to: self.pile_ref(to),
                     count,
                 }),
+                Action::Pick { from, to, index } => out.push(Step::Pick {
+                    from: self.pile_ref(from),
+                    to: self.pile_ref(to),
+                    index,
+                }),
                 Action::Remove { n, piles, .. } => out.push(Step::Remove {
                     piles: piles[..n as usize]
                         .iter()
@@ -955,6 +1058,11 @@ impl Game {
                 from: idx(from)?,
                 to: idx(to)?,
                 count: *count,
+            }),
+            Step::Pick { from, to, index } => Move::new(Action::Pick {
+                from: idx(from)?,
+                to: idx(to)?,
+                index: *index,
             }),
             Step::DealSecondary { from, to } => Move::new(Action::DealSecondary {
                 from: idx(from)?,
@@ -1093,6 +1201,12 @@ pub enum Step {
         to: PileRef,
         count: u16,
     },
+    /// Move the single card at position `index` (0 = bottom) of `from` onto `to`.
+    Pick {
+        from: PileRef,
+        to: PileRef,
+        index: u16,
+    },
     /// Remove the top cards of these piles.
     Remove { piles: Vec<PileRef> },
     /// Deal one card from a secondary stock `from` onto `to`.
@@ -1108,6 +1222,7 @@ impl fmt::Display for Step {
             Step::Redeal => write!(f, "redeal"),
             Step::Move { from, to, count: 1 } => write!(f, "{from} -> {to}"),
             Step::Move { from, to, count } => write!(f, "{from} -> {to} ({count} cards)"),
+            Step::Pick { from, to, index } => write!(f, "{from}[{index}] -> {to}"),
             Step::Remove { piles } => {
                 let names: Vec<String> = piles.iter().map(|p| p.to_string()).collect();
                 write!(f, "remove {}", names.join(" + "))

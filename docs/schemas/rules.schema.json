@@ -2179,6 +2179,13 @@
           "format": "uint16",
           "minimum": 0.0
         },
+        "pair_flush": {
+          "description": "When a pile of this group holds exactly two cards whose bottom card has one of the listed ranks, both go at once to the pile of another group that belongs to the bottom card's suit. See [`PairFlush`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PairFlush"
+          }
+        },
         "piles": {
           "description": "Different rules for particular piles of the group (Calculation's foundations, each building by a different step from a different base).",
           "type": "array",
@@ -2254,6 +2261,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "refill_group_on_leave": {
+          "description": "When a move takes the last card from a pile of this group, every empty pile of another group is refilled from the stock. See [`LeaveRefill`].",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LeaveRefill"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "refill_largest": {
           "description": "When refilling from a multi-pile group in `refill_from`, take from the pile with the most cards (ties broken by lowest index) rather than the first non-empty pile.",
@@ -2351,6 +2369,17 @@
           "anyOf": [
             {
               "$ref": "#/definitions/SecondaryStock"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "staging": {
+          "description": "A holding pile whose cards are cleared as a set once their total comes right (the reserve in games that discard card combinations). See [`Staging`].",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Staging"
             },
             {
               "type": "null"
@@ -2590,6 +2619,27 @@
         }
       ]
     },
+    "LeaveRefill": {
+      "description": "Part of [`GroupRules::refill_group_on_leave`]: one face-up card from the stock goes onto each empty pile of `group`, in order. If the stock runs out first and `reshuffle_from` still holds cards, they are turned over, shuffled into the stock, and the refilling goes on.",
+      "type": "object",
+      "required": [
+        "group"
+      ],
+      "properties": {
+        "group": {
+          "description": "Group whose empty piles are refilled.",
+          "type": "string"
+        },
+        "reshuffle_from": {
+          "description": "Group (its first pile) shuffled back into an exhausted stock.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "MoveUnit": {
       "description": "Which cards may leave a pile together.",
       "oneOf": [
@@ -2676,6 +2726,13 @@
           "enum": [
             "suit_sequence"
           ]
+        },
+        {
+          "description": "Any single card of the pile, whatever its depth (a pile spread out so every card shows). Cards other than the top are moved by a pick step naming their position.",
+          "type": "string",
+          "enum": [
+            "any_single"
+          ]
         }
       ]
     },
@@ -2710,6 +2767,39 @@
           "items": {
             "$ref": "#/definitions/Suit"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PairFlush": {
+      "description": "Part of [`GroupRules::pair_flush`]: a two-card pile whose bottom card has a rank in `bottom_ranks` is cleared into the pile of group `to` that belongs to the bottom card's suit (`to` has one pile per suit of the pack, in the pack's suit order).",
+      "type": "object",
+      "required": [
+        "bottom_ranks",
+        "to"
+      ],
+      "properties": {
+        "bottom_ranks": {
+          "description": "Ranks of the bottom card that trigger this flush.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "first": {
+          "description": "If set, the card of this rank ends up underneath the other whichever way round the pair lay; otherwise the pair keeps its order.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "to": {
+          "description": "Group receiving the pair.",
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -3684,6 +3774,75 @@
       },
       "additionalProperties": false
     },
+    "Staging": {
+      "description": "Part of [`GroupRules::staging`]. Cards below `court_from` (rank 1 = ace) are pips and count for their rank; the rest are courts and count for nothing. A pile is cleared, all at once, into the first pile of group `to` when it holds exactly the `court_set` ranks (if given), or when its pips sum to `pip_sum` with `pip_courts` courts among its cards. The pile takes any card, subject to the optional limits below.",
+      "type": "object",
+      "required": [
+        "court_from",
+        "pip_sum",
+        "to"
+      ],
+      "properties": {
+        "cap_pip_sum": {
+          "description": "A pip may be added only if the pip total stays within `pip_sum`.",
+          "type": "boolean"
+        },
+        "court_from": {
+          "description": "Lowest rank that is a court.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "court_set": {
+          "description": "A pile holding exactly these ranks (one card each) clears whatever the pips.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "distinct_ranks": {
+          "description": "No two cards of one rank may sit on the pile.",
+          "type": "boolean"
+        },
+        "exact_at_pips": {
+          "description": "The pip that would be the `n`th on the pile must bring the pip total to exactly `pip_sum`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "max_courts": {
+          "description": "At most this many courts may sit on the pile.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "pip_courts": {
+          "description": "Courts the pile must hold alongside a clearing pip total.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "pip_sum": {
+          "description": "Pip total that clears the pile.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "to": {
+          "description": "Group receiving a cleared pile.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "StockRules": {
       "description": "How the stock deals.",
       "type": "object",
@@ -3697,6 +3856,13 @@
         },
         "auto_for_empty": {
           "description": "With `auto`: deal to the empty waste by itself only right after a move empties a pile of this named group, once, and let that pile (with a `refill_on_empty` refill from the waste) take the card if it stays (Q.C.: a card that fits a foundation goes there, and the row stays empty).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bookend": {
+          "description": "For a multi-pile target: bracket each deal with this group's first and last piles. A deal puts one card on the first pile, then one on each pile of `to`, then one on the last pile (cards permitting), except in the final round (after every redeal has been used), which deals to `to` alone. On redeal this group's piles are gathered (each from its top, in pile order) after the target's.",
           "type": [
             "string",
             "null"
@@ -3750,7 +3916,7 @@
           "type": "boolean"
         },
         "fill_grid_holes_repeat": {
-          "description": "With `fill_grid_holes_then_row`: phase 1 repeats. Each pass fills, for every non-empty column in index order, the empty cell directly above that column's topmost card (one cell per column per pass), and passes continue until every non-empty column's topmost card is in row 0 or the stock runs out. Only then does phase 2 (the next row) run. Without this flag phase 1 is a single pass over the lowest gap in each column.",
+          "description": "With `fill_grid_holes_then_row`: both phases repeat, and the hole fill works within the first `n` rows, where `n` is the most cards in any one column (at least 1). The deal adds a new row instead when the top row is full and every column holds the same number of cards. Phase 1 repeats passes that put a card directly above each column's first card, until none can. Phase 2 repeats passes that put a card in each column's first remaining hole, until none can or the stock runs out.",
           "type": "boolean"
         },
         "fill_grid_holes_then_row": {
@@ -3881,6 +4047,10 @@
             "string",
             "null"
           ]
+        },
+        "redeal_waste_onto_group": {
+          "description": "With `redeal_from_groups` and a waste target: on redeal, instead of turning the waste over as the bottom of the new stock, its top card is first put on the first pile of the first swept group, and the groups are then swept (last pile first, each pile from its top) into the stock. Any further waste cards stay where they are.",
+          "type": "boolean"
         },
         "redeals": {
           "description": "Times the waste may be turned back into the stock.",

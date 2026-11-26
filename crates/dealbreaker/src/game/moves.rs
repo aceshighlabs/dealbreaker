@@ -608,7 +608,7 @@ impl Game {
         }
         let n = match g.moves {
             MoveUnit::None => 0,
-            MoveUnit::Top => 1,
+            MoveUnit::Top | MoveUnit::AnySingle => 1,
             MoveUnit::Whole => {
                 if cards.iter().all(|c| c.is_face_up()) {
                     cards.len()
@@ -1045,6 +1045,9 @@ impl Game {
         if cols == 0 || rows == 0 {
             return Vec::new();
         }
+        if st.fill_grid_holes_repeat {
+            return self.grid_hole_fill_targets_repeat(s, tg, cols, stock_len);
+        }
         let cell = |r: u16, c: u16| tg.start + r * cols + c;
         let mut heights = Vec::with_capacity(cols as usize);
         for c in 0..cols {
@@ -1064,9 +1067,6 @@ impl Game {
         }
         let mut out = Vec::new();
         let mut rem = stock_len;
-        if st.fill_grid_holes_repeat {
-            return self.grid_hole_fill_targets_repeat(s, tg, cols, max_h, rem);
-        }
         let mut phase1_row = vec![None::<u16>; cols as usize];
         // Phase 1: lowest empty cell (r, c) with r < max_h - 1 where (r + 1, c) is non-empty.
         if max_h >= 2 {
@@ -1099,24 +1099,47 @@ impl Game {
         out
     }
 
-    /// `fill_grid_holes_repeat` variant: simulate repeated phase-1 passes on a virtual grid, then
-    /// one phase-2 pass over the remaining holes.
+    /// `fill_grid_holes_repeat` variant. If any cell of the top row is empty, or the columns hold
+    /// differing numbers of cards, holes are filled; otherwise a whole new row is dealt below the
+    /// deepest column count. Filling works within the first `max_col` rows (`max_col` being the
+    /// largest number of cards in any one column, at least 1): phase 1 repeats passes that put a
+    /// card directly above each column's first card; phase 2 repeats passes that put a card in
+    /// each column's first remaining hole.
     fn grid_hole_fill_targets_repeat(
         &self,
         s: &State,
         tg: &crate::game::Group,
         cols: u16,
-        max_h: u16,
-        mut rem: usize,
+        stock_len: usize,
     ) -> Vec<u16> {
-        let cell = |r: u16, c: u16| tg.start + r * cols + c;
         let rows = tg.count / cols;
+        let cell = |r: u16, c: u16| tg.start + r * cols + c;
         let mut filled = vec![false; (rows * cols) as usize];
         for r in 0..rows {
             for c in 0..cols {
                 filled[(r * cols + c) as usize] = !s.piles[cell(r, c) as usize].is_empty();
             }
         }
+        let counts: Vec<u16> = (0..cols)
+            .map(|c| {
+                (0..rows)
+                    .filter(|&r| filled[(r * cols + c) as usize])
+                    .count() as u16
+            })
+            .collect();
+        let max_col = counts.iter().copied().max().unwrap_or(0);
+        let top_full = (0..cols).all(|c| filled[c as usize]);
+        if top_full && counts.iter().all(|&n| n == max_col) {
+            if max_col >= rows {
+                return Vec::new();
+            }
+            return (0..cols)
+                .take(stock_len)
+                .map(|c| cell(max_col, c))
+                .collect();
+        }
+        let depth = max_col.max(1).min(rows);
+        let mut rem = stock_len;
         let mut out = Vec::new();
         loop {
             let mut any = false;
@@ -1124,7 +1147,7 @@ impl Game {
                 if rem == 0 {
                     break;
                 }
-                if let Some(top) = (0..rows).find(|&r| filled[(r * cols + c) as usize]) {
+                if let Some(top) = (0..depth).find(|&r| filled[(r * cols + c) as usize]) {
                     if top > 0 {
                         filled[((top - 1) * cols + c) as usize] = true;
                         out.push(cell(top - 1, c));
@@ -1137,13 +1160,21 @@ impl Game {
                 break;
             }
         }
-        for c in 0..cols {
-            if rem == 0 {
-                break;
+        loop {
+            let mut any = false;
+            for c in 0..cols {
+                if rem == 0 {
+                    break;
+                }
+                if let Some(r) = (0..depth).find(|&r| !filled[(r * cols + c) as usize]) {
+                    filled[(r * cols + c) as usize] = true;
+                    out.push(cell(r, c));
+                    rem -= 1;
+                    any = true;
+                }
             }
-            if let Some(r) = (0..max_h).find(|&r| !filled[(r * cols + c) as usize]) {
-                out.push(cell(r, c));
-                rem -= 1;
+            if !any || rem == 0 {
+                break;
             }
         }
         out
@@ -1378,6 +1409,11 @@ impl Game {
                 && to - tg.start >= k
                 && from - tg.start < k
             {
+                return false;
+            }
+        }
+        if let Some(stg) = &tg.staging {
+            if n != 1 || !stg.accepts(dst, src[src.len() - 1]) {
                 return false;
             }
         }
@@ -1961,6 +1997,7 @@ impl Game {
                 if self.extract.is_some() {
                     self.gen_extracts(s, only, out);
                 }
+                self.gen_picks(s, only, out);
                 return;
             }
         }
@@ -2204,6 +2241,42 @@ impl Game {
         }
         if self.extract.is_some() {
             self.gen_extracts(s, only, out);
+        }
+        self.gen_picks(s, only, out);
+    }
+
+    /// Single cards picked from below the top of `AnySingle` piles.
+    pub(super) fn gen_picks(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
+        for &from in &self.pick_piles {
+            let src = &s.piles[from as usize];
+            let len = src.len();
+            if len < 2 || only.is_some_and(|o| o != from) || self.movable(s, from) == 0 {
+                continue;
+            }
+            let top = src[len - 1];
+            let fg = self.pile_group[from as usize] as usize;
+            let mut t = s.clone();
+            for i in 0..len - 1 {
+                let c = src[i];
+                // Identical cards give identical moves; the top card moves by transfer.
+                if !c.is_face_up()
+                    || c.face() == top.face()
+                    || src[..i].iter().any(|d| d.face() == c.face())
+                {
+                    continue;
+                }
+                t.piles[from as usize].swap(i, len - 1);
+                for &to in &self.targets_for_group[fg] {
+                    if to != from && self.can_place(&t, from, to, 1) {
+                        out.push(Move::new(Action::Pick {
+                            from,
+                            to,
+                            index: i as u16,
+                        }));
+                    }
+                }
+                t.piles[from as usize].swap(i, len - 1);
+            }
         }
     }
 
@@ -2824,11 +2897,15 @@ impl Game {
             && (self.groups[st.target as usize]
                 .piles()
                 .any(|p| !s.piles[p as usize].is_empty())
-                || st.redeal_from_groups.iter().any(|&gi| {
-                    self.groups[gi as usize]
-                        .piles()
-                        .any(|p| !s.piles[p as usize].is_empty())
-                }))
+                || st
+                    .redeal_from_groups
+                    .iter()
+                    .chain(st.bookend.iter())
+                    .any(|&gi| {
+                        self.groups[gi as usize]
+                            .piles()
+                            .any(|p| !s.piles[p as usize].is_empty())
+                    }))
     }
 
     /// Every legal move in this position, as single steps (stock deals are separate moves).
@@ -2890,6 +2967,7 @@ impl Game {
         if self.extract.is_some() {
             self.gen_extracts(s, None, out);
         }
+        self.gen_picks(s, None, out);
     }
 }
 

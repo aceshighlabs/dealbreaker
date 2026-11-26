@@ -43,6 +43,10 @@ impl Game {
                     s.piles[to as usize].push(if up { c.up() } else { c.down() });
                 }
             }
+            Op::Pick { from, to, index } => {
+                let c = s.piles[from as usize].remove(index as usize);
+                s.piles[to as usize].push(c);
+            }
             Op::Flip(p) => {
                 let c = s.piles[p as usize].last_mut().expect("flip empty pile");
                 *c = c.flipped();
@@ -80,6 +84,12 @@ impl Game {
                     up: !up,
                 },
             ),
+            Op::Pick { from, to, index } => {
+                let c = s.piles[to as usize]
+                    .pop()
+                    .expect("pick undo from empty pile");
+                s.piles[from as usize].insert(index as usize, c);
+            }
             Op::Flip(p) => self.do_op(s, Op::Flip(p)),
             Op::Redeal => s.redeals_used -= 1,
             Op::SetBaseRank(_) => s.base_rank = None,
@@ -268,7 +278,20 @@ impl Game {
         }
         if st.target_kind == PileKind::Waste {
             let n = s.piles[tg.start as usize].len() as u16;
-            if n > 0 {
+            if st.redeal_waste_onto_group {
+                if n > 0 {
+                    let first = self.groups[st.redeal_from_groups[0] as usize].start;
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: tg.start,
+                            to: first,
+                            count: 1,
+                        },
+                    );
+                }
+            } else if n > 0 {
                 self.push(
                     s,
                     j,
@@ -342,6 +365,11 @@ impl Game {
         }
         for &rgi in &st.redeal_from_groups {
             for p in self.groups[rgi as usize].piles().rev() {
+                self.gather_pile_face_down(s, j, p, st.pile);
+            }
+        }
+        if let Some(bg) = st.bookend {
+            for p in self.groups[bg as usize].piles() {
                 self.gather_pile_face_down(s, j, p, st.pile);
             }
         }
@@ -445,6 +473,26 @@ impl Game {
         }
         let count = st.deal_count(s.redeals_used);
         let round_targets = st.round_targets(s.redeals_used);
+        if let Some(bg) = st.bookend {
+            let bgr = &self.groups[bg as usize];
+            let (first, last) = (bgr.start, bgr.start + bgr.count - 1);
+            let bracketed = s.redeals_used < st.redeals;
+            if bracketed && !s.piles[st.pile as usize].is_empty() {
+                self.deal_from_stock(s, j, st.pile, first, 1);
+            }
+            for _ in 0..count {
+                for &p in round_targets {
+                    if s.piles[st.pile as usize].is_empty() {
+                        break;
+                    }
+                    self.deal_from_stock(s, j, st.pile, p, 1);
+                }
+            }
+            if bracketed && !s.piles[st.pile as usize].is_empty() {
+                self.deal_from_stock(s, j, st.pile, last, 1);
+            }
+            return;
+        }
         if let Some(ft) = st
             .final_to
             .filter(|&ft| stock_len <= self.groups[ft as usize].count)
@@ -1962,6 +2010,76 @@ impl Game {
                     changed = true;
                 }
             }
+            for g in self.groups.iter().filter(|g| g.staging.is_some()) {
+                let stg = g.staging.as_ref().unwrap();
+                let to = self.groups[stg.to as usize].start;
+                for p in g.piles() {
+                    if stg.clears(&s.piles[p as usize]) {
+                        let count = s.piles[p as usize].len() as u16;
+                        self.push(s, j, Op::Shift { from: p, to, count });
+                        if !next_emptied.contains(&p) {
+                            next_emptied.push(p);
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            for g in self.groups.iter().filter(|g| !g.pair_flush.is_empty()) {
+                for p in g.piles() {
+                    let pile = &s.piles[p as usize];
+                    if pile.len() != 2 || !pile.iter().all(|c| c.is_face_up()) {
+                        continue;
+                    }
+                    let (bottom, top) = (pile[0], pile[1]);
+                    let Some(pf) = g
+                        .pair_flush
+                        .iter()
+                        .find(|pf| pf.bottom_ranks.contains(&bottom.rank()))
+                    else {
+                        continue;
+                    };
+                    let pos = pf.suit_pos[bottom.suit() as usize];
+                    if pos == u8::MAX {
+                        continue;
+                    }
+                    let to = self.groups[pf.to as usize].start + u16::from(pos);
+                    let flip = pf.first.is_some_and(|r| top.rank() == r);
+                    if flip {
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to,
+                                count: 1,
+                            },
+                        );
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to,
+                                count: 1,
+                            },
+                        );
+                    } else {
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to,
+                                count: 2,
+                            },
+                        );
+                    }
+                    if !next_emptied.contains(&p) {
+                        next_emptied.push(p);
+                    }
+                    changed = true;
+                }
+            }
             for g in self.groups.iter().filter(|g| g.flush_at_len.is_some()) {
                 let flush = g.flush_at_len.unwrap();
                 let flush_to = self.groups[flush.to as usize].start;
@@ -2015,6 +2133,44 @@ impl Game {
                 break;
             }
             emptied = next_emptied;
+        }
+    }
+
+    /// Deal one card onto each empty pile of `lr.group`; if the stock runs out first, shuffle the
+    /// reshuffle group back into it and carry on.
+    fn refill_on_leave(&self, s: &mut State, j: &mut Vec<Op>, lr: super::CompiledLeaveRefill) {
+        let Some(sp) = self.stock_pile else { return };
+        let group = &self.groups[lr.group as usize];
+        for pass in 0..2 {
+            for p in group.piles() {
+                if s.piles[sp as usize].is_empty() {
+                    break;
+                }
+                if s.piles[p as usize].is_empty() {
+                    self.deal_from_stock(s, j, sp, p, 1);
+                }
+            }
+            let still_empty = group.piles().any(|p| s.piles[p as usize].is_empty());
+            let Some(rg) = lr.reshuffle_from.filter(|_| pass == 0 && still_empty) else {
+                break;
+            };
+            let discard = self.groups[rg as usize].start;
+            let n = s.piles[discard as usize].len() as u16;
+            if n == 0 {
+                break;
+            }
+            self.push(
+                s,
+                j,
+                Op::Turn {
+                    from: discard,
+                    to: sp,
+                    count: n,
+                    up: false,
+                },
+            );
+            self.shuffle_pile(s, j, sp);
+            self.push(s, j, Op::Redeal);
         }
     }
 
@@ -2078,6 +2234,11 @@ impl Game {
                     let bomb = self.group_of(from).joker_bomb
                         && s.piles[from as usize].last().is_some_and(|c| c.is_joker());
                     self.push(s, j, Op::Shift { from, to, count });
+                    if let Some(lr) = self.group_of(from).refill_group_on_leave {
+                        if s.piles[from as usize].is_empty() {
+                            self.refill_on_leave(s, j, lr);
+                        }
+                    }
                     if bomb {
                         self.detonate(s, j, from);
                     }
@@ -2129,6 +2290,10 @@ impl Game {
                         }
                     }
                 }
+            }
+            Action::Pick { from, to, index } => {
+                self.push(s, j, Op::Pick { from, to, index });
+                self.settle_with(s, j, &[from]);
             }
             Action::Deal => {
                 let ok = self.talon_step(s, j);

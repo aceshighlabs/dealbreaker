@@ -4292,13 +4292,13 @@ fn grid_vertical_hole_fill() {
 fn grid_vertical_hole_fill_repeat() {
     let mut rules = Rules::new(
         "mini grid vertical hole fill repeat",
-        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]),
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6, 7, 8]),
         vec![
             GroupRules::new("stock", PileKind::Stock, 1),
             GroupRules::new("discard", PileKind::Foundation, 1)
                 .build(BuildBy::None, Dir::Up)
                 .empty(EmptyRule::None),
-            GroupRules::new("tableau", PileKind::Tableau, 9)
+            GroupRules::new("tableau", PileKind::Tableau, 12)
                 .build(BuildBy::None, Dir::Down)
                 .empty(EmptyRule::None)
                 .moves(MoveUnit::None)
@@ -4317,7 +4317,7 @@ fn grid_vertical_hole_fill_repeat() {
     st.fill_grid_holes_repeat = true;
     rules.stock = Some(st);
     rules.removal = vec![RemovalRules::new(
-        RemovalKind::PairsSumOtherSuit { total: 7 },
+        RemovalKind::PairsSumOtherSuit { total: 9 },
         &["tableau"],
         "discard",
     )];
@@ -4749,6 +4749,43 @@ fn redeal_from_groups_and_first_round_gates() {
 }
 
 #[test]
+fn redeal_waste_onto_group() {
+    let mut r = Rules::new(
+        "mini redeal waste onto group",
+        small(1..=6, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("buffer", PileKind::Reserve, 2)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top)
+                .max_cards(1)
+                .accept_first_round_only(),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("tableau").each(3),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste")
+        .redeal_from_groups(&["buffer"])
+        .redeal_waste_onto_group()
+        .only_when_empty_first_round();
+    st.redeals = 1;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
 fn min_accept_len_and_top_up() {
     let mut r = Rules::new(
         "mini min accept len and top up",
@@ -4868,6 +4905,235 @@ fn sweep_group_on_waste() {
         ],
     );
     r.stock = Some(StockRules::to("waste").sweep_group_on_waste("reserve"));
+    check(r, 0..40);
+}
+
+#[test]
+fn pair_flush_to_suit_piles() {
+    let mut pair = Build::new(BuildBy::Suit, Dir::Same);
+    pair.extra_pairs = vec![(1, 11), (12, 13)];
+    let mut r = Rules::new(
+        "mini pair flush",
+        Pack::new(
+            &[Suit::Spades, Suit::Hearts],
+            &[1, 6, 7, 8, 9, 10, 11, 12, 13],
+        ),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("royals", PileKind::Foundation, 2)
+                .build(BuildBy::None, Dir::Up)
+                .empty(EmptyRule::None)
+                .max_cards(2),
+            GroupRules::new("sequence", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::None)
+                .accepts_from(&["tableau", "waste"])
+                .max_cards(7),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build_rule(pair)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_cards(2)
+                .accepts_from(&["tableau", "waste"])
+                .empty_accepts_from(&["waste"])
+                .refill_from(&["waste"])
+                .pair_flush(PairFlush::new(&[12, 13], "royals"))
+                .pair_flush(PairFlush::new(&[1, 11], "sequence").first(1)),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste");
+    st.auto = true;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+/// A holding reserve that clears once its pips come to a total (or it holds the four tens and
+/// courts), with rows refilled only while the reserve is empty.
+#[test]
+fn staging_pip_total() {
+    let mut r = Rules::new(
+        "mini staging pip total",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[6, 7, 8, 9, 10, 11]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("discard", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Down)
+                .empty(EmptyRule::None),
+            GroupRules::new("reserve", PileKind::Reserve, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .accepts_from(&["tableau"])
+                .moves(MoveUnit::None)
+                .staging(Staging::new("discard", 10, 15).court_set(&[10, 11])),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_cards(1)
+                .refill_from(&["stock"]),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.groups[3].refill_when_empty = Some("reserve".into());
+    let mut removal = RemovalRules::new(
+        RemovalKind::PairsSum {
+            total: 15,
+            alone: vec![],
+        },
+        &["tableau"],
+        "discard",
+    );
+    removal.exclude_ranks = vec![10, 11, 12, 13];
+    r.removal = vec![removal];
+    r.win = WinRule::Count {
+        group: "discard".into(),
+        cards: 12,
+    };
+    check(r, 0..40);
+}
+
+/// A holding reserve of at most four distinct ranks with at most one court, whose pips must come
+/// to exactly the total by the third.
+#[test]
+fn staging_limits() {
+    let mut r = Rules::new(
+        "mini staging limits",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 8, 9, 10, 11, 12]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("discard", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Down)
+                .empty(EmptyRule::None),
+            GroupRules::new("reserve", PileKind::Reserve, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .accepts_from(&["tableau"])
+                .moves(MoveUnit::None)
+                .max_cards(4)
+                .staging(
+                    Staging::new("discard", 11, 18)
+                        .pip_courts(1)
+                        .distinct_ranks()
+                        .max_courts(1)
+                        .cap_pip_sum()
+                        .exact_at_pips(3),
+                ),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_cards(1)
+                .refill_from(&["stock"]),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.groups[3].refill_when_empty = Some("reserve".into());
+    r.removal = vec![RemovalRules::new(
+        RemovalKind::PairsSum {
+            total: 100,
+            alone: vec![1],
+        },
+        &["tableau"],
+        "discard",
+    )];
+    r.win = WinRule::Count {
+        group: "discard".into(),
+        cards: 4,
+    };
+    check(r, 0..40);
+}
+
+/// Rows play only while the draw pile is empty; the draw card must be played to a foundation, and
+/// that refills the empty rows from the stock, reshuffling the discard into it if it runs dry.
+#[test]
+fn refill_group_on_leave_with_reshuffle() {
+    let mut r = Rules::new(
+        "mini refill on leave",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::DownAny)
+                .empty(EmptyRule::Any)
+                .accepts_from(&["tableau", "draw"]),
+            GroupRules::new("draw", PileKind::Reserve, 1)
+                .moves(MoveUnit::Top)
+                .refill_group_on_leave(LeaveRefill::new("tableau").reshuffle_from("discard")),
+            GroupRules::new("discard", PileKind::Reserve, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .accepts_from(&["tableau"])
+                .moves(MoveUnit::None),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_cards(1)
+                .moves_when_any_empty("draw"),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("draw");
+    st.only_when_empty = true;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+/// Rows dealt between two reserve piles, reserves that give up any card once the stock is gone,
+/// and a final round that deals to the rows alone.
+#[test]
+fn bookend_deal_and_any_single_pick() {
+    let mut r = Rules::new(
+        "mini bookend and pick",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("up", PileKind::Foundation, 1)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("down", PileKind::Foundation, 1)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::Rank(6))
+                .max_cards(6),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_accept(0),
+            GroupRules::new("reserve", PileKind::Reserve, 2)
+                .moves(MoveUnit::AnySingle)
+                .moves_when_stock_empty(),
+        ],
+        vec![
+            DealStep::to("reserve").piles(&[0]).each(1),
+            DealStep::to("tableau").each(1),
+            DealStep::to("reserve").piles(&[1]).each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau").bookend("reserve");
+    st.redeals = 1;
+    r.stock = Some(st);
+    let g = Game::new(r.clone()).unwrap();
+    let picks = (0..40u64)
+        .filter(|&seed| {
+            let s = g.deal(seed);
+            let r = solve(&g, &s, &SolveOptions::default());
+            matches!(&r.outcome, Outcome::Solved(m) if m.iter().any(|mv| matches!(mv.action, Action::Pick { .. })))
+        })
+        .count();
+    assert!(picks > 0, "no solution uses a pick");
     check(r, 0..40);
 }
 

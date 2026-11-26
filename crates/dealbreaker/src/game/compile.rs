@@ -4,8 +4,9 @@ use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
 use super::{
-    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledSecondaryStock, Game,
-    Group, PileRules, Redeal, Removal, RulesError, Stock, Win,
+    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledLeaveRefill,
+    CompiledPairFlush, CompiledSecondaryStock, CompiledStaging, Game, Group, PileRules, Redeal,
+    Removal, RulesError, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -271,6 +272,7 @@ fn compile_pile_rules(
         && g.from_pile_sets.is_none()
         && g.requires_same_index_groups_non_empty.is_empty()
         && g.flush_at_len.is_none()
+        && g.sum_limit.is_none()
         && !g.match_depth_suit
         && !g.requires_rank_on_prev
         && !g.requires_prev_non_empty
@@ -321,10 +323,13 @@ fn compile_pile_rules(
             && !g.match_longest_rank
             && !g.match_depth_suit
             && g.flush_at_len.is_none()
+            && g.pair_flush.is_empty()
+            && g.staging.is_none()
             && !g.lock_build_dir
             && !g.lock_pile_dir
             && g.rank_sequence.is_empty()
             && g.max_same_rank.is_none()
+            && g.sum_limit.is_none()
             && !is_same_base,
         admits,
         empty_suit,
@@ -375,6 +380,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.sweep_to_discard_round1.is_some()
             || sr.sweep_group_on_waste.is_some()
             || sr.fill_empty_or_reshuffle
+            || sr.bookend.is_some()
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
     // dealt, so no foundation play is free of consequences. A joker can stand on any card, so
@@ -402,6 +408,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.wild_permissive
                 || !gr.requires_same_index_groups_non_empty.is_empty()
                 || gr.flush_at_len.is_some()
+                || !gr.pair_flush.is_empty()
+                || gr.refill_group_on_leave.is_some()
+                || gr.staging.is_some()
                 || gr.match_depth_suit
                 || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
                 || gr
@@ -612,6 +621,62 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some((fg, fps.to.clone()))
             }
         };
+        let refill_group_on_leave = match &g.refill_group_on_leave {
+            None => None,
+            Some(lr) => Some(CompiledLeaveRefill {
+                group: find_group(rules, &lr.group)?,
+                reshuffle_from: lr
+                    .reshuffle_from
+                    .as_ref()
+                    .map(|n| find_group(rules, n))
+                    .transpose()?,
+            }),
+        };
+        let staging = match &g.staging {
+            None => None,
+            Some(st) => {
+                validate_rank("staging court_from", st.court_from)?;
+                if rules.pack.jokers > 0 {
+                    return err(format!("{:?}: staging doesn't support jokers", g.name));
+                }
+                let mut court_set = st.court_set.clone();
+                court_set.sort_unstable();
+                Some(CompiledStaging {
+                    to: find_group(rules, &st.to)?,
+                    court_from: st.court_from,
+                    pip_sum: st.pip_sum,
+                    pip_courts: st.pip_courts,
+                    court_set,
+                    distinct_ranks: st.distinct_ranks,
+                    max_courts: st.max_courts,
+                    cap_pip_sum: st.cap_pip_sum,
+                    exact_at_pips: st.exact_at_pips,
+                })
+            }
+        };
+        let mut pair_flush = Vec::with_capacity(g.pair_flush.len());
+        for pf in &g.pair_flush {
+            let to = find_group(rules, &pf.to)?;
+            if rules.groups[to as usize].count as usize != rules.pack.suits.len() {
+                return err(format!(
+                    "{:?}: pair_flush group {:?} needs one pile per suit",
+                    g.name, pf.to
+                ));
+            }
+            for &r in pf.bottom_ranks.iter().chain(pf.first.iter()) {
+                validate_rank("pair_flush", r)?;
+            }
+            let mut suit_pos = [u8::MAX; 4];
+            for (i, &su) in rules.pack.suits.iter().enumerate() {
+                suit_pos[su as usize] = i as u8;
+            }
+            pair_flush.push(CompiledPairFlush {
+                bottom_ranks: pf.bottom_ranks.clone(),
+                to,
+                suit_pos,
+                first: pf.first,
+            });
+        }
         let accept_when_piles_full = match &g.accept_when_piles_full {
             None => None,
             Some(pf) => {
@@ -833,6 +898,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             sum_limit: g.sum_limit.clone(),
             refill_divert_ranks: g.refill_divert_ranks.clone(),
             min_accept_len: g.min_accept_len,
+            refill_group_on_leave,
+            staging,
+            pair_flush,
         };
         grp.symmetric = g.layout.is_none()
             && g.piles.is_empty()
@@ -1130,6 +1198,30 @@ fn compile_stock(
                 groups[gi as usize].symmetric_when_no_redeal = false;
                 redeal_from_groups.push(gi);
             }
+            if sr.redeal_waste_onto_group
+                && (redeal_from_groups.is_empty() || tk != PileKind::Waste)
+            {
+                return err(
+                    "stock redeal_waste_onto_group needs a waste target and redeal_from_groups",
+                );
+            }
+            let bookend = match &sr.bookend {
+                None => None,
+                Some(name) => {
+                    let gi = find_group(rules, name)?;
+                    let bg = &groups[gi as usize];
+                    if bg.kind == PileKind::Stock || bg.kind == PileKind::Foundation {
+                        return err("stock bookend can't be a stock or foundation group");
+                    }
+                    if matches!(tk, PileKind::Waste | PileKind::Foundation) {
+                        return err("stock bookend needs a multi-pile target");
+                    }
+                    groups[gi as usize].symmetric = false;
+                    groups[gi as usize].symmetric_when_no_stock = false;
+                    groups[gi as usize].symmetric_when_no_redeal = false;
+                    Some(gi)
+                }
+            };
             let top_up_group_to = match &sr.top_up_group_to {
                 None => None,
                 Some((name, n)) => {
@@ -1296,6 +1388,8 @@ fn compile_stock(
                 redeal_redistribute_reverse: sr.redeal_redistribute_reverse,
                 skip_when_same_index_full,
                 redeal_from_groups,
+                redeal_waste_onto_group: sr.redeal_waste_onto_group,
+                bookend,
                 only_when_empty_first_round: sr.only_when_empty_first_round,
                 top_up_group_to,
                 redeal_switch_to_auto_refill,
@@ -1386,6 +1480,9 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
         }
         if let Some(ss) = &groups[i].secondary_stock {
             mark(groups, ss.to as usize, true);
+        }
+        for pf in groups[i].pair_flush.clone() {
+            mark(groups, pf.to as usize, true);
         }
         for p in groups[i].piles() {
             if let Some((r, _)) = pile_rules[p as usize].after_pile {
@@ -1672,9 +1769,11 @@ fn can_compress_talon(
             let wg = &groups[s.target as usize];
             let sg = pile_group[s.pile as usize];
             debug_assert_eq!(w, wg.start);
-            let feeds_refill = groups
-                .iter()
-                .any(|g| g.refill_from.contains(&s.target) || g.refill_from.contains(&sg));
+            let feeds_refill = groups.iter().any(|g| {
+                g.refill_from.contains(&s.target)
+                    || g.refill_from.contains(&sg)
+                    || g.refill_group_on_leave.is_some()
+            });
             let feeds_flush = wg.flush_at_len.is_some()
                 || groups.iter().any(|g| {
                     g.flush_at_len
@@ -1850,6 +1949,7 @@ impl Game {
             compress_talon,
             simple_settle,
             movable_piles: Vec::new(),
+            pick_piles: Vec::new(),
             targets_for_group: Vec::new(),
             has_supermove: false,
             pile_sym_class: vec![u16::MAX; npiles],
@@ -2055,6 +2155,7 @@ impl Game {
                     && !gr.match_depth_suit
                     && !gr.match_longest_rank
                     && gr.max_same_rank.is_none()
+                    && gr.sum_limit.is_none()
                     && gr.min_accept_len.is_none()
                     && !gr.accept_first_round_only
                     && (pr.admits & all_real_in_pack) == all_real_in_pack
@@ -2107,6 +2208,7 @@ impl Game {
                         || st.final_to == Some(gi as u16)
                         || st.skip_when_same_index_full == Some(gi as u16)
                         || st.redeal_from_groups.contains(&(gi as u16))
+                        || st.bookend == Some(gi as u16)
                         || st.top_up_group_to.is_some_and(|(t, _)| t as usize == gi)
                         || st.redeal_switch_to_auto_refill == Some(gi as u16)
                         || st.sweep_to_discard_round1 == Some(gi as u16)
@@ -2171,6 +2273,9 @@ impl Game {
             .pile_rules
             .iter()
             .any(|r| r.moves == MoveUnit::Supermove);
+        self.pick_piles = (0..self.num_piles() as u16)
+            .filter(|&p| self.pile_rules[p as usize].moves == MoveUnit::AnySingle)
+            .collect();
         self.movable_piles = (0..self.num_piles() as u16)
             .filter(|&p| self.pile_rules[p as usize].moves != MoveUnit::None)
             .collect();

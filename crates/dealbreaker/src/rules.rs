@@ -837,6 +837,19 @@ pub struct GroupRules {
     /// A pile in this group accepts cards only when it already holds at least `n` cards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_accept_len: Option<u16>,
+    /// When a move takes the last card from a pile of this group, every empty pile of another
+    /// group is refilled from the stock. See [`LeaveRefill`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refill_group_on_leave: Option<LeaveRefill>,
+    /// A holding pile whose cards are cleared as a set once their total comes right (the
+    /// reserve in games that discard card combinations). See [`Staging`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staging: Option<Staging>,
+    /// When a pile of this group holds exactly two cards whose bottom card has one of the listed
+    /// ranks, both go at once to the pile of another group that belongs to the bottom card's
+    /// suit. See [`PairFlush`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pair_flush: Vec<PairFlush>,
 }
 
 /// Secondary stock rule for a single-pile source group that deals one card face up onto `to[0]`.
@@ -1082,6 +1095,150 @@ impl FlushAtLen {
     }
 }
 
+/// Part of [`GroupRules::refill_group_on_leave`]: one face-up card from the stock goes onto each
+/// empty pile of `group`, in order. If the stock runs out first and `reshuffle_from` still holds
+/// cards, they are turned over, shuffled into the stock, and the refilling goes on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct LeaveRefill {
+    /// Group whose empty piles are refilled.
+    pub group: String,
+    /// Group (its first pile) shuffled back into an exhausted stock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reshuffle_from: Option<String>,
+}
+
+impl LeaveRefill {
+    pub fn new(group: &str) -> LeaveRefill {
+        LeaveRefill {
+            group: group.to_string(),
+            reshuffle_from: None,
+        }
+    }
+
+    pub fn reshuffle_from(mut self, group: &str) -> Self {
+        self.reshuffle_from = Some(group.to_string());
+        self
+    }
+}
+
+/// Part of [`GroupRules::staging`]. Cards below `court_from` (rank 1 = ace) are pips and count
+/// for their rank; the rest are courts and count for nothing. A pile is cleared, all at once, into
+/// the first pile of group `to` when it holds exactly the `court_set` ranks (if given), or when its
+/// pips sum to `pip_sum` with `pip_courts` courts among its cards. The pile takes any card,
+/// subject to the optional limits below.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct Staging {
+    /// Group receiving a cleared pile.
+    pub to: String,
+    /// Lowest rank that is a court.
+    pub court_from: u8,
+    /// Pip total that clears the pile.
+    pub pip_sum: u16,
+    /// Courts the pile must hold alongside a clearing pip total.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub pip_courts: u8,
+    /// A pile holding exactly these ranks (one card each) clears whatever the pips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub court_set: Vec<u8>,
+    /// No two cards of one rank may sit on the pile.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub distinct_ranks: bool,
+    /// At most this many courts may sit on the pile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_courts: Option<u8>,
+    /// A pip may be added only if the pip total stays within `pip_sum`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cap_pip_sum: bool,
+    /// The pip that would be the `n`th on the pile must bring the pip total to exactly `pip_sum`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_at_pips: Option<u8>,
+}
+
+impl Staging {
+    pub fn new(to: &str, court_from: u8, pip_sum: u16) -> Staging {
+        Staging {
+            to: to.to_string(),
+            court_from,
+            pip_sum,
+            pip_courts: 0,
+            court_set: Vec::new(),
+            distinct_ranks: false,
+            max_courts: None,
+            cap_pip_sum: false,
+            exact_at_pips: None,
+        }
+    }
+
+    pub fn pip_courts(mut self, n: u8) -> Self {
+        self.pip_courts = n;
+        self
+    }
+
+    pub fn court_set(mut self, ranks: &[u8]) -> Self {
+        self.court_set = ranks.to_vec();
+        self
+    }
+
+    pub fn distinct_ranks(mut self) -> Self {
+        self.distinct_ranks = true;
+        self
+    }
+
+    pub fn max_courts(mut self, n: u8) -> Self {
+        self.max_courts = Some(n);
+        self
+    }
+
+    pub fn cap_pip_sum(mut self) -> Self {
+        self.cap_pip_sum = true;
+        self
+    }
+
+    pub fn exact_at_pips(mut self, n: u8) -> Self {
+        self.exact_at_pips = Some(n);
+        self
+    }
+}
+
+/// Part of [`GroupRules::pair_flush`]: a two-card pile whose bottom card has a rank in
+/// `bottom_ranks` is cleared into the pile of group `to` that belongs to the bottom card's suit
+/// (`to` has one pile per suit of the pack, in the pack's suit order).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct PairFlush {
+    /// Ranks of the bottom card that trigger this flush.
+    pub bottom_ranks: Vec<u8>,
+    /// Group receiving the pair.
+    pub to: String,
+    /// If set, the card of this rank ends up underneath the other whichever way round the pair
+    /// lay; otherwise the pair keeps its order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<u8>,
+}
+
+impl PairFlush {
+    pub fn new(bottom_ranks: &[u8], to: &str) -> PairFlush {
+        PairFlush {
+            bottom_ranks: bottom_ranks.to_vec(),
+            to: to.to_string(),
+            first: None,
+        }
+    }
+
+    pub fn first(mut self, rank: u8) -> Self {
+        self.first = Some(rank);
+        self
+    }
+}
+
 /// Cards from some piles of a group may not go to some piles of this group until the stock or
 /// redeal has been used once (St. Helena's foundations).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1293,6 +1450,9 @@ impl GroupRules {
             moves_when_group_cards_at_least: None,
             accept_first_round_only: false,
             min_accept_len: None,
+            refill_group_on_leave: None,
+            staging: None,
+            pair_flush: Vec::new(),
         }
     }
 
@@ -1637,6 +1797,21 @@ impl GroupRules {
         self
     }
 
+    pub fn pair_flush(mut self, flush: PairFlush) -> Self {
+        self.pair_flush.push(flush);
+        self
+    }
+
+    pub fn staging(mut self, staging: Staging) -> Self {
+        self.staging = Some(staging);
+        self
+    }
+
+    pub fn refill_group_on_leave(mut self, refill: LeaveRefill) -> Self {
+        self.refill_group_on_leave = Some(refill);
+        self
+    }
+
     pub fn min_accept_len(mut self, n: u16) -> Self {
         self.min_accept_len = Some(n);
         self
@@ -1874,6 +2049,9 @@ pub enum MoveUnit {
     /// Any run of one suit whose ranks are consecutive, from the top (for piles that build more
     /// loosely than they move).
     SuitSequence,
+    /// Any single card of the pile, whatever its depth (a pile spread out so every card shows).
+    /// Cards other than the top are moved by a pick step naming their position.
+    AnySingle,
 }
 
 /// Overlapping piles: a pile is playable only once every pile covering it is empty.
@@ -2036,11 +2214,12 @@ pub struct StockRules {
     /// within the occupied rows.
     #[serde(default, skip_serializing_if = "is_false")]
     pub fill_grid_holes_then_row: bool,
-    /// With `fill_grid_holes_then_row`: phase 1 repeats. Each pass fills, for every non-empty
-    /// column in index order, the empty cell directly above that column's topmost card (one cell
-    /// per column per pass), and passes continue until every non-empty column's topmost card is
-    /// in row 0 or the stock runs out. Only then does phase 2 (the next row) run. Without this
-    /// flag phase 1 is a single pass over the lowest gap in each column.
+    /// With `fill_grid_holes_then_row`: both phases repeat, and the hole fill works within the
+    /// first `n` rows, where `n` is the most cards in any one column (at least 1). The deal adds a
+    /// new row instead when the top row is full and every column holds the same number of cards.
+    /// Phase 1 repeats passes that put a card directly above each column's first card, until none
+    /// can. Phase 2 repeats passes that put a card in each column's first remaining hole, until
+    /// none can or the stock runs out.
     #[serde(default, skip_serializing_if = "is_false")]
     pub fill_grid_holes_repeat: bool,
     /// When the stock is empty and finite redeals remain, pick up `to[count - 1 - redeals_used]`
@@ -2056,6 +2235,19 @@ pub struct StockRules {
     /// back into the stock on redeal after `to`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redeal_from_groups: Vec<String>,
+    /// With `redeal_from_groups` and a waste target: on redeal, instead of turning the waste over
+    /// as the bottom of the new stock, its top card is first put on the first pile of the first
+    /// swept group, and the groups are then swept (last pile first, each pile from its top) into
+    /// the stock. Any further waste cards stay where they are.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub redeal_waste_onto_group: bool,
+    /// For a multi-pile target: bracket each deal with this group's first and last piles. A deal
+    /// puts one card on the first pile, then one on each pile of `to`, then one on the last pile
+    /// (cards permitting), except in the final round (after every redeal has been used), which
+    /// deals to `to` alone. On redeal this group's piles are gathered (each from its top, in pile
+    /// order) after the target's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookend: Option<String>,
     /// In round 1 (`redeals_used == 0`), dealing requires `to` to be empty; in later rounds,
     /// normal stock dealing is allowed even when `to` is non-empty.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2135,6 +2327,8 @@ impl StockRules {
             redeal_redistribute_reverse: false,
             skip_when_same_index_full: None,
             redeal_from_groups: Vec::new(),
+            redeal_waste_onto_group: false,
+            bookend: None,
             only_when_empty_first_round: false,
             top_up_group_to: None,
             redeal_switch_to_auto_refill: None,
@@ -2172,6 +2366,16 @@ impl StockRules {
 
     pub fn redeal_from_groups(mut self, groups: &[&str]) -> Self {
         self.redeal_from_groups = groups.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    pub fn bookend(mut self, group: &str) -> Self {
+        self.bookend = Some(group.to_string());
+        self
+    }
+
+    pub fn redeal_waste_onto_group(mut self) -> Self {
+        self.redeal_waste_onto_group = true;
         self
     }
 

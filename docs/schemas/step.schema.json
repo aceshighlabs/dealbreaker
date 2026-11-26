@@ -63,6 +63,35 @@
       }
     },
     {
+      "description": "Move the single card at position `index` (0 = bottom) of `from` onto `to`.",
+      "type": "object",
+      "required": [
+        "from",
+        "index",
+        "to",
+        "type"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/definitions/PileRef"
+        },
+        "index": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "to": {
+          "$ref": "#/definitions/PileRef"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "pick"
+          ]
+        }
+      }
+    },
+    {
       "description": "Remove the top cards of these piles.",
       "type": "object",
       "required": [
