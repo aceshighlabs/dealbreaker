@@ -5872,3 +5872,39 @@ fn reserve_fan_redeal_fills_rows_and_keeps_aces_out() {
     let r = g.pile_index("reserve", 0).unwrap() as usize;
     assert!(s.piles[r].iter().all(|c| !c.is_face_up()));
 }
+
+#[test]
+fn stock_deal_down_then_up() {
+    let pack = Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3, 4, 5]);
+    let mut r = Rules::new(
+        "mini-deal-down-then-up",
+        pack,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2).max_cards(5),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::AnyFaceUp),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut stock = StockRules::to("tableau");
+    stock.count = 2;
+    stock.deal_down_then_up = true;
+    r.stock = Some(stock);
+    let g = Game::new(r.clone()).unwrap();
+    let mut s = g.deal(0);
+    g.play(&mut s, Move::new(Action::Deal)).unwrap();
+    let t0 = g.pile_index("tableau", 0).unwrap() as usize;
+    for i in 0..2 {
+        assert_eq!(s.piles[t0 + i].len(), 3);
+        assert!(s.piles[t0 + i][0].is_face_up());
+        assert!(!s.piles[t0 + i][1].is_face_up());
+        assert!(s.piles[t0 + i][2].is_face_up());
+    }
+    check(r, 0..40);
+}

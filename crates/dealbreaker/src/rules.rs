@@ -2142,6 +2142,10 @@ pub struct StockRules {
     /// than `count` rounds of one card per pile.
     #[serde(default, skip_serializing_if = "is_false")]
     pub deal_per_pile: bool,
+    /// For a multi-pile target with `count > 1`: deal the first round face down and the remaining
+    /// rounds face up.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub deal_down_then_up: bool,
     /// When gathering a multi-pile target back into the stock on redeal, gather piles in reverse
     /// order.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2310,6 +2314,7 @@ impl StockRules {
             piles: None,
             final_piles: None,
             deal_per_pile: false,
+            deal_down_then_up: false,
             redeal_reverse: false,
             redeal_flip_stock: false,
             redeal_gather_only: false,

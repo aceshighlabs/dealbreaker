@@ -662,7 +662,8 @@ impl Game {
                 }
             }
             _ => {
-                for _ in 0..count {
+                for r in 0..count {
+                    let face_up = !(st.deal_down_then_up && r == 0);
                     for &p in round_targets {
                         if s.piles[st.pile as usize].is_empty() {
                             break;
@@ -670,7 +671,7 @@ impl Game {
                         if skip_full(s, p) {
                             continue;
                         }
-                        self.deal_one_with_divert(s, j, st, p, true);
+                        self.deal_one_with_divert(s, j, st, p, face_up);
                     }
                 }
             }

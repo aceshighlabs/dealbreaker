@@ -3897,6 +3897,10 @@
             "null"
           ]
         },
+        "deal_down_then_up": {
+          "description": "For a multi-pile target with `count > 1`: deal the first round face down and the remaining rounds face up.",
+          "type": "boolean"
+        },
         "deal_empty_first": {
           "description": "For a multi-pile target: if any target piles are empty, deal only to the empty piles; otherwise deal to every target pile.",
           "type": "boolean"

@@ -1378,6 +1378,7 @@ fn compile_stock(
                 skip_empty: sr.skip_empty,
                 face_up: sr.face_up,
                 deal_per_pile: sr.deal_per_pile,
+                deal_down_then_up: sr.deal_down_then_up,
                 redeal_reverse: sr.redeal_reverse,
                 redeal_flip_stock: sr.redeal_flip_stock,
                 redeal_gather_only: sr.redeal_gather_only,
