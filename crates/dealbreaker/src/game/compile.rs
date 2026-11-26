@@ -4,8 +4,8 @@ use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
 use super::{
-    err, CompiledChooseBase, CompiledFromPileMap, Game, Group, PileRules, Redeal, Removal,
-    RulesError, Stock, Win,
+    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, Game, Group, PileRules,
+    Redeal, Removal, RulesError, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -189,7 +189,7 @@ fn compile_pile_rules(
     });
     match &empty {
         EmptyRule::Rank(r) => validate_rank(&g.name, *r)?,
-        EmptyRule::Ranks(rs) => {
+        EmptyRule::Ranks(rs) | EmptyRule::ExceptRanks(rs) => {
             for &r in rs {
                 validate_rank(&g.name, r)?;
             }
@@ -241,10 +241,34 @@ fn compile_pile_rules(
         }
         _ => None,
     };
+    let after_pile_bottom = match &empty {
+        EmptyRule::AfterPileBottom {
+            group,
+            pile,
+            offset,
+        } => {
+            let ref_gi = find_group(rules, group)?;
+            if *pile >= rules.groups[ref_gi as usize].count {
+                return err(format!(
+                    "{:?}: after_pile_bottom names pile {pile} in {group:?}, which doesn't exist",
+                    g.name
+                ));
+            }
+            Some((ref_gi, *pile, *offset))
+        }
+        _ => None,
+    };
     // Competing foundations with different rules are filtered out after `fits` is compiled.
     let autoplay = autoplay_globally_allowed
         && g.kind == PileKind::Foundation
         && !g.complete_runs
+        && !g.wild_permissive
+        && g.min_accept.is_none_or(|m| m <= 1)
+        && g.from_pile_map.is_none()
+        && g.from_pile_sets.is_none()
+        && g.requires_same_index_groups_non_empty.is_empty()
+        && g.flush_at_len.is_none()
+        && !g.match_depth_suit
         && !g.requires_rank_on_prev
         && !g.requires_prev_non_empty
         && g.requires_same_index_non_empty.is_none()
@@ -292,6 +316,8 @@ fn compile_pile_rules(
             && g.kind != PileKind::Stock
             && !g.requires_rank_on_prev
             && !g.match_longest_rank
+            && !g.match_depth_suit
+            && g.flush_at_len.is_none()
             && !g.lock_build_dir
             && !g.lock_pile_dir
             && g.rank_sequence.is_empty()
@@ -301,7 +327,10 @@ fn compile_pile_rules(
         empty_suit,
         fits: [0; FACES],
         wild: g.wild.unwrap_or(g.kind != PileKind::Foundation),
+        wild_permissive: g.wild_permissive,
+        min_accept: g.min_accept.unwrap_or(0),
         after_pile,
+        after_pile_bottom,
     })
 }
 
@@ -343,6 +372,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         && rules.redeal.is_none()
         && !stock_redeals_non_waste
         && !stock_sensitive_to_empty
+        && !rules.stock.as_ref().is_some_and(|sr| {
+            sr.redeal_redistribute_reverse || sr.skip_when_same_index_full.is_some()
+        })
         && rules.pack.jokers == 0
         && !rules.groups.iter().any(|gr| {
             gr.no_build_single_while_stock
@@ -354,6 +386,15 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.from_requires_left_empty
                 || !gr.push_off_to.is_empty()
                 || gr.fission_shift
+                || gr.wild_permissive
+                || !gr.requires_same_index_groups_non_empty.is_empty()
+                || gr.flush_at_len.is_some()
+                || gr.match_depth_suit
+                || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
+                || gr
+                    .piles
+                    .iter()
+                    .any(|o| matches!(o.empty, Some(EmptyRule::AfterPileBottom { .. })))
         });
 
     let mut groups = Vec::new();
@@ -500,16 +541,16 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some(ref_gi)
             }
         };
-        let has_after_pile = (start as usize..start as usize + g.count as usize)
-            .any(|p| pile_rules[p].after_pile.is_some())
-            || (start as usize..start as usize + g.count as usize).any(|p| {
-                matches!(
-                    pile_rules[p].empty,
-                    EmptyRule::AfterRing { .. }
-                        | EmptyRule::AfterLeft { .. }
-                        | EmptyRule::AfterNeighbor { .. }
-                )
-            });
+        let has_after_pile = (start as usize..start as usize + g.count as usize).any(|p| {
+            pile_rules[p].after_pile.is_some() || pile_rules[p].after_pile_bottom.is_some()
+        }) || (start as usize..start as usize + g.count as usize).any(|p| {
+            matches!(
+                pile_rules[p].empty,
+                EmptyRule::AfterRing { .. }
+                    | EmptyRule::AfterLeft { .. }
+                    | EmptyRule::AfterNeighbor { .. }
+            )
+        });
         let columns = match g.layout {
             Some(Layout::Grid { columns })
             | Some(Layout::GridVertical { columns })
@@ -524,6 +565,44 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             .iter()
             .map(|n| find_group(rules, n))
             .collect::<Result<Vec<_>, _>>()?;
+        let requires_same_index_groups_non_empty = g
+            .requires_same_index_groups_non_empty
+            .iter()
+            .map(|n| find_group(rules, n))
+            .collect::<Result<Vec<_>, _>>()?;
+        let from_pile_sets = match &g.from_pile_sets {
+            None => None,
+            Some(fps) => {
+                let fg = find_group(rules, &fps.group)?;
+                for dsts in &fps.to {
+                    if let Some(&d) = dsts.iter().find(|&&d| d >= g.count) {
+                        return err(format!(
+                            "{:?}: from_pile_sets names pile {d}, which doesn't exist",
+                            g.name
+                        ));
+                    }
+                }
+                Some((fg, fps.to.clone()))
+            }
+        };
+        let flush_at_len = match &g.flush_at_len {
+            None => None,
+            Some(f) => {
+                if f.len == 0 {
+                    return err(format!("{:?}: flush_at_len len must be at least 1", g.name));
+                }
+                let to = find_group(rules, &f.to)?;
+                let pull_from = match &f.pull_from {
+                    None => None,
+                    Some(n) => Some(find_group(rules, n)?),
+                };
+                Some(CompiledFlushAtLen {
+                    len: f.len,
+                    pull_from,
+                    to,
+                })
+            }
+        };
         let mut grp = Group {
             name: g.name.clone(),
             kind: g.kind,
@@ -551,12 +630,18 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             dropdown: g.dropdown,
             from_pile_map: match &g.from_pile_map {
                 None => None,
-                Some(m) => Some(CompiledFromPileMap {
-                    group: find_group(rules, &m.group)?,
-                    to: m.to.clone(),
-                    only_when_stock_non_empty: m.only_when_stock_non_empty,
-                    only_non_empty_dest: m.only_non_empty_dest,
-                }),
+                Some(m) => {
+                    for &r in &m.except_ranks {
+                        validate_rank(&g.name, r)?;
+                    }
+                    Some(CompiledFromPileMap {
+                        group: find_group(rules, &m.group)?,
+                        to: m.to.clone(),
+                        only_when_stock_non_empty: m.only_when_stock_non_empty,
+                        only_non_empty_dest: m.only_non_empty_dest,
+                        except_ranks: m.except_ranks.clone(),
+                    })
+                }
             },
             clear_tops: match &g.clear_tops {
                 None => None,
@@ -650,6 +735,10 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             grid_bottom_open: matches!(g.layout, Some(Layout::GridBottomOpen { .. })),
             push_off_to,
             fission_shift: g.fission_shift,
+            requires_same_index_groups_non_empty,
+            from_pile_sets,
+            flush_at_len,
+            match_depth_suit: g.match_depth_suit,
         };
         grp.symmetric = g.layout.is_none()
             && g.piles.is_empty()
@@ -739,7 +828,10 @@ fn compile_redeal(
         empty_suit: None,
         fits: [0; FACES],
         wild: false,
+        wild_permissive: false,
+        min_accept: 0,
         after_pile: None,
+        after_pile_bottom: None,
     });
     pile_group.push(groups.len() as u16 - 1);
     *start = start
@@ -890,14 +982,50 @@ fn compile_stock(
             if sr.fill_grid_holes_then_row && groups[target as usize].columns.is_none() {
                 return err("stock fill_grid_holes_then_row needs a grid target group");
             }
+            if sr.redeal_redistribute_reverse && sr.unlimited_redeals {
+                return err("stock redeal_redistribute_reverse requires finite redeals");
+            }
+            let skip_when_same_index_full = match &sr.skip_when_same_index_full {
+                None => None,
+                Some(name) => {
+                    let ogi = find_group(rules, name)?;
+                    let tg_start = groups[target as usize].start;
+                    let og_count = groups[ogi as usize].count;
+                    if let Some(&p) = targets
+                        .iter()
+                        .chain(piles_per_round.iter().flatten())
+                        .find(|&&p| (p - tg_start) >= og_count)
+                    {
+                        return err(format!(
+                            "stock skip_when_same_index_full group {name:?} has no pile {}",
+                            p - tg_start
+                        ));
+                    }
+                    Some(ogi)
+                }
+            };
             // A group that receives one card per pile from the stock isn't symmetric while the
             // stock can still deal: which pile gets which card depends on its position. Once the
-            // stock is empty (and cannot redeal), the group becomes symmetric.
+            // stock is empty (and cannot redeal), the group becomes symmetric unless a positional
+            // stock rule keeps it asymmetric.
             if tk != PileKind::Waste && tk != PileKind::Foundation {
-                if groups[target as usize].symmetric && groups[target as usize].count > 1 {
+                if !sr.redeal_redistribute_reverse
+                    && skip_when_same_index_full.is_none()
+                    && groups[target as usize].symmetric
+                    && groups[target as usize].count > 1
+                {
                     groups[target as usize].symmetric_when_no_stock = true;
                 }
                 groups[target as usize].symmetric = false;
+                if sr.redeal_redistribute_reverse || skip_when_same_index_full.is_some() {
+                    groups[target as usize].symmetric_when_no_stock = false;
+                    groups[target as usize].symmetric_when_no_redeal = false;
+                }
+            }
+            if let Some(ogi) = skip_when_same_index_full {
+                groups[ogi as usize].symmetric = false;
+                groups[ogi as usize].symmetric_when_no_stock = false;
+                groups[ogi as usize].symmetric_when_no_redeal = false;
             }
             if let Some(ft) = final_to {
                 if groups[ft as usize].symmetric && groups[ft as usize].count > 1 {
@@ -947,6 +1075,8 @@ fn compile_stock(
                 skip_run_with_rank: sr.skip_run_with_rank,
                 open_next_on_rank: sr.open_next_on_rank,
                 fill_grid_holes_then_row: sr.fill_grid_holes_then_row,
+                redeal_redistribute_reverse: sr.redeal_redistribute_reverse,
+                skip_when_same_index_full,
             };
             if s.redeals > 0 && s.target_kind == PileKind::Foundation {
                 return err("redeals can't gather from a foundation group");
@@ -1002,9 +1132,24 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
         }
         if let Some(m) = &groups[i].from_pile_map {
             mark(groups, m.group as usize, true);
+            mark(groups, i, false);
+        }
+        if let Some((r, _)) = &groups[i].from_pile_sets {
+            mark(groups, *r as usize, true);
+            mark(groups, i, false);
+        }
+        if !groups[i].requires_same_index_groups_non_empty.is_empty() {
+            for r in groups[i].requires_same_index_groups_non_empty.clone() {
+                mark(groups, r as usize, true);
+            }
+            mark(groups, i, false);
         }
         for p in groups[i].piles() {
             if let Some((r, _)) = pile_rules[p as usize].after_pile {
+                mark(groups, r as usize, true);
+                mark(groups, i, false);
+            }
+            if let Some((r, _, _)) = pile_rules[p as usize].after_pile_bottom {
                 mark(groups, r as usize, true);
                 mark(groups, i, false);
             }
@@ -1265,6 +1410,8 @@ fn can_compress_talon(
                 && !s.face_up
                 && s.open_next_on_rank.is_none()
                 && !s.fill_grid_holes_then_row
+                && !s.redeal_redistribute_reverse
+                && s.skip_when_same_index_full.is_none()
                 && !groups.iter().any(|g| g.depends_on_stock_empty()) =>
         {
             let wg = &groups[s.target as usize];
@@ -1273,9 +1420,16 @@ fn can_compress_talon(
             let feeds_refill = groups
                 .iter()
                 .any(|g| g.refill_from.contains(&s.target) || g.refill_from.contains(&sg));
+            let feeds_flush = wg.flush_at_len.is_some()
+                || groups.iter().any(|g| {
+                    g.flush_at_len
+                        .as_ref()
+                        .is_some_and(|f| f.pull_from == Some(s.target) || f.pull_from == Some(sg))
+                });
             let stock_playable = pile_rules[s.pile as usize].moves != MoveUnit::None
                 || removal.iter().any(|r| r.from & (1 << sg) != 0);
             !feeds_refill
+                && !feeds_flush
                 && !stock_playable
                 && (pile_rules[w as usize].moves != MoveUnit::None
                     || removal.iter().any(|r| r.from & (1 << s.target) != 0))
@@ -1311,6 +1465,13 @@ impl Game {
         let (covered_by, has_covers) = compile_covers(&rules, &groups, npiles)?;
         let (stock, stock_pile) = compile_stock(&rules, &mut groups)?;
         let mut is_refill_source = mark_positional_sources(&mut groups, &pile_rules);
+        // Any pile whose bottom card is read by `AfterPileBottom` cannot use sink hashing.
+        for p in 0..pile_rules.len() {
+            if let Some((ref_gi, ref_idx, _)) = pile_rules[p].after_pile_bottom {
+                let ref_pile = groups[ref_gi as usize].start + ref_idx;
+                pile_rules[ref_pile as usize].sink = false;
+            }
+        }
         let removal = compile_removals(&rules, &mut groups, &mut is_refill_source)?;
         let win = compile_win(&rules, &groups, &pile_rules)?;
         if let Win::PilesBuilt {
@@ -1482,10 +1643,17 @@ impl Game {
                 EmptyRule::Ranks(rs) => rs
                     .iter()
                     .fold(0u64, |m, &r| m | (real & self.rank_faces[r as usize])),
+                EmptyRule::ExceptRanks(rs) => {
+                    let excluded = rs
+                        .iter()
+                        .fold(0u64, |m, &r| m | self.rank_faces[r as usize]);
+                    real & !excluded
+                }
                 EmptyRule::AfterLeft { .. }
                 | EmptyRule::AfterNeighbor { .. }
                 | EmptyRule::AfterRing { .. }
-                | EmptyRule::AfterPile { .. } => return real,
+                | EmptyRule::AfterPile { .. }
+                | EmptyRule::AfterPileBottom { .. } => return real,
             };
             let mut cur = start_mask;
             if let Some(es) = pr.empty_suit {
@@ -1571,6 +1739,13 @@ impl Game {
                     && !gr.accept_any_on_single
                     && gr.empty_requires_same_index_non_empty.is_none()
                     && gr.empty_match_suit_of.is_none()
+                    && !pr.wild_permissive
+                    && pr.min_accept <= 1
+                    && gr.from_pile_map.is_none()
+                    && gr.from_pile_sets.is_none()
+                    && gr.requires_same_index_groups_non_empty.is_empty()
+                    && gr.flush_at_len.is_none()
+                    && !gr.match_depth_suit
                     && !gr.match_longest_rank
                     && gr.max_same_rank.is_none()
                     && (pr.admits & all_real_in_pack) == all_real_in_pack
@@ -1621,6 +1796,7 @@ impl Game {
                         && st.target_kind != PileKind::Waste
                         && st.target_kind != PileKind::Foundation)
                         || st.final_to == Some(gi as u16)
+                        || st.skip_when_same_index_full == Some(gi as u16)
                 })
                 || gr.piles().any(|p| !self.covered_by[p as usize].is_empty())
             {
@@ -1713,6 +1889,7 @@ impl Game {
                             || !tg.push_off_to.is_empty()
                             || tg.unrestricted_from & (1 << fg) != 0
                             || tg.accept_any_on_single
+                            || (tr.wild_permissive && self.jokers > 0)
                             || tr.empty != EmptyRule::None
                             || tr.build.by != BuildBy::None
                     })
@@ -1830,6 +2007,7 @@ impl Game {
                 EmptyRule::AfterLeft { .. }
                     | EmptyRule::AfterNeighbor { .. }
                     | EmptyRule::AfterRing { .. }
+                    | EmptyRule::AfterPileBottom { .. }
             )
             && !g.has_positional_rules()
             && g.refill_from.is_empty()
@@ -2204,6 +2382,80 @@ mod tests {
         r.groups[2].empty_match_suit_of = Some("nonexistent".into());
         assert!(Game::new(r).unwrap_err().0.contains("no group named"));
 
+        // Batch R3 validation & soundness checks.
+        let mut r = presets::freecell();
+        r.groups[2].empty = Some(EmptyRule::AfterPileBottom {
+            group: "nonexistent".into(),
+            pile: 0,
+            offset: 1,
+        });
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+
+        let mut r = presets::freecell();
+        r.groups[2].empty = Some(EmptyRule::AfterPileBottom {
+            group: "cell".into(),
+            pile: 99,
+            offset: 1,
+        });
+        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+
+        let mut r = presets::freecell();
+        r.groups[2]
+            .piles
+            .push(PileOverride::on(&[0]).empty(EmptyRule::AfterPileBottom {
+                group: "cell".into(),
+                pile: 99,
+                offset: 1,
+            }));
+        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+
+        let mut r = presets::freecell();
+        r.groups[2].empty = Some(EmptyRule::ExceptRanks(vec![14]));
+        assert!(Game::new(r).unwrap_err().0.contains("1..=13"));
+
+        let mut r = presets::freecell();
+        r.groups[2].requires_same_index_groups_non_empty = vec!["nonexistent".into()];
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+
+        let mut r = presets::freecell();
+        r.groups[2].from_pile_sets = Some(FromPileSets::new("nonexistent", vec![vec![0]]));
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+
+        let mut r = presets::freecell();
+        r.groups[2].from_pile_sets = Some(FromPileSets::new("cell", vec![vec![99]]));
+        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+
+        let mut r = presets::freecell();
+        r.groups[2].flush_at_len = Some(FlushAtLen::new(0, "foundation"));
+        assert!(Game::new(r)
+            .unwrap_err()
+            .0
+            .contains("len must be at least 1"));
+
+        let mut r = presets::freecell();
+        r.groups[2].flush_at_len = Some(FlushAtLen::new(4, "nonexistent"));
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+
+        let mut r = presets::freecell();
+        r.groups[2].flush_at_len = Some(FlushAtLen::new(4, "foundation").pull_from("nonexistent"));
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+
+        let mut r = presets::klondike1();
+        r.stock.as_mut().unwrap().redeal_redistribute_reverse = true;
+        r.stock.as_mut().unwrap().unlimited_redeals = true;
+        assert!(Game::new(r)
+            .unwrap_err()
+            .0
+            .contains("redeal_redistribute_reverse"));
+
+        let mut r = presets::klondike1();
+        r.stock.as_mut().unwrap().skip_when_same_index_full = Some("nonexistent".into());
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+
+        let mut r = presets::freecell();
+        r.groups[0].from_pile_map = Some(FromPileMap::new("tableau", &[0]).except_ranks(&[99]));
+        assert!(Game::new(r).unwrap_err().0.contains("1..=13"));
+
         let mut r = presets::pyramid();
         r.removal[0].adjacent = Some(Adjacency::Eight);
         assert!(Game::new(r)
@@ -2311,5 +2563,98 @@ mod tests {
             g.pile_sym_class[(p0 + 1) as usize],
             g.pile_sym_class[(p0 + 2) as usize]
         );
+    }
+
+    #[test]
+    fn batch_r3_soundness_flags_disabled() {
+        // AfterPileBottom disables symmetry on both groups, autoplay, and sink on target pile.
+        let mut r = presets::freecell();
+        r.groups[2].empty = Some(EmptyRule::AfterPileBottom {
+            group: "foundation".into(),
+            pile: 0,
+            offset: 1,
+        });
+        let g = Game::new(r).unwrap();
+        let fnd = g.groups.iter().find(|gr| gr.name == "foundation").unwrap();
+        let tab = g.groups.iter().find(|gr| gr.name == "tableau").unwrap();
+        assert!(!g.any_autoplay);
+        assert!(!fnd.symmetric);
+        assert!(!tab.symmetric);
+        assert!(!g.pile_rules[fnd.start as usize].sink);
+
+        // redeal_redistribute_reverse disables compress_talon, autoplay, and symmetry.
+        let mut r = presets::klondike1();
+        r.groups[3].count = 4;
+        r.deal = vec![
+            DealStep::to("tableau").each(2),
+            DealStep::to("stock").rest().down(),
+        ];
+        let mut st = StockRules::to("tableau").redeal_redistribute_reverse();
+        st.redeals = 4;
+        r.stock = Some(st);
+        let g = Game::new(r).unwrap();
+        assert!(!g.compress_talon);
+        assert!(!g.any_autoplay);
+        let tab = g.groups.iter().find(|gr| gr.name == "tableau").unwrap();
+        assert!(!tab.symmetric);
+        assert!(!tab.symmetric_when_no_stock);
+
+        // skip_when_same_index_full disables compress_talon, autoplay, and symmetry on both.
+        let mut r = presets::klondike1();
+        r.groups[3].count = 4;
+        r.groups
+            .push(GroupRules::new("res", PileKind::Reserve, 4).max_cards(1));
+        r.deal = vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ];
+        r.stock = Some(StockRules::to("tableau").skip_when_same_index_full("res"));
+        let g = Game::new(r).unwrap();
+        assert!(!g.compress_talon);
+        assert!(!g.any_autoplay);
+        assert!(
+            !g.groups
+                .iter()
+                .find(|gr| gr.name == "tableau")
+                .unwrap()
+                .symmetric
+        );
+        assert!(
+            !g.groups
+                .iter()
+                .find(|gr| gr.name == "res")
+                .unwrap()
+                .symmetric
+        );
+
+        // requires_same_index_groups_non_empty disables symmetry on all involved groups and autoplay.
+        let mut r = presets::freecell();
+        r.groups[2].requires_same_index_groups_non_empty = vec!["cell".into()];
+        let g = Game::new(r).unwrap();
+        let cell = g.groups.iter().find(|gr| gr.name == "cell").unwrap();
+        let tab = g.groups.iter().find(|gr| gr.name == "tableau").unwrap();
+        assert!(!g.any_autoplay);
+        assert!(!cell.symmetric);
+        assert!(!tab.symmetric);
+
+        // from_pile_sets disables symmetry on both groups.
+        let mut r = presets::freecell();
+        r.groups[1].from_pile_sets = Some(FromPileSets::new("tableau", vec![vec![0]]));
+        let g = Game::new(r).unwrap();
+        let fnd = g.groups.iter().find(|gr| gr.name == "foundation").unwrap();
+        let tab = g.groups.iter().find(|gr| gr.name == "tableau").unwrap();
+        assert!(!fnd.symmetric);
+        assert!(!tab.symmetric);
+
+        // flush_at_len and match_depth_suit disable autoplay and sink.
+        let mut r = presets::freecell();
+        r.groups[2].flush_at_len = Some(FlushAtLen::new(4, "foundation"));
+        let g = Game::new(r).unwrap();
+        assert!(!g.any_autoplay);
+
+        let mut r = presets::freecell();
+        r.groups[2].match_depth_suit = true;
+        let g = Game::new(r).unwrap();
+        assert!(!g.any_autoplay);
     }
 }

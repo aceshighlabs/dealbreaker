@@ -4390,3 +4390,205 @@ fn from_pile_map_gated() {
     );
     check(r2, 0..40);
 }
+
+#[test]
+fn wild_permissive_pile() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5]).with_jokers(2);
+    let r = Rules::new(
+        "mini-wild-permissive",
+        pack,
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build_rule(Build::new(BuildBy::Alternate, Dir::Down).blocked_ranks(&[1, 2]))
+                .moves(MoveUnit::Run)
+                .empty(EmptyRule::Rank(5))
+                .wild_permissive(),
+        ],
+        vec![DealStep::to("tableau").each(4)],
+    );
+    check(r, 0..40);
+}
+
+#[test]
+fn min_accept_and_after_pile_bottom() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5]);
+    let mut r = Rules::new(
+        "mini-min-accept-after-pile-bottom",
+        pack,
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("base", PileKind::Reserve, 2)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None)
+                .max_cards(1),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .moves(MoveUnit::Run)
+                .empty(EmptyRule::AfterPileBottom {
+                    group: "base".into(),
+                    pile: 0,
+                    offset: 1,
+                })
+                .pile(PileOverride::on(&[1]).empty(EmptyRule::AfterPileBottom {
+                    group: "base".into(),
+                    pile: 1,
+                    offset: -1,
+                }))
+                .pile(PileOverride::on(&[2]).empty(EmptyRule::ExceptRanks(vec![1, 5]))),
+            GroupRules::new("pair_buf", PileKind::Tableau, 1)
+                .build(BuildBy::Any, Dir::Down)
+                .moves(MoveUnit::Run)
+                .empty(EmptyRule::Any)
+                .min_accept(2),
+        ],
+        vec![
+            DealStep::to("base").each(1),
+            DealStep::to("tableau").counts(&[3, 3, 2]),
+        ],
+    );
+    r.safe_autoplay = true;
+    check(r, 0..40);
+}
+
+#[test]
+fn redeal_redistribute_reverse() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5]);
+    let mut r = Rules::new(
+        "mini-redeal-redistribute-reverse",
+        pack,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::Alternate, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None),
+        ],
+        vec![
+            DealStep::to("tableau").counts(&[2, 2, 2, 2]),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau").redeal_redistribute_reverse();
+    st.redeals = 4;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
+fn from_pile_map_except_ranks_and_skip_full() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5]);
+    let mut f = GroupRules::new("foundation", PileKind::Foundation, 2)
+        .build(BuildBy::Suit, Dir::Up)
+        .empty(EmptyRule::Rank(1))
+        .max_cards(5);
+    f.from_pile_map = Some(FromPileMap::new("tableau", &[0, 1]).except_ranks(&[1, 5]));
+    let mut r = Rules::new(
+        "mini-from-pile-map-except-and-skip-full",
+        pack,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            f,
+            GroupRules::new("reserve", PileKind::Reserve, 2)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any)
+                .max_cards(1),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Any, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any),
+        ],
+        vec![
+            DealStep::to("reserve").each(1),
+            DealStep::to("tableau").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.stock = Some(StockRules::to("tableau").skip_when_same_index_full("reserve"));
+    check(r, 0..40);
+}
+
+#[test]
+fn requires_groups_and_from_pile_sets() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]);
+    let r = Rules::new(
+        "mini-requires-groups-and-pile-sets",
+        pack,
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(4)
+                .from_pile_sets(FromPileSets::new(
+                    "tableau",
+                    vec![vec![0], vec![1], vec![2], vec![0, 1]],
+                )),
+            GroupRules::new("gate_a", PileKind::Reserve, 2)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None)
+                .max_cards(1),
+            GroupRules::new("gate_b", PileKind::Reserve, 2)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None)
+                .max_cards(1),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::Alternate, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Rank(4))
+                .requires_same_index_groups_non_empty(&["gate_a", "gate_b"]),
+        ],
+        vec![
+            DealStep::to("gate_a").each(1),
+            DealStep::to("gate_b").each(1),
+            DealStep::to("tableau").counts(&[2, 2, 2, 2]),
+        ],
+    );
+    check(r, 0..40);
+}
+
+#[test]
+fn flush_at_len_and_match_depth_suit() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]);
+    let mut r = Rules::new(
+        "mini-flush-at-len-and-match-depth-suit",
+        pack,
+        vec![
+            GroupRules::new("discard", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Up)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::None),
+            GroupRules::new("reserve", PileKind::Reserve, 1)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None),
+            GroupRules::new("build_piles", PileKind::Tableau, 2)
+                .build(BuildBy::Any, Dir::Up)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any)
+                .match_depth_suit()
+                .flush_at_len(FlushAtLen::new(3, "discard").pull_from("reserve")),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any),
+        ],
+        vec![
+            DealStep::to("reserve").each(2),
+            DealStep::to("tableau").counts(&[4, 3, 3]),
+        ],
+    );
+    r.win = WinRule::Count {
+        group: "discard".into(),
+        cards: 8,
+    };
+    check(r, 0..40);
+}

@@ -1070,7 +1070,14 @@ impl<'g, 'c> Ctx<'g, 'c> {
                                 && tgr.empty_requires_same_index_non_empty.is_none()
                                 && tgr.empty_match_suit_of.is_none()
                                 && !tgr.requires_rank_on_prev
-                                && !tgr.match_longest_rank));
+                                && !tgr.match_longest_rank
+                                && !tgr.match_depth_suit
+                                && tgr.requires_same_index_groups_non_empty.is_empty()
+                                && tgr.flush_at_len.is_none()
+                                && tgr.from_pile_map.is_none()
+                                && tgr.from_pile_sets.is_none()
+                                && !tg.wild_permissive
+                                && tg.min_accept <= 1));
                     if !self.autoplay || count != 1 || (!tg.autoplay && !fast_found) {
                         continue;
                     }

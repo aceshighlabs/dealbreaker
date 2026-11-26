@@ -126,7 +126,9 @@ impl Game {
                 if pile.len() >= tr.max_cards as usize || tr.complete_runs {
                     continue;
                 }
-                if from.is_some_and(|f| !self.pile_map_allows(s, g, f, p)) {
+                if from.is_some_and(|f| {
+                    !self.pile_map_allows(s, g, f, p, c) || !self.pile_sets_allows(g, f, p)
+                }) {
                     continue;
                 }
                 let ok = if !g.rank_sequence.is_empty() {

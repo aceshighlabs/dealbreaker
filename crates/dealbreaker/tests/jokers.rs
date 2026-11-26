@@ -218,3 +218,43 @@ fn jokers_pair_with_anything_in_removals() {
     }
     panic!("no deal paired the joker");
 }
+
+#[test]
+fn wild_permissive_ignores_blocked_ranks_and_build_constraints() {
+    let mut tableau = GroupRules::new("tableau", PileKind::Tableau, 5)
+        .build_rule(Build::new(BuildBy::Alternate, Dir::Down).blocked_ranks(&[6]))
+        .moves(MoveUnit::Run)
+        .empty(EmptyRule::Rank(9))
+        .wild_permissive();
+    tableau.wild = Some(true);
+    let foundation =
+        GroupRules::new("foundation", PileKind::Foundation, 4).empty(EmptyRule::Rank(6));
+    let rules = Rules::new(
+        "wild permissive test",
+        Pack::new(&Suit::ALL, &[6, 7, 8, 9]).with_jokers(2),
+        vec![
+            tableau,
+            foundation,
+            GroupRules::new("reserve", PileKind::Reserve, 1).moves(MoveUnit::None),
+        ],
+        vec![DealStep::to("tableau").rest()],
+    );
+    let g = Game::new(rules).unwrap();
+    let s = position(
+        &g,
+        &[
+            ("tableau", 0, &["6S"]),
+            ("tableau", 1, &["JK"]),
+            ("tableau", 2, &["9H", "JK"]),
+            ("tableau", 3, &["9S", "6D"]),
+        ],
+    );
+    // Joker may be placed on blocked rank 6S.
+    assert!(can(&g, &s, ("tableau", 1), ("tableau", 0), 1));
+    // Any card (or movable run) may be placed onto a joker regardless of build or beneath card.
+    assert!(can(&g, &s, ("tableau", 0), ("tableau", 1), 1));
+    assert!(can(&g, &s, ("tableau", 3), ("tableau", 2), 1));
+    // Permissive run [9H, JK] may move together onto an empty rank-9 pile, but not onto 9S.
+    assert!(can(&g, &s, ("tableau", 2), ("tableau", 4), 2));
+    assert!(!can(&g, &s, ("tableau", 2), ("tableau", 3), 2));
+}

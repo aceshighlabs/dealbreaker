@@ -153,6 +153,7 @@ impl Game {
             EmptyRule::Any => true,
             EmptyRule::Rank(r) => card.rank() == *r,
             EmptyRule::Ranks(ranks) => ranks.contains(&card.rank()),
+            EmptyRule::ExceptRanks(ranks) => !ranks.contains(&card.rank()),
             EmptyRule::DealtBase => s.base_rank.is_none_or(|b| card.rank() == b),
             EmptyRule::DealtBaseOffset(o) => s
                 .base_rank
@@ -161,6 +162,7 @@ impl Game {
             | EmptyRule::AfterNeighbor { .. }
             | EmptyRule::AfterRing { .. }
             | EmptyRule::AfterPile { .. }
+            | EmptyRule::AfterPileBottom { .. }
             | EmptyRule::SameBase => self.empty_set(pile, s) >> card.face() & 1 != 0,
         }
     }
@@ -259,6 +261,12 @@ impl Game {
             EmptyRule::Ranks(ranks) => ranks
                 .iter()
                 .fold(0u64, |m, &k| m | (real & self.rank_faces[k as usize])),
+            EmptyRule::ExceptRanks(ranks) => {
+                let excluded = ranks
+                    .iter()
+                    .fold(0u64, |m, &k| m | self.rank_faces[k as usize]);
+                real & !excluded
+            }
             EmptyRule::DealtBase => s
                 .base_rank
                 .map_or(real, |b| real & self.rank_faces[b as usize]),
@@ -362,6 +370,17 @@ impl Game {
                     _ => 0,
                 }
             }
+            EmptyRule::AfterPileBottom { .. } => {
+                let (ref_gi, ref_idx, offset) = r.after_pile_bottom.unwrap();
+                let ref_pile = self.groups[ref_gi as usize].start + ref_idx;
+                match s.piles[ref_pile as usize].first() {
+                    Some(&c) if !c.is_joker() => {
+                        let want = self.rank_from(c.rank(), offset);
+                        real & self.rank_faces[want as usize]
+                    }
+                    _ => 0,
+                }
+            }
             EmptyRule::SameBase => {
                 let base = g
                     .piles()
@@ -413,6 +432,9 @@ impl Game {
                 fit &= self.suit_faces[f / 13];
             }
             return fit & REAL_FACES;
+        }
+        if r.wild_permissive {
+            return r.admits & REAL_FACES;
         }
         if !r.wild {
             return 0;
@@ -469,7 +491,7 @@ impl Game {
         if empty_any && id == 0 {
             id = r.admits & REAL_FACES;
         }
-        if !run {
+        if !run || r.wild_permissive {
             return true;
         }
         for &c in &unit[1..] {
@@ -721,6 +743,24 @@ impl Game {
     /// the bottom of the run for one leading up to the cards above.
     fn movable_run_wild(&self, r: &PileRules, cards: &[Card], filter: RunFilter) -> usize {
         let len = cards.len();
+        if r.wild_permissive {
+            let mut n = 1;
+            while n < len {
+                let under = cards[len - n - 1];
+                let over = cards[len - n];
+                if !under.is_face_up() {
+                    break;
+                }
+                if !under.is_joker()
+                    && !over.is_joker()
+                    && self.step_set_filtered(r, 1 << under.face(), filter) >> over.face() & 1 == 0
+                {
+                    break;
+                }
+                n += 1;
+            }
+            return n;
+        }
         let top = cards[len - 1];
         let steps = |mut set: u64, k: usize| {
             for _ in 0..k {
@@ -929,18 +969,22 @@ impl Game {
         }
     }
 
-    /// Does `tg`'s `from_pile_map` let pile `from` send cards to pile `to`?
+    /// Does `tg`'s `from_pile_map` let `card` move from pile `from` to pile `to`?
     pub(crate) fn pile_map_allows(
         &self,
         s: &State,
         tg: &crate::game::Group,
         from: u16,
         to: u16,
+        card: Card,
     ) -> bool {
         let Some(m) = &tg.from_pile_map else {
             return true;
         };
         if self.pile_group[from as usize] != m.group {
+            return true;
+        }
+        if !card.is_joker() && m.except_ranks.contains(&card.rank()) {
             return true;
         }
         if m.only_when_stock_non_empty
@@ -1040,6 +1084,20 @@ impl Game {
             }
         }
         out
+    }
+
+    /// Does `tg`'s `from_pile_sets` let pile `from` send cards to pile `to`?
+    pub(crate) fn pile_sets_allows(&self, tg: &crate::game::Group, from: u16, to: u16) -> bool {
+        match &tg.from_pile_sets {
+            Some((fg, to_sets)) if self.pile_group[from as usize] == *fg => {
+                let src_idx = (from - self.groups[*fg as usize].start) as usize;
+                let dst_idx = to - tg.start;
+                to_sets
+                    .get(src_idx)
+                    .is_some_and(|dsts| dsts.contains(&dst_idx))
+            }
+            _ => true,
+        }
     }
 
     /// Would the bottom cards of `g`'s other piles and a card of `rank` still form one run of
@@ -1188,9 +1246,6 @@ impl Game {
         {
             return false;
         }
-        if !self.pile_map_allows(s, tg, from, to) {
-            return false;
-        }
         if tg.from_requires_left_empty {
             let fg = &self.groups[fgi as usize];
             if let Some(cols) = fg.columns {
@@ -1240,6 +1295,7 @@ impl Game {
         }
         if n == 0
             || n > src.len()
+            || n < tr.min_accept as usize
             || n > tr.max_accept as usize
             || (dst.is_empty() && n > tr.empty_max_accept as usize)
             || (!dst.is_empty() && n > tr.non_empty_max_accept as usize)
@@ -1259,6 +1315,12 @@ impl Game {
             return false;
         }
         let card = src[src.len() - n];
+        if !self.pile_map_allows(s, tg, from, to, card) {
+            return false;
+        }
+        if !self.pile_sets_allows(tg, from, to) {
+            return false;
+        }
         if tr.complete_runs {
             let want = tg.run_len.map_or(self.nranks as usize, |l| l as usize);
             return (dst.is_empty() || tg.run_len.is_some())
@@ -1329,6 +1391,17 @@ impl Game {
                     top.is_face_up() && tr.fits[top.face() as usize] >> card.face() & 1 != 0
                 }
             }
+        } else if tr.wild_permissive && !dst.is_empty() {
+            let top = *dst.last().unwrap();
+            if !top.is_face_up() {
+                false
+            } else if top.is_joker() {
+                tr.admits >> card.face() & 1 != 0
+            } else if card.is_joker() {
+                tr.admits >> JOKER & 1 != 0
+            } else {
+                tr.fits[top.face() as usize] >> card.face() & 1 != 0
+            }
         } else {
             let base = if dst.iter().all(|c| c.is_joker()) {
                 self.empty_set(to, s)
@@ -1378,6 +1451,13 @@ impl Game {
         }
         if let Some(ref_gi) = tg.requires_same_index_non_empty {
             let ref_pile = self.groups[ref_gi as usize].start + (to - tg.start);
+            if s.piles[ref_pile as usize].is_empty() {
+                return false;
+            }
+        }
+        for &ref_gi in &tg.requires_same_index_groups_non_empty {
+            let ref_g = &self.groups[ref_gi as usize];
+            let ref_pile = ref_g.start + ((to - tg.start) % ref_g.count);
             if s.piles[ref_pile as usize].is_empty() {
                 return false;
             }
@@ -1463,6 +1543,25 @@ impl Game {
                 let ref_card = s.piles[max_p.unwrap() as usize][dst.len()];
                 if !ref_card.is_joker() && ref_card.rank() != card.rank() {
                     return false;
+                }
+            }
+        }
+        if tg.match_depth_suit {
+            let base_k = dst.len();
+            for (offset, &mc) in src[src.len() - n..].iter().enumerate() {
+                if mc.is_joker() {
+                    continue;
+                }
+                let k = base_k + offset;
+                for p in tg.piles() {
+                    if p == to {
+                        continue;
+                    }
+                    if let Some(&ref_card) = s.piles[p as usize].get(k) {
+                        if !ref_card.is_joker() && ref_card.suit() != mc.suit() {
+                            return false;
+                        }
+                    }
                 }
             }
         }
@@ -1648,6 +1747,7 @@ impl Game {
                         && tg.unrestricted_from == 0
                         && tg.rank_sequence.is_empty()
                         && !(tg.accept_any_on_single && dst.len() == 1)
+                        && !(tr.wild_permissive && self.jokers > 0)
                         && tr.build.by == BuildBy::None
                         && tg.swap_bases.is_none()
                         && tg.push_off_to.is_empty()
@@ -1828,6 +1928,7 @@ impl Game {
                                 continue;
                             }
                         } else if !(tg.accept_any_on_single && dst.len() == 1)
+                            && !(tr.wild_permissive && self.jokers > 0)
                             && tr.build.by == BuildBy::None
                             && tg.swap_bases.is_none()
                             && tg.push_off_to.is_empty()
@@ -1838,11 +1939,14 @@ impl Game {
                 }
                 let (lo, hi) = if tr.complete_runs {
                     let n = tg.run_len.map_or(self.nranks as usize, |l| l as usize);
-                    if n > unit {
+                    if n < tr.min_accept as usize || n > unit {
                         continue;
                     }
                     (n, n)
                 } else if from_moves == MoveUnit::Whole {
+                    if unit < tr.min_accept as usize {
+                        continue;
+                    }
                     (unit, unit)
                 } else if !dst_empty && !tg.push_off_to.is_empty() {
                     (1, 1)
@@ -1862,12 +1966,13 @@ impl Game {
                     } else {
                         unit.min(tr.max_accept as usize)
                     };
-                    if max_n == 0 {
+                    let lo = tr.min_accept.max(1) as usize;
+                    if lo > max_n {
                         continue;
                     }
                     // On a non-empty pile, at most one depth can fit for most build rules,
                     // but either-way building can allow two; check them all.
-                    (1, max_n)
+                    (lo, max_n)
                 };
                 // Fast bitmask pre-filter for non-joker destinations.
                 let fit_mask = if let Some(am) = pre_accept_mask {
@@ -2422,6 +2527,22 @@ impl Game {
                     .any(|p| !s.piles[p as usize].is_empty())
                 {
                     return false;
+                }
+            }
+            if let Some(other_gi) = st.skip_when_same_index_full {
+                let final_piles_active = st
+                    .final_piles
+                    .as_ref()
+                    .is_some_and(|fp| stock_len as usize <= fp.len());
+                if !final_to_active && !final_piles_active {
+                    let tg_start = self.groups[st.target as usize].start;
+                    let og_start = self.groups[other_gi as usize].start;
+                    if rtargets.iter().all(|&p| {
+                        let op = og_start + (p - tg_start);
+                        s.piles[op as usize].len() >= self.rule(op).max_cards as usize
+                    }) {
+                        return false;
+                    }
                 }
             }
             if matches!(st.target_kind, PileKind::Waste | PileKind::Foundation) {
