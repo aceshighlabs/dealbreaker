@@ -1949,6 +1949,13 @@
             "null"
           ]
         },
+        "flip_when_same_index_non_empty": {
+          "description": "Auto-flip the top card of pile `i` in this group once pile `i` of the named group is non-empty (overrides `no_flip`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "flush_at_len": {
           "description": "See [`FlushAtLen`].",
           "anyOf": [

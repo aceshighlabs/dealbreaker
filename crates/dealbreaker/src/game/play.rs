@@ -1504,6 +1504,11 @@ impl Game {
             let tp = self.groups[tg as usize].start + idx;
             return s.piles[tp as usize].len() >= self.rule(tp).max_cards as usize;
         }
+        if let Some(tg) = g.flip_when_same_index_non_empty {
+            let idx = p - g.start;
+            let tp = self.groups[tg as usize].start + idx;
+            return !s.piles[tp as usize].is_empty();
+        }
         if let Some(n) = g.flip_when_all_at_most {
             if g.piles().any(|q| s.piles[q as usize].len() > n as usize) {
                 return false;

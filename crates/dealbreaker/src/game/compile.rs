@@ -571,6 +571,19 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some(ref_gi)
             }
         };
+        let flip_when_same_index_non_empty = match &g.flip_when_same_index_non_empty {
+            None => None,
+            Some(name) => {
+                let ref_gi = find_group(rules, name)?;
+                if rules.groups[ref_gi as usize].count < g.count {
+                    return err(format!(
+                        "{:?}: flip_when_same_index_non_empty group {:?} has fewer piles",
+                        g.name, name
+                    ));
+                }
+                Some(ref_gi)
+            }
+        };
         let has_after_pile = (start as usize..start as usize + g.count as usize).any(|p| {
             pile_rules[p].after_pile.is_some() || pile_rules[p].after_pile_bottom.is_some()
         }) || (start as usize..start as usize + g.count as usize).any(|p| {
@@ -874,6 +887,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             no_build_single_while_stock: g.no_build_single_while_stock,
             refill_first_face_down: g.refill_first_face_down,
             flip_when_same_index_full,
+            flip_when_same_index_non_empty,
             flip_after_prev_empty: g.flip_after_prev_empty,
             flip_when_all_at_most: g.flip_when_all_at_most,
             flip_when_any_empty,
@@ -1457,6 +1471,9 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
             mark(groups, i, true);
         }
         if let Some(r) = groups[i].flip_when_same_index_full {
+            mark(groups, r as usize, false);
+        }
+        if let Some(r) = groups[i].flip_when_same_index_non_empty {
             mark(groups, r as usize, false);
         }
         if let Some(m) = &groups[i].from_pile_map {
@@ -2095,11 +2112,10 @@ impl Game {
             .collect();
         for (i, &p) in found_piles.iter().enumerate() {
             let gi = self.pile_group[p];
-            if self
-                .groups
-                .iter()
-                .any(|gr| gr.flip_when_same_index_full == Some(gi))
-            {
+            if self.groups.iter().any(|gr| {
+                gr.flip_when_same_index_full == Some(gi)
+                    || gr.flip_when_same_index_non_empty == Some(gi)
+            }) {
                 self.pile_rules[p].autoplay = false;
             }
             let rp = found_reach[i];

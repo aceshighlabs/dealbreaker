@@ -2946,6 +2946,28 @@ fn same_base_down_or_same_locked_flip_and_suit_or_same_rank() {
     );
     check(r3, 0..40);
 
+    // 3b) GroupRules::flip_when_same_index_non_empty (reserve i flips when foundation i is non-empty).
+    let mut res3b = GroupRules::new("reserve", PileKind::Reserve, 2);
+    res3b.no_flip = true;
+    res3b.flip_when_same_index_non_empty = Some("foundation".into());
+    let r3b = Rules::new(
+        "mini-nonempty-flip",
+        pack.clone(),
+        vec![
+            res3b,
+            GroupRules::new("foundation", PileKind::Foundation, 2).max_cards(3),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run),
+        ],
+        vec![
+            DealStep::to("reserve").each(1).down(),
+            DealStep::to("tableau").counts(&[2, 2]),
+        ],
+    );
+    check(r3b, 0..40);
+
     // 4) RedealHow::GridShuffleEndGaps.
     let mut r4 = Rules::new(
         "mini-grid-end-gaps",

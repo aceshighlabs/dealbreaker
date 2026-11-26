@@ -735,6 +735,10 @@ pub struct GroupRules {
     /// its `max_cards` capacity (overrides `no_flip`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip_when_same_index_full: Option<String>,
+    /// Auto-flip the top card of pile `i` in this group once pile `i` of the named group is
+    /// non-empty (overrides `no_flip`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_when_same_index_non_empty: Option<String>,
     /// A face-down top card turns up only once the previous pile of this group is empty (the
     /// first pile always qualifies).
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1424,6 +1428,7 @@ impl GroupRules {
             no_build_single_while_stock: false,
             refill_first_face_down: false,
             flip_when_same_index_full: None,
+            flip_when_same_index_non_empty: None,
             flip_after_prev_empty: false,
             flip_when_all_at_most: None,
             flip_when_any_empty: None,
