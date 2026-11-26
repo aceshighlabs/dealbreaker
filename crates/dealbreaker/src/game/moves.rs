@@ -551,15 +551,22 @@ impl Game {
         {
             return 0;
         }
+        let grp = self.group_of(pile);
+        if let Some((ref_gi, min_cards)) = grp.moves_when_group_cards_at_least {
+            let total: usize = self.groups[ref_gi as usize]
+                .piles()
+                .map(|p| s.piles[p as usize].len())
+                .sum();
+            if total < min_cards as usize {
+                return 0;
+            }
+        }
         if !top.is_face_up() {
-            return usize::from(
-                self.group_of(pile).move_face_down_top && self.rule(pile).moves != MoveUnit::None,
-            );
+            return usize::from(grp.move_face_down_top && self.rule(pile).moves != MoveUnit::None);
         }
         if let Some(n) = self.hooks.as_ref().and_then(|h| h.movable(self, s, pile)) {
             return n.min(cards.len());
         }
-        let grp = self.group_of(pile);
         if grp.moves_when_stock_empty
             && self
                 .stock_pile
@@ -1174,6 +1181,12 @@ impl Game {
         {
             return false;
         }
+        if tg.accept_first_round_only && s.redeals_used > 0 {
+            return false;
+        }
+        if tg.min_accept_len.is_some_and(|n| dst.len() < n as usize) {
+            return false;
+        }
         if self.can_swap(s, from, to) {
             return n == 1 && self.available(s, to);
         }
@@ -1705,6 +1718,11 @@ impl Game {
                     continue;
                 }
                 let dst = &s.piles[to as usize];
+                if (tg.accept_first_round_only && s.redeals_used > 0)
+                    || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize)
+                {
+                    continue;
+                }
                 let dst_empty = dst.is_empty();
                 if dst_empty {
                     if self.is_group_symmetric(tgi, s) {
@@ -1834,6 +1852,9 @@ impl Game {
                 if !self.removal.is_empty() {
                     self.gen_removals(s, only, out);
                 }
+                if self.any_secondary_stock {
+                    self.gen_secondary_deals(s, only, out);
+                }
                 return;
             }
         }
@@ -1891,6 +1912,11 @@ impl Game {
                     continue;
                 }
                 let dst = &s.piles[to as usize];
+                if (tg.accept_first_round_only && s.redeals_used > 0)
+                    || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize)
+                {
+                    continue;
+                }
                 let dst_empty = dst.is_empty();
                 let tg_sym = self.is_group_symmetric(tgi, s);
                 if !use_active && dst_empty {
@@ -2063,6 +2089,48 @@ impl Game {
         }
         if !self.removal.is_empty() {
             self.gen_removals(s, only, out);
+        }
+        if self.any_secondary_stock {
+            self.gen_secondary_deals(s, only, out);
+        }
+    }
+
+    /// Can secondary stock group `gi` deal one card onto its target's first pile?
+    pub(crate) fn can_deal_secondary(&self, s: &State, gi: usize) -> bool {
+        let Some(ss) = &self.groups[gi].secondary_stock else {
+            return false;
+        };
+        if s.base_rank.is_none()
+            && self
+                .choose_base
+                .as_ref()
+                .is_some_and(|cb| !cb.free_moves || cb.lock_mask >> gi & 1 != 0)
+        {
+            return false;
+        }
+        let from = self.groups[gi].start as usize;
+        let to = self.groups[ss.to as usize].start as usize;
+        let src_len = s.piles[from].len();
+        if src_len == 0 {
+            return false;
+        }
+        if ss.unlock_when_to_empty {
+            s.piles[to].is_empty() || ss.stay_unlocked_below.is_some_and(|n| src_len < n as usize)
+        } else {
+            true
+        }
+    }
+
+    fn gen_secondary_deals(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
+        for (gi, g) in self.groups.iter().enumerate() {
+            if let Some(ss) = &g.secondary_stock {
+                if only.is_none_or(|o| o == g.start) && self.can_deal_secondary(s, gi) {
+                    out.push(Move::new(Action::DealSecondary {
+                        from: g.start,
+                        to: self.groups[ss.to as usize].start,
+                    }));
+                }
+            }
         }
     }
 
@@ -2462,6 +2530,17 @@ impl Game {
             return true;
         }
         let Some(st) = &self.stock else { return false };
+        if st.redeal_switch_to_auto_refill.is_some() && s.redeals_used >= 1 {
+            return false;
+        }
+        if let Some(grp_gi) = st.sweep_group_on_waste {
+            let to0 = self.groups[st.target as usize].start;
+            return !s.piles[st.pile as usize].is_empty()
+                || !s.piles[to0 as usize].is_empty()
+                || self.groups[grp_gi as usize]
+                    .piles()
+                    .any(|p| !s.piles[p as usize].is_empty());
+        }
         if !s.piles[st.pile as usize].is_empty() {
             if st.redeal_gather_only {
                 return false;
@@ -2483,15 +2562,6 @@ impl Game {
             let final_to_active = st
                 .final_to
                 .is_some_and(|ft| stock_len <= self.groups[ft as usize].count);
-            if st.only_when_empty && any_non_empty() {
-                return false;
-            }
-            if st.first_empty && !any_empty() {
-                return false;
-            }
-            if st.require_no_empty && !final_to_active && any_empty() {
-                return false;
-            }
             if let Some(req_gi) = st.require_no_empty_group {
                 if self.groups[req_gi as usize]
                     .piles()
@@ -2501,6 +2571,38 @@ impl Game {
                 }
             }
             if st.max_deals.is_some_and(|m| s.redeals_used >= m) {
+                return false;
+            }
+            if let Some(req_gi) = st.require_group_empty {
+                if self.groups[req_gi as usize]
+                    .piles()
+                    .any(|p| !s.piles[p as usize].is_empty())
+                {
+                    return false;
+                }
+            }
+            if st.sweep_to_discard_round1.is_some() {
+                if s.redeals_used >= 1 {
+                    let dest = self.groups[st.target as usize].start;
+                    return s.piles[dest as usize].len() < self.rule(dest).max_cards as usize;
+                }
+                return true;
+            }
+            let top_up_active = st.top_up_group_to.is_some_and(|(gi, n)| {
+                self.groups[gi as usize]
+                    .piles()
+                    .any(|p| s.piles[p as usize].len() < n as usize)
+            });
+            if !top_up_active
+                && (st.only_when_empty || (st.only_when_empty_first_round && s.redeals_used == 0))
+                && any_non_empty()
+            {
+                return false;
+            }
+            if !top_up_active && st.first_empty && !any_empty() {
+                return false;
+            }
+            if !top_up_active && st.require_no_empty && !final_to_active && any_empty() {
                 return false;
             }
             if let Some(r) = st.skip_run_with_rank {
@@ -2545,7 +2647,7 @@ impl Game {
                     }
                 }
             }
-            if matches!(st.target_kind, PileKind::Waste | PileKind::Foundation) {
+            if !top_up_active && matches!(st.target_kind, PileKind::Waste | PileKind::Foundation) {
                 let dest = st.targets[0];
                 let n = st
                     .deal_count(s.redeals_used)
@@ -2559,10 +2661,23 @@ impl Game {
             }
             return true;
         }
+        if let Some(discard_gi) = st.sweep_to_discard_round1 {
+            let discard0 = self.groups[discard_gi as usize].start;
+            return s.redeals_used < st.redeals
+                && (!s.piles[discard0 as usize].is_empty()
+                    || self.groups[st.target as usize]
+                        .piles()
+                        .any(|p| !s.piles[p as usize].is_empty()));
+        }
         s.redeals_used < st.redeals
-            && self.groups[st.target as usize]
+            && (self.groups[st.target as usize]
                 .piles()
                 .any(|p| !s.piles[p as usize].is_empty())
+                || st.redeal_from_groups.iter().any(|&gi| {
+                    self.groups[gi as usize]
+                        .piles()
+                        .any(|p| !s.piles[p as usize].is_empty())
+                }))
     }
 
     /// Every legal move in this position, as single steps (stock deals are separate moves).
@@ -2618,6 +2733,9 @@ impl Game {
             }
         }
         self.gen_removals(s, None, out);
+        if self.any_secondary_stock {
+            self.gen_secondary_deals(s, None, out);
+        }
     }
 }
 

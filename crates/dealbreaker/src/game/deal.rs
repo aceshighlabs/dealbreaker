@@ -123,7 +123,11 @@ impl Game {
             for p in g.piles() {
                 let pile = &s.piles[p as usize];
                 let tr = self.rule(p);
-                if pile.len() >= tr.max_cards as usize || tr.complete_runs {
+                if pile.len() >= tr.max_cards as usize
+                    || tr.complete_runs
+                    || (g.accept_first_round_only && s.redeals_used > 0)
+                    || g.min_accept_len.is_some_and(|n| pile.len() < n as usize)
+                {
                     continue;
                 }
                 if from.is_some_and(|f| {

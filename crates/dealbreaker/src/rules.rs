@@ -784,6 +784,57 @@ pub struct GroupRules {
     /// `other[k]` for every pile `other` in this group with `other.len() > k`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub match_depth_suit: bool,
+    /// For a single-pile source group: deals one card face up onto `to[0]` via a dedicated action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_stock: Option<SecondaryStock>,
+    /// Cards in this group may only be moved out when the total number of cards across all piles
+    /// of the named group is at least `n`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moves_when_group_cards_at_least: Option<(String, u16)>,
+    /// This group accepts cards only while `redeals_used == 0`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accept_first_round_only: bool,
+    /// A pile in this group accepts cards only when it already holds at least `n` cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_accept_len: Option<u16>,
+}
+
+/// Secondary stock rule for a single-pile source group that deals one card face up onto `to[0]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct SecondaryStock {
+    /// Target group whose first pile receives dealt cards.
+    pub to: String,
+    /// Only allow dealing while `to[0]` is empty (unless `stay_unlocked_below` applies).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unlock_when_to_empty: bool,
+    /// With `unlock_when_to_empty`: once this source pile holds fewer than `n` cards, allow
+    /// dealing even when `to[0]` is non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stay_unlocked_below: Option<u16>,
+}
+
+impl SecondaryStock {
+    /// Deal one card at a time face up onto `group`'s first pile.
+    pub fn to(group: &str) -> SecondaryStock {
+        SecondaryStock {
+            to: group.to_string(),
+            unlock_when_to_empty: false,
+            stay_unlocked_below: None,
+        }
+    }
+
+    pub fn unlock_when_to_empty(mut self) -> Self {
+        self.unlock_when_to_empty = true;
+        self
+    }
+
+    pub fn stay_unlocked_below(mut self, n: u16) -> Self {
+        self.stay_unlocked_below = Some(n);
+        self
+    }
 }
 
 /// When two piles in the same group may swap their contents on a move from one to the other.
@@ -1134,6 +1185,10 @@ impl GroupRules {
             from_pile_sets: None,
             flush_at_len: None,
             match_depth_suit: false,
+            secondary_stock: None,
+            moves_when_group_cards_at_least: None,
+            accept_first_round_only: false,
+            min_accept_len: None,
         }
     }
 
@@ -1424,6 +1479,26 @@ impl GroupRules {
 
     pub fn match_depth_suit(mut self) -> Self {
         self.match_depth_suit = true;
+        self
+    }
+
+    pub fn secondary_stock(mut self, s: SecondaryStock) -> Self {
+        self.secondary_stock = Some(s);
+        self
+    }
+
+    pub fn moves_when_group_cards_at_least(mut self, group: &str, min_cards: u16) -> Self {
+        self.moves_when_group_cards_at_least = Some((group.to_string(), min_cards));
+        self
+    }
+
+    pub fn accept_first_round_only(mut self) -> Self {
+        self.accept_first_round_only = true;
+        self
+    }
+
+    pub fn min_accept_len(mut self, n: u16) -> Self {
+        self.min_accept_len = Some(n);
         self
     }
 }
@@ -1830,6 +1905,34 @@ pub struct StockRules {
     /// is at its `max_cards` capacity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_when_same_index_full: Option<String>,
+    /// Additional groups whose piles are swept (in reverse index order, top-to-bottom face-down)
+    /// back into the stock on redeal after `to`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redeal_from_groups: Vec<String>,
+    /// In round 1 (`redeals_used == 0`), dealing requires `to` to be empty; in later rounds,
+    /// normal stock dealing is allowed even when `to` is non-empty.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub only_when_empty_first_round: bool,
+    /// When dealing from a non-empty stock: if any pile in the named group has fewer than `n`
+    /// cards, deal 1 face-up card at a time round-robin across short piles of that group until
+    /// all have at least `n` cards or stock empties, instead of dealing to `to`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_up_group_to: Option<(String, u16)>,
+    /// On the first redeal (`0 -> 1`), deal 1 face-up card to `to[0]` and 1 to each pile of the
+    /// named group; thereafter manual deals are disabled and any emptied pile of `to[0]` or the
+    /// named group automatically refills 1 face-up card from stock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redeal_switch_to_auto_refill: Option<String>,
+    /// Round 1 sweeps `to` face-down onto the named single-pile discard group before dealing 1
+    /// card to each pile of `to`; on redeal sweeps `to` to discard and turns discard back into
+    /// stock; in round 2+ deals 1 card onto `to[0]` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep_to_discard_round1: Option<String>,
+    /// For a waste-dealing stock: if `to[0]` is empty and stock non-empty, deals 1 to `to[0]`;
+    /// otherwise sweeps `grp` in reverse pile order face-down to the bottom of stock, refills
+    /// `grp` from `to[0]` then stock, and deals 1 to `to[0]` if stock remains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep_group_on_waste: Option<String>,
 }
 
 impl StockRules {
@@ -1871,6 +1974,12 @@ impl StockRules {
             fill_grid_holes_then_row: false,
             redeal_redistribute_reverse: false,
             skip_when_same_index_full: None,
+            redeal_from_groups: Vec::new(),
+            only_when_empty_first_round: false,
+            top_up_group_to: None,
+            redeal_switch_to_auto_refill: None,
+            sweep_to_discard_round1: None,
+            sweep_group_on_waste: None,
         }
     }
 
@@ -1886,6 +1995,36 @@ impl StockRules {
 
     pub fn skip_when_same_index_full(mut self, group: &str) -> Self {
         self.skip_when_same_index_full = Some(group.to_string());
+        self
+    }
+
+    pub fn redeal_from_groups(mut self, groups: &[&str]) -> Self {
+        self.redeal_from_groups = groups.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    pub fn only_when_empty_first_round(mut self) -> Self {
+        self.only_when_empty_first_round = true;
+        self
+    }
+
+    pub fn top_up_group_to(mut self, group: &str, len: u16) -> Self {
+        self.top_up_group_to = Some((group.to_string(), len));
+        self
+    }
+
+    pub fn redeal_switch_to_auto_refill(mut self, group: &str) -> Self {
+        self.redeal_switch_to_auto_refill = Some(group.to_string());
+        self
+    }
+
+    pub fn sweep_to_discard_round1(mut self, discard: &str) -> Self {
+        self.sweep_to_discard_round1 = Some(discard.to_string());
+        self
+    }
+
+    pub fn sweep_group_on_waste(mut self, group: &str) -> Self {
+        self.sweep_group_on_waste = Some(group.to_string());
         self
     }
 }

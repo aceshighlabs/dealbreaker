@@ -83,6 +83,29 @@
           ]
         }
       }
+    },
+    {
+      "description": "Deal one card from a secondary stock `from` onto `to`.",
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "type"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/definitions/PileRef"
+        },
+        "to": {
+          "$ref": "#/definitions/PileRef"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "deal_secondary"
+          ]
+        }
+      }
     }
   ],
   "definitions": {

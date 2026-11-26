@@ -54,6 +54,8 @@ pub enum Action {
     /// Remove the top cards of `len` consecutive piles starting at `start`, to the rule's
     /// discard pile (used for variable-length contiguous removals longer than 4 piles).
     RemoveRange { rule: u8, start: u16, len: u16 },
+    /// Deal one card face up from a secondary stock pile `from` onto `to`.
+    DealSecondary { from: u16, to: u16 },
 }
 
 /// A move as the solver plays it: `talon` stock deals (or redeals) first, then the action.
@@ -118,6 +120,14 @@ pub(crate) struct CompiledFromPileMap {
     pub only_when_stock_non_empty: bool,
     pub only_non_empty_dest: bool,
     pub except_ranks: Vec<u8>,
+}
+
+/// Compiled `secondary_stock` rule.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct CompiledSecondaryStock {
+    pub to: u16,
+    pub unlock_when_to_empty: bool,
+    pub stay_unlocked_below: Option<u16>,
 }
 
 /// A compiled group.
@@ -285,6 +295,10 @@ pub(crate) struct Group {
     pub flush_at_len: Option<CompiledFlushAtLen>,
     /// Placing a card at depth `k` requires matching suit with `other[k]` in this group.
     pub match_depth_suit: bool,
+    pub secondary_stock: Option<CompiledSecondaryStock>,
+    pub moves_when_group_cards_at_least: Option<(u16, u16)>,
+    pub accept_first_round_only: bool,
+    pub min_accept_len: Option<u16>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -557,6 +571,10 @@ impl Group {
             from_pile_sets: None,
             flush_at_len: None,
             match_depth_suit: false,
+            secondary_stock: None,
+            moves_when_group_cards_at_least: None,
+            accept_first_round_only: false,
+            min_accept_len: None,
         }
     }
 }
@@ -600,6 +618,13 @@ pub(crate) struct Stock {
     pub fill_grid_holes_then_row: bool,
     pub redeal_redistribute_reverse: bool,
     pub skip_when_same_index_full: Option<u16>,
+    pub redeal_from_groups: Vec<u16>,
+    pub only_when_empty_first_round: bool,
+    pub top_up_group_to: Option<(u16, u16)>,
+    pub redeal_switch_to_auto_refill: Option<u16>,
+    pub sweep_to_discard_round1: Option<u16>,
+    pub sweep_group_on_waste: Option<u16>,
+    pub sweep_scratch: Option<u16>,
 }
 
 impl Stock {
@@ -639,6 +664,10 @@ impl Stock {
             || self.fill_grid_holes_then_row
             || self.redeal_redistribute_reverse
             || self.skip_when_same_index_full.is_some()
+            || self.top_up_group_to.is_some()
+            || self.redeal_switch_to_auto_refill.is_some()
+            || self.sweep_to_discard_round1.is_some()
+            || self.sweep_group_on_waste.is_some()
     }
 }
 
@@ -745,6 +774,7 @@ pub struct Game {
     pub(crate) waste: Option<u16>,
     pub(crate) choose_base: Option<CompiledChooseBase>,
     pub(crate) latch_group: Option<u16>,
+    pub(crate) any_secondary_stock: bool,
     pub(crate) hooks: Option<std::sync::Arc<dyn crate::hooks::Hooks>>,
     pub(crate) score: Option<crate::score::Score>,
 }
@@ -853,6 +883,10 @@ impl Game {
                 Action::RemoveRange { start, len, .. } => out.push(Step::Remove {
                     piles: (start..start + len).map(|p| self.pile_ref(p)).collect(),
                 }),
+                Action::DealSecondary { from, to } => out.push(Step::DealSecondary {
+                    from: self.pile_ref(from),
+                    to: self.pile_ref(to),
+                }),
             }
             self.apply(&mut s, Move::new(mv.action), &mut j);
             j.clear();
@@ -884,6 +918,10 @@ impl Game {
                 from: idx(from)?,
                 to: idx(to)?,
                 count: *count,
+            }),
+            Step::DealSecondary { from, to } => Move::new(Action::DealSecondary {
+                from: idx(from)?,
+                to: idx(to)?,
             }),
             Step::Remove { piles } => {
                 // Any order names the same set; find the rule that allows it.
@@ -1016,6 +1054,8 @@ pub enum Step {
     },
     /// Remove the top cards of these piles.
     Remove { piles: Vec<PileRef> },
+    /// Deal one card from a secondary stock `from` onto `to`.
+    DealSecondary { from: PileRef, to: PileRef },
 }
 
 impl fmt::Display for Step {
@@ -1029,6 +1069,7 @@ impl fmt::Display for Step {
                 let names: Vec<String> = piles.iter().map(|p| p.to_string()).collect();
                 write!(f, "remove {}", names.join(" + "))
             }
+            Step::DealSecondary { from, to } => write!(f, "deal {from} -> {to}"),
         }
     }
 }

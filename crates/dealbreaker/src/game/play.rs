@@ -189,6 +189,39 @@ impl Game {
         }
     }
 
+    fn gather_pile_face_down(&self, s: &mut State, j: &mut Vec<Op>, from: u16, to: u16) {
+        while let Some(&top) = s.piles[from as usize].last() {
+            if top.is_face_up() {
+                self.push(
+                    s,
+                    j,
+                    Op::Turn {
+                        from,
+                        to,
+                        count: 1,
+                        up: false,
+                    },
+                );
+            } else {
+                self.push(s, j, Op::Shift { from, to, count: 1 });
+            }
+        }
+    }
+
+    fn needs_redeal_count(&self, s: &State, st: &super::Stock) -> bool {
+        st.redeals != u32::MAX
+            || (s.redeals_used as usize) + 1 < st.count_per_round.len()
+            || (s.redeals_used as usize) + 1 < st.piles_per_round.len()
+            || (s.redeals_used == 0
+                && (st.only_when_empty_first_round
+                    || st.redeal_switch_to_auto_refill.is_some()
+                    || st.sweep_to_discard_round1.is_some()
+                    || self
+                        .groups
+                        .iter()
+                        .any(|gr| gr.accept_first_round_only || !gr.first_round_bans.is_empty())))
+    }
+
     /// Gather cards back into an empty stock. Returns `true` if the talon step is complete
     /// (already settled) and should not also deal a round.
     fn redeal_empty_stock(&self, s: &mut State, j: &mut Vec<Op>, st: &super::Stock) -> bool {
@@ -218,22 +251,55 @@ impl Game {
             self.settle(s, j);
             return true;
         }
+        if let Some(discard_gi) = st.sweep_to_discard_round1 {
+            let discard0 = self.groups[discard_gi as usize].start;
+            for p in tg.piles() {
+                self.gather_pile_face_down(s, j, p, discard0);
+            }
+            self.gather_pile_face_down(s, j, discard0, st.pile);
+            if self.needs_redeal_count(s, st) {
+                self.push(s, j, Op::Redeal);
+            }
+            self.settle(s, j);
+            return true;
+        }
         if st.target_kind == PileKind::Waste {
             let n = s.piles[tg.start as usize].len() as u16;
-            self.push(
-                s,
-                j,
-                Op::Turn {
-                    from: tg.start,
-                    to: st.pile,
-                    count: n,
-                    up: false,
-                },
-            );
+            if n > 0 {
+                self.push(
+                    s,
+                    j,
+                    Op::Turn {
+                        from: tg.start,
+                        to: st.pile,
+                        count: n,
+                        up: false,
+                    },
+                );
+            }
+            for &rgi in &st.redeal_from_groups {
+                for p in self.groups[rgi as usize].piles().rev() {
+                    self.gather_pile_face_down(s, j, p, st.pile);
+                }
+            }
             // With unlimited redeals the count can't matter, and tracking it would make every
             // pass through the stock a new position.
-            if st.redeals != u32::MAX || (s.redeals_used as usize) + 1 < st.count_per_round.len() {
+            if self.needs_redeal_count(s, st) {
                 self.push(s, j, Op::Redeal);
+            }
+            if let Some(gi) = st
+                .redeal_switch_to_auto_refill
+                .filter(|_| s.redeals_used == 1)
+            {
+                if !s.piles[st.pile as usize].is_empty() {
+                    self.deal_from_stock(s, j, st.pile, tg.start, 1);
+                }
+                for p in self.groups[gi as usize].piles() {
+                    if s.piles[st.pile as usize].is_empty() {
+                        break;
+                    }
+                    self.deal_from_stock(s, j, st.pile, p, 1);
+                }
             }
             if !self.simple_settle || st.face_up || self.has_covers {
                 self.settle(s, j);
@@ -271,6 +337,11 @@ impl Game {
                 }
             }
         }
+        for &rgi in &st.redeal_from_groups {
+            for p in self.groups[rgi as usize].piles().rev() {
+                self.gather_pile_face_down(s, j, p, st.pile);
+            }
+        }
         if st.redeal_flip_stock {
             let n = s.piles[st.pile as usize].len();
             for i in 0..n / 2 {
@@ -288,11 +359,24 @@ impl Game {
         if st.redeal_shuffle {
             self.shuffle_pile(s, j, st.pile);
         }
-        if st.redeals != u32::MAX
-            || (s.redeals_used as usize) + 1 < st.count_per_round.len()
-            || (s.redeals_used as usize) + 1 < st.piles_per_round.len()
-        {
+        if self.needs_redeal_count(s, st) {
             self.push(s, j, Op::Redeal);
+        }
+        if let Some(gi) = st
+            .redeal_switch_to_auto_refill
+            .filter(|_| s.redeals_used == 1)
+        {
+            if !s.piles[st.pile as usize].is_empty() {
+                self.deal_from_stock(s, j, st.pile, tg.start, 1);
+            }
+            for p in self.groups[gi as usize].piles() {
+                if s.piles[st.pile as usize].is_empty() {
+                    break;
+                }
+                self.deal_from_stock(s, j, st.pile, p, 1);
+            }
+            self.settle(s, j);
+            return true;
         }
         if st.redeal_gather_only {
             self.settle(s, j);
@@ -308,6 +392,48 @@ impl Game {
 
     /// Deal one regular (or final) round from a non-empty stock.
     fn deal_stock_round(&self, s: &mut State, j: &mut Vec<Op>, st: &super::Stock, stock_len: u16) {
+        if let Some(discard_gi) = st.sweep_to_discard_round1 {
+            let tg = &self.groups[st.target as usize];
+            if s.redeals_used == 0 {
+                let discard0 = self.groups[discard_gi as usize].start;
+                for p in tg.piles() {
+                    self.gather_pile_face_down(s, j, p, discard0);
+                }
+                for p in tg.piles() {
+                    if s.piles[st.pile as usize].is_empty() {
+                        break;
+                    }
+                    self.deal_from_stock(s, j, st.pile, p, 1);
+                }
+            } else {
+                self.deal_from_stock(s, j, st.pile, tg.start, 1);
+            }
+            return;
+        }
+        if let Some((gi, target_len)) = st.top_up_group_to {
+            let tg = &self.groups[gi as usize];
+            if tg
+                .piles()
+                .any(|p| s.piles[p as usize].len() < target_len as usize)
+            {
+                loop {
+                    let mut dealt_any = false;
+                    for p in tg.piles() {
+                        if s.piles[st.pile as usize].is_empty() {
+                            return;
+                        }
+                        if s.piles[p as usize].len() < target_len as usize {
+                            self.deal_from_stock(s, j, st.pile, p, 1);
+                            dealt_any = true;
+                        }
+                    }
+                    if !dealt_any {
+                        break;
+                    }
+                }
+                return;
+            }
+        }
         if st.fill_grid_holes_then_row {
             for p in self.grid_hole_fill_targets(s, st) {
                 self.deal_from_stock(s, j, st.pile, p, 1);
@@ -511,6 +637,56 @@ impl Game {
             return true;
         }
         let st = self.stock.as_ref().expect("can_deal verified stock exists");
+        if let Some(grp_gi) = st.sweep_group_on_waste {
+            let to0 = self.groups[st.target as usize].start;
+            if s.piles[to0 as usize].is_empty() && !s.piles[st.pile as usize].is_empty() {
+                self.deal_from_stock(s, j, st.pile, to0, 1);
+            } else {
+                let scratch = st
+                    .sweep_scratch
+                    .expect("sweep_group_on_waste validated scratch pile");
+                let rem = s.piles[st.pile as usize].len() as u16;
+                if rem > 0 {
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: st.pile,
+                            to: scratch,
+                            count: rem,
+                        },
+                    );
+                }
+                for p in self.groups[grp_gi as usize].piles().rev() {
+                    self.gather_pile_face_down(s, j, p, st.pile);
+                }
+                if rem > 0 {
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: scratch,
+                            to: st.pile,
+                            count: rem,
+                        },
+                    );
+                }
+                for p in self.groups[grp_gi as usize].piles() {
+                    if !s.piles[to0 as usize].is_empty() {
+                        self.deal_from_stock(s, j, to0, p, 1);
+                    } else if !s.piles[st.pile as usize].is_empty() {
+                        self.deal_from_stock(s, j, st.pile, p, 1);
+                    } else {
+                        break;
+                    }
+                }
+                if !s.piles[st.pile as usize].is_empty() {
+                    self.deal_from_stock(s, j, st.pile, to0, 1);
+                }
+            }
+            self.settle(s, j);
+            return true;
+        }
         if s.piles[st.pile as usize].is_empty() && self.redeal_empty_stock(s, j, st) {
             return true;
         }
@@ -1205,6 +1381,7 @@ impl Game {
             }
         }
         !g.no_flip
+            && g.secondary_stock.is_none()
             && (g.kind != PileKind::Stock || self.stock.as_ref().is_some_and(|st| st.face_up))
             && (!g.flip_only_last || s.piles[p as usize].len() == 1)
             && (!check_available || self.available(s, p))
@@ -1568,7 +1745,22 @@ impl Game {
             {
                 if let Some(st) = self.stock.as_ref().filter(|st| st.auto) {
                     let target = self.groups[st.target as usize].start;
-                    if st.target_kind == PileKind::Waste
+                    if st.sweep_to_discard_round1.is_some() {
+                        if s.redeals_used == 0
+                            && !s.piles[st.pile as usize].is_empty()
+                            && self.groups[st.target as usize]
+                                .piles()
+                                .all(|p| s.piles[p as usize].is_empty())
+                        {
+                            for p in self.groups[st.target as usize].piles() {
+                                if s.piles[st.pile as usize].is_empty() {
+                                    break;
+                                }
+                                self.deal_from_stock(s, j, st.pile, p, 1);
+                            }
+                            changed = true;
+                        }
+                    } else if st.target_kind == PileKind::Waste
                         && s.piles[target as usize].is_empty()
                         && !s.piles[st.pile as usize].is_empty()
                         && st.auto_for_empty.is_none_or(|gi| {
@@ -1594,6 +1786,27 @@ impl Game {
                                     next_emptied.push(q);
                                 }
                             }
+                        }
+                    }
+                }
+                if let Some(st) = self
+                    .stock
+                    .as_ref()
+                    .filter(|st| s.redeals_used >= 1 && st.redeal_switch_to_auto_refill.is_some())
+                {
+                    let gi = st.redeal_switch_to_auto_refill.unwrap();
+                    let to0 = self.groups[st.target as usize].start;
+                    if s.piles[to0 as usize].is_empty() && !s.piles[st.pile as usize].is_empty() {
+                        self.deal_from_stock(s, j, st.pile, to0, 1);
+                        changed = true;
+                    }
+                    for p in self.groups[gi as usize].piles() {
+                        if s.piles[st.pile as usize].is_empty() {
+                            break;
+                        }
+                        if s.piles[p as usize].is_empty() && self.available(s, p) {
+                            self.deal_from_stock(s, j, st.pile, p, 1);
+                            changed = true;
                         }
                     }
                 }
@@ -1803,6 +2016,10 @@ impl Game {
                 }
                 let touched: Vec<u16> = (start..start + len).collect();
                 self.settle_with(s, j, &touched);
+            }
+            Action::DealSecondary { from, to } => {
+                self.deal_from_stock(s, j, from, to, 1);
+                self.settle_with(s, j, &[from]);
             }
         }
     }
