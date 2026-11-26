@@ -258,3 +258,107 @@ fn wild_permissive_ignores_blocked_ranks_and_build_constraints() {
     assert!(can(&g, &s, ("tableau", 2), ("tableau", 4), 2));
     assert!(!can(&g, &s, ("tableau", 2), ("tableau", 3), 2));
 }
+
+/// A tableau that takes a joker anywhere, a joker-only foundation behind two gates, and a
+/// stock that a bomb refills.
+fn bomb_game() -> Game {
+    let mut rules = Rules::new(
+        "joker bomb test",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3]).with_jokers(1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1)),
+            GroupRules::new("jokers", PileKind::Foundation, 1)
+                .empty(EmptyRule::Any)
+                .joker_only()
+                .joker_anywhere()
+                .accept_when_piles_full("foundation", &[0]),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .empty(EmptyRule::Rank(3))
+                .joker_anywhere()
+                .joker_bomb(),
+            GroupRules::new("reserve", PileKind::Reserve, 1).moves(MoveUnit::None),
+        ],
+        vec![DealStep::to("stock").rest().down()],
+    );
+    rules.stock = Some(StockRules::to("tableau"));
+    Game::new(rules).unwrap()
+}
+
+#[test]
+fn a_joker_only_pile_waits_for_its_gate() {
+    let g = bomb_game();
+    let s = position(
+        &g,
+        &[
+            ("tableau", 0, &["2H", "JK"]),
+            ("tableau", 1, &["3H"]),
+            ("foundation", 0, &["1S", "2S"]),
+        ],
+    );
+    // The first spade foundation is not full yet.
+    assert!(!can(&g, &s, ("tableau", 0), ("jokers", 0), 1));
+    // A joker goes on a pile whatever it holds, but not onto a real card's rule-breaking.
+    assert!(can(&g, &s, ("tableau", 0), ("tableau", 1), 1));
+    let s = position(
+        &g,
+        &[
+            ("tableau", 0, &["2H", "JK"]),
+            ("foundation", 0, &["1S", "2S", "3S"]),
+        ],
+    );
+    assert!(can(&g, &s, ("tableau", 0), ("jokers", 0), 1));
+    // Real cards never go on the joker pile.
+    let s = position(
+        &g,
+        &[
+            ("tableau", 0, &["2H"]),
+            ("foundation", 0, &["1S", "2S", "3S"]),
+        ],
+    );
+    assert!(!can(&g, &s, ("tableau", 0), ("jokers", 0), 1));
+}
+
+#[test]
+fn moving_a_joker_off_a_pile_returns_the_rest_to_the_stock() {
+    let g = bomb_game();
+    let s = position(
+        &g,
+        &[
+            ("tableau", 0, &["2H", "1H", "JK"]),
+            ("tableau", 1, &["3H"]),
+            ("stock", 0, &["1S"]),
+        ],
+    );
+    let mut t = s.clone();
+    let step = Step::Move {
+        from: PileRef {
+            group: "tableau".into(),
+            index: 0,
+        },
+        to: PileRef {
+            group: "tableau".into(),
+            index: 2,
+        },
+        count: 1,
+    };
+    g.play_step(&mut t, &step).unwrap();
+    assert!(t.piles[pile(&g, "tableau", 0) as usize].is_empty());
+    assert_eq!(
+        t.piles[pile(&g, "tableau", 2) as usize]
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>(),
+        ["JK"]
+    );
+    let stock = &t.piles[pile(&g, "stock", 0) as usize];
+    assert_eq!(stock.len(), 3);
+    // The returned cards are face down (the card put there by the setup stays as it was).
+    assert_eq!(stock.iter().filter(|c| !c.is_face_up()).count(), 2);
+    // The shuffle depends only on the position, so playing again gives the same stock.
+    let mut u = s.clone();
+    g.play_step(&mut u, &step).unwrap();
+    assert_eq!(u, t);
+}

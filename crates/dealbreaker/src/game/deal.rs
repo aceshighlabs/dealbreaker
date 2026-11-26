@@ -126,6 +126,7 @@ impl Game {
                 if pile.len() >= tr.max_cards as usize
                     || tr.complete_runs
                     || (g.accept_first_round_only && s.redeals_used > 0)
+                    || !self.piles_full_ok(s, g)
                     || g.min_accept_len.is_some_and(|n| pile.len() < n as usize)
                 {
                     continue;

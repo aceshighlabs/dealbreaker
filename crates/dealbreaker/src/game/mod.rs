@@ -305,6 +305,9 @@ pub(crate) struct Group {
     pub moves_when_group_cards_at_least: Option<(u16, u16)>,
     pub accept_first_round_only: bool,
     pub min_accept_len: Option<u16>,
+    /// Accept only while these piles (group, indices; empty = all) are full.
+    pub accept_when_piles_full: Option<(u16, Vec<u16>)>,
+    pub joker_bomb: bool,
     pub refill_group_on_leave: Option<CompiledLeaveRefill>,
     pub staging: Option<CompiledStaging>,
     pub pair_flush: Vec<CompiledPairFlush>,
@@ -438,6 +441,8 @@ pub(crate) struct PileRules {
     pub wild: bool,
     /// Permissive jokers here.
     pub wild_permissive: bool,
+    /// Jokers may go on any pile here.
+    pub joker_anywhere: bool,
     /// Minimum cards accepted per move.
     pub min_accept: u16,
     /// Resolved target group and rank offset for [`EmptyRule::AfterPile`].
@@ -464,6 +469,7 @@ impl PileRules {
             empty_suit,
             wild,
             wild_permissive,
+            joker_anywhere,
             min_accept,
             after_pile,
             after_pile_bottom,
@@ -485,6 +491,7 @@ impl PileRules {
             && *empty_suit == other.empty_suit
             && *wild == other.wild
             && *wild_permissive == other.wild_permissive
+            && *joker_anywhere == other.joker_anywhere
             && *min_accept == other.min_accept
             && *after_pile == other.after_pile
             && *after_pile_bottom == other.after_pile_bottom
@@ -667,6 +674,8 @@ impl Group {
             secondary_stock: None,
             moves_when_group_cards_at_least: None,
             accept_first_round_only: false,
+            accept_when_piles_full: None,
+            joker_bomb: false,
             min_accept_len: None,
             refill_group_on_leave: None,
             staging: None,

@@ -1367,9 +1367,42 @@ impl Game {
         }
     }
 
+    /// A joker has left `pile`: its remaining cards go face down back to the stock, which is
+    /// then shuffled. The shuffle depends on the seed and on the stock's contents only, so
+    /// states that differ just by which pile was emptied shuffle alike.
+    fn detonate(&self, s: &mut State, j: &mut Vec<Op>, pile: u16) {
+        let Some(sp) = self.stock_pile else { return };
+        let n = s.piles[pile as usize].len() as u16;
+        if n > 0 {
+            self.push(
+                s,
+                j,
+                Op::Turn {
+                    from: pile,
+                    to: sp,
+                    count: n,
+                    up: false,
+                },
+            );
+        }
+        let salt = s.piles[sp as usize]
+            .iter()
+            .fold(0x2545_f491_4f6c_dd1d_u64, |h, c| {
+                (h ^ c.face() as u64)
+                    .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                    .rotate_left(23)
+            });
+        self.shuffle_pile_salted(s, j, sp, salt);
+    }
+
     fn shuffle_pile(&self, s: &mut State, j: &mut Vec<Op>, pile: u16) {
-        let mut rng =
-            Rng::new(s.seed ^ (s.redeals_used as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        self.shuffle_pile_salted(s, j, pile, 0);
+    }
+
+    fn shuffle_pile_salted(&self, s: &mut State, j: &mut Vec<Op>, pile: u16, salt: u64) {
+        let mut rng = Rng::new(
+            s.seed ^ salt ^ (s.redeals_used as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+        );
         let n = s.piles[pile as usize].len();
         for i in (1..n).rev() {
             let k = rng.below(i as u64 + 1) as usize;
@@ -2111,11 +2144,16 @@ impl Game {
                     {
                         self.push(s, j, Op::Flip(from));
                     }
+                    let bomb = self.group_of(from).joker_bomb
+                        && s.piles[from as usize].last().is_some_and(|c| c.is_joker());
                     self.push(s, j, Op::Shift { from, to, count });
                     if let Some(lr) = self.group_of(from).refill_group_on_leave {
                         if s.piles[from as usize].is_empty() {
                             self.refill_on_leave(s, j, lr);
                         }
+                    }
+                    if bomb {
+                        self.detonate(s, j, from);
                     }
                     if let Some(lg) = self.latch_group {
                         if self.stock_pile == Some(from) {

@@ -775,6 +775,22 @@ pub struct GroupRules {
     /// onto a pile whose top card is a joker (ignoring build rank/suit/color constraints).
     #[serde(default, skip_serializing_if = "is_false")]
     pub wild_permissive: bool,
+    /// A joker (or a unit starting with one) may be placed on any pile of this group, empty or
+    /// not, whatever the build and empty rules say. Capacity limits still apply, and nothing
+    /// else is let onto a joker by this.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub joker_anywhere: bool,
+    /// This group takes jokers only; no real card is ever admitted.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub joker_only: bool,
+    /// Cards are accepted only while the listed piles of another group are all full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_when_piles_full: Option<PilesFull>,
+    /// Moving a joker off the top of a pile of this group sends every card left in that pile,
+    /// face down, back to the stock, which is then reshuffled (deterministically from the
+    /// game's seed). Needs a stock.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub joker_bomb: bool,
     /// Fewest cards accepted in a single move onto a pile of this group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_accept: Option<u16>,
@@ -954,6 +970,29 @@ impl FromPileMap {
     pub fn except_ranks(mut self, ranks: &[u8]) -> Self {
         self.except_ranks = ranks.to_vec();
         self
+    }
+}
+
+/// A condition on piles of another group being full. A pile is full when it holds one card per
+/// rank of the pack, or its `max_cards` if that is lower.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct PilesFull {
+    /// The group whose piles are checked.
+    pub group: String,
+    /// Pile indices within `group`; every pile of the group if empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub piles: Vec<u16>,
+}
+
+impl PilesFull {
+    pub fn new(group: &str, piles: &[u16]) -> PilesFull {
+        PilesFull {
+            group: group.to_string(),
+            piles: piles.to_vec(),
+        }
     }
 }
 
@@ -1346,6 +1385,10 @@ impl GroupRules {
             push_off_bypasses_accept: false,
             fission_shift: false,
             wild_permissive: false,
+            joker_anywhere: false,
+            joker_only: false,
+            accept_when_piles_full: None,
+            joker_bomb: false,
             min_accept: None,
             requires_same_index_groups_non_empty: Vec::new(),
             from_pile_sets: None,
@@ -1628,6 +1671,27 @@ impl GroupRules {
 
     pub fn wild_permissive(mut self) -> Self {
         self.wild_permissive = true;
+        self
+    }
+
+    pub fn joker_anywhere(mut self) -> Self {
+        self.joker_anywhere = true;
+        self
+    }
+
+    pub fn joker_only(mut self) -> Self {
+        self.joker_only = true;
+        self
+    }
+
+    /// Accept cards only while piles `piles` (all of them if empty) of `group` are full.
+    pub fn accept_when_piles_full(mut self, group: &str, piles: &[u16]) -> Self {
+        self.accept_when_piles_full = Some(PilesFull::new(group, piles));
+        self
+    }
+
+    pub fn joker_bomb(mut self) -> Self {
+        self.joker_bomb = true;
         self
     }
 

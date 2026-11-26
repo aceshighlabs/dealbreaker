@@ -5136,3 +5136,67 @@ fn bookend_deal_and_any_single_pick() {
     assert!(picks > 0, "no solution uses a pick");
     check(r, 0..40);
 }
+
+// ----- Permissive jokers, joker foundations and joker bombs -------------------------------
+
+/// Klondike where a joker may go on any tableau pile, empty or not, and anything may go on it.
+#[test]
+fn joker_anywhere_klondike() {
+    let mut r = with_jokers(mini_klondike(1, None), 1, &[]);
+    r.name += ", joker anywhere";
+    r.groups[3].wild_permissive = true;
+    r.groups[3].joker_anywhere = true;
+    check(r.clone(), 0..40);
+    let mut d3 = with_jokers(mini_klondike(3, Some(0)), 2, &[]);
+    d3.name += ", joker anywhere";
+    d3.groups[3].wild_permissive = true;
+    d3.groups[3].joker_anywhere = true;
+    check(d3, 40..80);
+}
+
+/// Freecell-like game with a separate joker-only foundation that opens once the suit
+/// foundations are complete.
+#[test]
+fn joker_foundation_gated() {
+    let mut r = with_jokers(mini_freecell(BuildBy::Alternate), 1, &[]);
+    r.name += ", joker foundation";
+    r.groups[2].wild_permissive = true;
+    r.groups.insert(
+        2,
+        GroupRules::new("joker_foundation", PileKind::Foundation, 1)
+            .empty(EmptyRule::Any)
+            .joker_only()
+            .joker_anywhere()
+            .accept_when_piles_full("foundation", &[]),
+    );
+    check(r.clone(), 0..40);
+    // Only some suit foundations are required.
+    let mut some = r.clone();
+    some.name += ", first two only";
+    some.groups[2].accept_when_piles_full = Some(PilesFull::new("foundation", &[0, 1]));
+    check(some, 40..80);
+}
+
+/// Aces-up with a joker that may always be discarded; moving it away from a pile sends the
+/// rest of that pile back to the stock, reshuffled.
+#[test]
+fn joker_bomb_aces_up() {
+    let mut r = mini_aces_up();
+    r.name += ", joker bomb";
+    r.pack = r.pack.with_jokers(1);
+    r.win = WinRule::Count {
+        group: "discard".into(),
+        cards: 17,
+    };
+    for g in &mut r.groups {
+        match g.name.as_str() {
+            "discard" => g.joker_anywhere = true,
+            "tableau" => {
+                g.joker_bomb = true;
+                g.count = 3;
+            }
+            _ => {}
+        }
+    }
+    check(r, 0..40);
+}
