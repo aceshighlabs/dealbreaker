@@ -176,6 +176,8 @@ pub(crate) struct Group {
     pub reach_grid: bool,
     pub empty_needs_group_empty: Option<u16>,
     pub accept_whole_from_group: bool,
+    /// A run of several cards put here must also be a valid run under this pile's build rule.
+    pub run_must_fit_build: bool,
     pub repeat_rank: Option<u16>,
     pub dropdown: bool,
     /// (source group, for each source pile the target index in this group or -1, plus gating flags and except_ranks).
@@ -279,6 +281,8 @@ pub(crate) struct Group {
     pub flip_when_same_index_full: Option<u16>,
     /// Auto-flip pile `i` when pile `i` of this group is non-empty.
     pub flip_when_same_index_non_empty: Option<u16>,
+    /// Keep the top card of pile `i` face down while pile `i` of this group is non-empty.
+    pub face_down_while_same_index_non_empty: Option<u16>,
     /// A face-down top turns up only once the previous pile is empty.
     pub flip_after_prev_empty: bool,
     pub flip_when_all_at_most: Option<u16>,
@@ -545,6 +549,7 @@ impl Group {
             || self.flip_when_same_index_full.is_some()
             || self.flip_when_same_index_non_empty.is_some()
             || self.spill_when_hollow
+            || self.face_down_while_same_index_non_empty.is_some()
             || self.flip_after_prev_empty
             || self.flip_when_any_empty.is_some()
             || self.refill_same_index
@@ -579,6 +584,7 @@ impl Group {
             || self.auto_foundation_rank.is_some()
             || self.flip_when_same_index_full.is_some()
             || self.flip_when_same_index_non_empty.is_some()
+            || self.face_down_while_same_index_non_empty.is_some()
             || self.flip_after_prev_empty
             || self.flip_when_all_at_most.is_some()
             || self.flip_when_any_empty.is_some()
@@ -612,6 +618,7 @@ impl Group {
             reach_grid: false,
             empty_needs_group_empty: None,
             accept_whole_from_group: false,
+            run_must_fit_build: false,
             repeat_rank: None,
             dropdown: false,
             from_pile_map: None,
@@ -673,6 +680,7 @@ impl Group {
             refill_first_face_down: false,
             flip_when_same_index_full: None,
             flip_when_same_index_non_empty: None,
+            face_down_while_same_index_non_empty: None,
             flip_after_prev_empty: false,
             flip_when_all_at_most: None,
             flip_when_any_empty: None,

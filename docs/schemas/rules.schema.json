@@ -763,6 +763,13 @@
           "enum": [
             "rank_suit_color"
           ]
+        },
+        {
+          "description": "A chain through every suit: a card goes on another of the same suit that is one rank below it, except that the first rank goes on the last rank of the suit before it in `Build::suit_cycle`. Needs `dir: up` and `wrap`.",
+          "type": "string",
+          "enum": [
+            "suit_chain"
+          ]
         }
       ]
     },
@@ -1896,6 +1903,13 @@
             }
           ]
         },
+        "face_down_while_same_index_non_empty": {
+          "description": "The top card of pile `i` in this group is kept face down while pile `i` of the named group is non-empty, and face up otherwise (overrides `no_flip`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "final_from_same_index": {
           "description": "When a pile is one card shy of `max_cards`, its final card must come from the pile at the same index within this group (overriding `accepts_from`).",
           "type": [
@@ -2366,6 +2380,10 @@
           ],
           "format": "uint8",
           "minimum": 0.0
+        },
+        "run_must_fit_build": {
+          "description": "A run of several cards put on a pile of this group must also be a valid run under that pile's own build rule (a descending run cannot go on a pile that builds up).",
+          "type": "boolean"
         },
         "same_rank_group": {
           "description": "Every non-empty pile in this group must have the same rank on its bottom card as the others (Tens' reserves).",

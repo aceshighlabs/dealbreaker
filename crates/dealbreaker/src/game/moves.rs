@@ -43,6 +43,19 @@ impl Game {
             BuildBy::OtherSuit => under.suit() != over.suit(),
             BuildBy::SuitOrRank => under.suit() == over.suit() || under.rank() == over.rank(),
             BuildBy::SuitCycle => follows_in_cycle(&b.suit_cycle, under.suit(), over.suit()),
+            BuildBy::SuitChain => {
+                let (u, o) = (
+                    self.rank_idx[under.rank() as usize] as i16,
+                    self.rank_idx[over.rank() as usize] as i16,
+                );
+                let d = o - u;
+                return u != 255
+                    && o != 255
+                    && ((d == b.step as i16 && under.suit() == over.suit())
+                        || (b.wrap
+                            && d == b.step as i16 - self.nranks as i16
+                            && follows_in_cycle(&b.suit_cycle, under.suit(), over.suit())));
+            }
             BuildBy::RankSuitColor => {
                 let (u, o) = (
                     self.rank_idx[under.rank() as usize] as i16,
@@ -1382,6 +1395,14 @@ impl Game {
                 }
             }
         }
+        if tg.run_must_fit_build
+            && n > 1
+            && src[src.len() - n..]
+                .windows(2)
+                .any(|w| !w[0].is_joker() && !w[1].is_joker() && !self.fits(&tr.build, w[0], w[1]))
+        {
+            return false;
+        }
         if tg.accept_whole_from_group
             && self.pile_group[from as usize] == self.pile_group[to as usize]
             && n != src.len()
@@ -1525,7 +1546,9 @@ impl Game {
                         BuildBy::SuitOrRank | BuildBy::SuitOrSameRank => {
                             top.suit() == card.suit() || top.rank() == card.rank()
                         }
-                        BuildBy::RankSuitColor => self.fits(&tr.build, top, card),
+                        BuildBy::RankSuitColor | BuildBy::SuitChain => {
+                            self.fits(&tr.build, top, card)
+                        }
                         BuildBy::SuitCycle => {
                             follows_in_cycle(&tr.build.suit_cycle, top.suit(), card.suit())
                         }

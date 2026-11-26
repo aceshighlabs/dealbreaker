@@ -1515,6 +1515,13 @@ impl Game {
     #[inline]
     fn should_auto_flip(&self, s: &State, p: u16, check_available: bool) -> bool {
         let g = self.group_of(p);
+        if let Some(tg) = g.face_down_while_same_index_non_empty {
+            let tp = self.groups[tg as usize].start + (p - g.start);
+            let want_down = !s.piles[tp as usize].is_empty();
+            return s.piles[p as usize]
+                .last()
+                .is_some_and(|c| c.is_face_up() == want_down);
+        }
         if !s.piles[p as usize].last().is_some_and(|c| !c.is_face_up()) {
             return false;
         }

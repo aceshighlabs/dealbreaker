@@ -479,6 +479,10 @@ pub struct GroupRules {
     /// Cards from piles of this same group are taken only as the whole pile (Dutchess).
     #[serde(default, skip_serializing_if = "is_false")]
     pub accept_whole_from_group: bool,
+    /// A run of several cards put on a pile of this group must also be a valid run under that
+    /// pile's own build rule (a descending run cannot go on a pile that builds up).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub run_must_fit_build: bool,
     /// A pile takes this many cards of one rank in a row, then goes on to the next rank of the
     /// pack, wrapping round (Four by Four). Use with `build: any/any` so nothing is ruled out
     /// before the pile itself is looked at.
@@ -745,6 +749,10 @@ pub struct GroupRules {
     /// non-empty (overrides `no_flip`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip_when_same_index_non_empty: Option<String>,
+    /// The top card of pile `i` in this group is kept face down while pile `i` of the named group
+    /// is non-empty, and face up otherwise (overrides `no_flip`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face_down_while_same_index_non_empty: Option<String>,
     /// A face-down top card turns up only once the previous pile of this group is empty (the
     /// first pile always qualifies).
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1369,6 +1377,7 @@ impl GroupRules {
             reach_grid: false,
             empty_needs_group_empty: None,
             accept_whole_from_group: false,
+            run_must_fit_build: false,
             repeat_rank: None,
             dropdown: false,
             from_pile_map: None,
@@ -1439,6 +1448,7 @@ impl GroupRules {
             refill_first_face_down: false,
             flip_when_same_index_full: None,
             flip_when_same_index_non_empty: None,
+            face_down_while_same_index_non_empty: None,
             flip_after_prev_empty: false,
             flip_when_all_at_most: None,
             flip_when_any_empty: None,
@@ -1955,6 +1965,10 @@ pub enum BuildBy {
     /// colour and another suit that is one rank above it, or on one of the same rank and the
     /// other colour; ranks wrap round the pack (Sticko). `dir` is ignored.
     RankSuitColor,
+    /// A chain through every suit: a card goes on another of the same suit that is one rank
+    /// below it, except that the first rank goes on the last rank of the suit before it in
+    /// `Build::suit_cycle`. Needs `dir: up` and `wrap`.
+    SuitChain,
 }
 
 /// Rank direction from a card to the card placed on it.
