@@ -1044,6 +1044,9 @@ impl Game {
         if cols == 0 || rows == 0 {
             return Vec::new();
         }
+        if st.fill_grid_holes_repeat {
+            return self.grid_hole_fill_targets_repeat(s, tg, cols, stock_len);
+        }
         let cell = |r: u16, c: u16| tg.start + r * cols + c;
         let mut heights = Vec::with_capacity(cols as usize);
         for c in 0..cols {
@@ -1063,9 +1066,6 @@ impl Game {
         }
         let mut out = Vec::new();
         let mut rem = stock_len;
-        if st.fill_grid_holes_repeat {
-            return self.grid_hole_fill_targets_repeat(s, tg, cols, max_h, rem);
-        }
         let mut phase1_row = vec![None::<u16>; cols as usize];
         // Phase 1: lowest empty cell (r, c) with r < max_h - 1 where (r + 1, c) is non-empty.
         if max_h >= 2 {
@@ -1098,24 +1098,47 @@ impl Game {
         out
     }
 
-    /// `fill_grid_holes_repeat` variant: simulate repeated phase-1 passes on a virtual grid, then
-    /// one phase-2 pass over the remaining holes.
+    /// `fill_grid_holes_repeat` variant. If any cell of the top row is empty, or the columns hold
+    /// differing numbers of cards, holes are filled; otherwise a whole new row is dealt below the
+    /// deepest column count. Filling works within the first `max_col` rows (`max_col` being the
+    /// largest number of cards in any one column, at least 1): phase 1 repeats passes that put a
+    /// card directly above each column's first card; phase 2 repeats passes that put a card in
+    /// each column's first remaining hole.
     fn grid_hole_fill_targets_repeat(
         &self,
         s: &State,
         tg: &crate::game::Group,
         cols: u16,
-        max_h: u16,
-        mut rem: usize,
+        stock_len: usize,
     ) -> Vec<u16> {
-        let cell = |r: u16, c: u16| tg.start + r * cols + c;
         let rows = tg.count / cols;
+        let cell = |r: u16, c: u16| tg.start + r * cols + c;
         let mut filled = vec![false; (rows * cols) as usize];
         for r in 0..rows {
             for c in 0..cols {
                 filled[(r * cols + c) as usize] = !s.piles[cell(r, c) as usize].is_empty();
             }
         }
+        let counts: Vec<u16> = (0..cols)
+            .map(|c| {
+                (0..rows)
+                    .filter(|&r| filled[(r * cols + c) as usize])
+                    .count() as u16
+            })
+            .collect();
+        let max_col = counts.iter().copied().max().unwrap_or(0);
+        let top_full = (0..cols).all(|c| filled[c as usize]);
+        if top_full && counts.iter().all(|&n| n == max_col) {
+            if max_col >= rows {
+                return Vec::new();
+            }
+            return (0..cols)
+                .take(stock_len)
+                .map(|c| cell(max_col, c))
+                .collect();
+        }
+        let depth = max_col.max(1).min(rows);
+        let mut rem = stock_len;
         let mut out = Vec::new();
         loop {
             let mut any = false;
@@ -1123,7 +1146,7 @@ impl Game {
                 if rem == 0 {
                     break;
                 }
-                if let Some(top) = (0..rows).find(|&r| filled[(r * cols + c) as usize]) {
+                if let Some(top) = (0..depth).find(|&r| filled[(r * cols + c) as usize]) {
                     if top > 0 {
                         filled[((top - 1) * cols + c) as usize] = true;
                         out.push(cell(top - 1, c));
@@ -1136,13 +1159,21 @@ impl Game {
                 break;
             }
         }
-        for c in 0..cols {
-            if rem == 0 {
-                break;
+        loop {
+            let mut any = false;
+            for c in 0..cols {
+                if rem == 0 {
+                    break;
+                }
+                if let Some(r) = (0..depth).find(|&r| !filled[(r * cols + c) as usize]) {
+                    filled[(r * cols + c) as usize] = true;
+                    out.push(cell(r, c));
+                    rem -= 1;
+                    any = true;
+                }
             }
-            if let Some(r) = (0..max_h).find(|&r| !filled[(r * cols + c) as usize]) {
-                out.push(cell(r, c));
-                rem -= 1;
+            if !any || rem == 0 {
+                break;
             }
         }
         out

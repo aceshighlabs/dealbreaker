@@ -1910,11 +1910,12 @@ pub struct StockRules {
     /// within the occupied rows.
     #[serde(default, skip_serializing_if = "is_false")]
     pub fill_grid_holes_then_row: bool,
-    /// With `fill_grid_holes_then_row`: phase 1 repeats. Each pass fills, for every non-empty
-    /// column in index order, the empty cell directly above that column's topmost card (one cell
-    /// per column per pass), and passes continue until every non-empty column's topmost card is
-    /// in row 0 or the stock runs out. Only then does phase 2 (the next row) run. Without this
-    /// flag phase 1 is a single pass over the lowest gap in each column.
+    /// With `fill_grid_holes_then_row`: both phases repeat, and the hole fill works within the
+    /// first `n` rows, where `n` is the most cards in any one column (at least 1). The deal adds a
+    /// new row instead when the top row is full and every column holds the same number of cards.
+    /// Phase 1 repeats passes that put a card directly above each column's first card, until none
+    /// can. Phase 2 repeats passes that put a card in each column's first remaining hole, until
+    /// none can or the stock runs out.
     #[serde(default, skip_serializing_if = "is_false")]
     pub fill_grid_holes_repeat: bool,
     /// When the stock is empty and finite redeals remain, pick up `to[count - 1 - redeals_used]`

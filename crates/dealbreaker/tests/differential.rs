@@ -4292,13 +4292,13 @@ fn grid_vertical_hole_fill() {
 fn grid_vertical_hole_fill_repeat() {
     let mut rules = Rules::new(
         "mini grid vertical hole fill repeat",
-        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]),
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6, 7, 8]),
         vec![
             GroupRules::new("stock", PileKind::Stock, 1),
             GroupRules::new("discard", PileKind::Foundation, 1)
                 .build(BuildBy::None, Dir::Up)
                 .empty(EmptyRule::None),
-            GroupRules::new("tableau", PileKind::Tableau, 9)
+            GroupRules::new("tableau", PileKind::Tableau, 12)
                 .build(BuildBy::None, Dir::Down)
                 .empty(EmptyRule::None)
                 .moves(MoveUnit::None)
@@ -4317,7 +4317,7 @@ fn grid_vertical_hole_fill_repeat() {
     st.fill_grid_holes_repeat = true;
     rules.stock = Some(st);
     rules.removal = vec![RemovalRules::new(
-        RemovalKind::PairsSumOtherSuit { total: 7 },
+        RemovalKind::PairsSumOtherSuit { total: 9 },
         &["tableau"],
         "discard",
     )];
