@@ -4289,6 +4289,43 @@ fn grid_vertical_hole_fill() {
 }
 
 #[test]
+fn grid_vertical_hole_fill_repeat() {
+    let mut rules = Rules::new(
+        "mini grid vertical hole fill repeat",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("discard", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Up)
+                .empty(EmptyRule::None),
+            GroupRules::new("tableau", PileKind::Tableau, 9)
+                .build(BuildBy::None, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::None)
+                .max_cards(1)
+                .layout(Layout::GridVertical { columns: 3 }),
+        ],
+        vec![
+            DealStep::to("tableau")
+                .piles(&[0, 1, 2, 3, 4, 5, 6, 7, 8])
+                .each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau");
+    st.fill_grid_holes_then_row = true;
+    st.fill_grid_holes_repeat = true;
+    rules.stock = Some(st);
+    rules.removal = vec![RemovalRules::new(
+        RemovalKind::PairsSumOtherSuit { total: 7 },
+        &["tableau"],
+        "discard",
+    )];
+    rules.win = WinRule::Empty(vec!["tableau".into(), "stock".into()]);
+    check(rules, 0..40);
+}
+
+#[test]
 fn push_off_grid() {
     let mut tab = GroupRules::new("tableau", PileKind::Tableau, 6)
         .moves(MoveUnit::Top)
@@ -4314,6 +4351,46 @@ fn push_off_grid() {
             DealStep::to("tableau").each(1),
         ],
     );
+    check(rules, 0..40);
+}
+
+#[test]
+fn push_off_bypasses_accept() {
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 6)
+        .moves(MoveUnit::Top)
+        .empty(EmptyRule::None)
+        .max_cards(2)
+        .layout(Layout::Grid { columns: 3 });
+    tab.reach = Some(vec![1, 3]);
+    tab.reach_both_ways = true;
+    tab.reach_grid = true;
+    tab.push_off_to = vec!["foundation".into()];
+    tab.push_off_bypasses_accept = true;
+    let rules = Rules::new(
+        "mini push off bypass",
+        Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("reserve", PileKind::Reserve, 1)
+                .moves(MoveUnit::Top)
+                .max_cards(1),
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .accepts_from(&["reserve"])
+                .max_accept(0)
+                .max_cards(4),
+            tab,
+        ],
+        vec![
+            DealStep::to("tableau").each(1).down(),
+            DealStep::to("tableau").each(1),
+        ],
+    );
+    let mut rules = rules;
+    rules.win = WinRule::Count {
+        group: "foundation".into(),
+        cards: 6,
+    };
     check(rules, 0..40);
 }
 
@@ -4590,7 +4667,7 @@ fn flush_at_len_and_match_depth_suit() {
     );
     r.win = WinRule::Count {
         group: "discard".into(),
-        cards: 8,
+        cards: 6,
     };
     check(r, 0..40);
 }

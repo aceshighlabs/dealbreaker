@@ -1713,6 +1713,10 @@
             "$ref": "#/definitions/PileOverride"
           }
         },
+        "push_off_bypasses_accept": {
+          "description": "With `push_off_to`: the pushed-off card is placed on its destination pile by the push-off itself, so the destination's own acceptance limits do not apply to it. The destination is still checked for its build rule, empty rule, capacity (`max_cards`) and availability, but not for `accepts_from`/`empty_accepts_from` membership or `max_accept`/`empty_max_accept`/ `non_empty_max_accept`. This lets a destination refuse direct moves from this group while still receiving pushed-off cards.",
+          "type": "boolean"
+        },
         "push_off_to": {
           "description": "Moving a single card onto a non-empty pile `to` of this group pushes `to`'s top card to the first accepting pile among these groups (tried in order) before placing the moved card.",
           "type": "array",
@@ -3181,6 +3185,10 @@
         },
         "face_up": {
           "description": "Keep the top card of the stock turned face up so it may be played or removed directly.",
+          "type": "boolean"
+        },
+        "fill_grid_holes_repeat": {
+          "description": "With `fill_grid_holes_then_row`: phase 1 repeats. Each pass fills, for every non-empty column in index order, the empty cell directly above that column's topmost card (one cell per column per pass), and passes continue until every non-empty column's topmost card is in row 0 or the stock runs out. Only then does phase 2 (the next row) run. Without this flag phase 1 is a single pass over the lowest gap in each column.",
           "type": "boolean"
         },
         "fill_grid_holes_then_row": {

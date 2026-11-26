@@ -1022,7 +1022,9 @@ impl Game {
         }
         for &dest_gi in &tg.push_off_to {
             for dest in self.groups[dest_gi as usize].piles() {
-                if dest != to && self.can_place(s, to, dest, 1) {
+                if dest != to
+                    && self.can_place_impl(s, to, dest, 1, None, tg.push_off_bypasses_accept)
+                {
                     return Some(dest);
                 }
             }
@@ -1061,6 +1063,9 @@ impl Game {
         }
         let mut out = Vec::new();
         let mut rem = stock_len;
+        if st.fill_grid_holes_repeat {
+            return self.grid_hole_fill_targets_repeat(s, tg, cols, max_h, rem);
+        }
         let mut phase1_row = vec![None::<u16>; cols as usize];
         // Phase 1: lowest empty cell (r, c) with r < max_h - 1 where (r + 1, c) is non-empty.
         if max_h >= 2 {
@@ -1086,6 +1091,56 @@ impl Game {
             if let Some(r) = (0..max_h).find(|&r| {
                 phase1_row[c as usize] != Some(r) && s.piles[cell(r, c) as usize].is_empty()
             }) {
+                out.push(cell(r, c));
+                rem -= 1;
+            }
+        }
+        out
+    }
+
+    /// `fill_grid_holes_repeat` variant: simulate repeated phase-1 passes on a virtual grid, then
+    /// one phase-2 pass over the remaining holes.
+    fn grid_hole_fill_targets_repeat(
+        &self,
+        s: &State,
+        tg: &crate::game::Group,
+        cols: u16,
+        max_h: u16,
+        mut rem: usize,
+    ) -> Vec<u16> {
+        let cell = |r: u16, c: u16| tg.start + r * cols + c;
+        let rows = tg.count / cols;
+        let mut filled = vec![false; (rows * cols) as usize];
+        for r in 0..rows {
+            for c in 0..cols {
+                filled[(r * cols + c) as usize] = !s.piles[cell(r, c) as usize].is_empty();
+            }
+        }
+        let mut out = Vec::new();
+        loop {
+            let mut any = false;
+            for c in 0..cols {
+                if rem == 0 {
+                    break;
+                }
+                if let Some(top) = (0..rows).find(|&r| filled[(r * cols + c) as usize]) {
+                    if top > 0 {
+                        filled[((top - 1) * cols + c) as usize] = true;
+                        out.push(cell(top - 1, c));
+                        rem -= 1;
+                        any = true;
+                    }
+                }
+            }
+            if !any || rem == 0 {
+                break;
+            }
+        }
+        for c in 0..cols {
+            if rem == 0 {
+                break;
+            }
+            if let Some(r) = (0..max_h).find(|&r| !filled[(r * cols + c) as usize]) {
                 out.push(cell(r, c));
                 rem -= 1;
             }
@@ -1136,7 +1191,7 @@ impl Game {
 
     /// Could `n` cards from the top of `from` go to `to`? Doesn't check the unit is movable.
     pub(crate) fn can_place(&self, s: &State, from: u16, to: u16, n: usize) -> bool {
-        self.can_place_with_limit(s, from, to, n, None)
+        self.can_place_impl(s, from, to, n, None, false)
     }
 
     fn can_place_with_limit(
@@ -1146,6 +1201,20 @@ impl Game {
         to: u16,
         n: usize,
         supermove_cap: Option<usize>,
+    ) -> bool {
+        self.can_place_impl(s, from, to, n, supermove_cap, false)
+    }
+
+    /// `bypass_accept` (push-off destinations only) skips the destination's source-group
+    /// membership masks and `max_accept` limits.
+    fn can_place_impl(
+        &self,
+        s: &State,
+        from: u16,
+        to: u16,
+        n: usize,
+        supermove_cap: Option<usize>,
+        bypass_accept: bool,
     ) -> bool {
         if from == to {
             return false;
@@ -1204,7 +1273,7 @@ impl Game {
             } else {
                 tg.accepts_from
             };
-            if (mask | tg.unrestricted_from) & (1 << fgi) == 0 {
+            if !bypass_accept && (mask | tg.unrestricted_from) & (1 << fgi) == 0 {
                 return false;
             }
         }
@@ -1309,9 +1378,10 @@ impl Game {
         if n == 0
             || n > src.len()
             || n < tr.min_accept as usize
-            || n > tr.max_accept as usize
-            || (dst.is_empty() && n > tr.empty_max_accept as usize)
-            || (!dst.is_empty() && n > tr.non_empty_max_accept as usize)
+            || (!bypass_accept
+                && (n > tr.max_accept as usize
+                    || (dst.is_empty() && n > tr.empty_max_accept as usize)
+                    || (!dst.is_empty() && n > tr.non_empty_max_accept as usize)))
             || (!dst.is_empty() && !tg.push_off_to.is_empty() && n != 1)
             || (if tg.replace_on_drop.is_some() {
                 0

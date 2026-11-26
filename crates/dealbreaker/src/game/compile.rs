@@ -364,6 +364,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.deal_empty_first
             || sr.open_next_on_rank.is_some()
             || sr.fill_grid_holes_then_row
+            || sr.fill_grid_holes_repeat
             || !sr.redeal_from_groups.is_empty()
             || sr.top_up_group_to.is_some()
             || sr.redeal_switch_to_auto_refill.is_some()
@@ -568,6 +569,12 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         };
         if g.fission_shift && columns.is_none() {
             return err(format!("{:?}: fission_shift needs a grid layout", g.name));
+        }
+        if g.push_off_bypasses_accept && g.push_off_to.is_empty() {
+            return err(format!(
+                "{:?}: push_off_bypasses_accept needs push_off_to",
+                g.name
+            ));
         }
         let push_off_to = g
             .push_off_to
@@ -776,6 +783,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             grid_vertical: matches!(g.layout, Some(Layout::GridVertical { .. })),
             grid_bottom_open: matches!(g.layout, Some(Layout::GridBottomOpen { .. })),
             push_off_to,
+            push_off_bypasses_accept: g.push_off_bypasses_accept,
             fission_shift: g.fission_shift,
             requires_same_index_groups_non_empty,
             from_pile_sets,
@@ -1040,6 +1048,9 @@ fn compile_stock(
             if sr.fill_grid_holes_then_row && groups[target as usize].columns.is_none() {
                 return err("stock fill_grid_holes_then_row needs a grid target group");
             }
+            if sr.fill_grid_holes_repeat && !sr.fill_grid_holes_then_row {
+                return err("stock fill_grid_holes_repeat needs fill_grid_holes_then_row");
+            }
             if sr.redeal_redistribute_reverse && sr.unlimited_redeals {
                 return err("stock redeal_redistribute_reverse requires finite redeals");
             }
@@ -1228,6 +1239,7 @@ fn compile_stock(
                 skip_run_with_rank: sr.skip_run_with_rank,
                 open_next_on_rank: sr.open_next_on_rank,
                 fill_grid_holes_then_row: sr.fill_grid_holes_then_row,
+                fill_grid_holes_repeat: sr.fill_grid_holes_repeat,
                 redeal_redistribute_reverse: sr.redeal_redistribute_reverse,
                 skip_when_same_index_full,
                 redeal_from_groups,
@@ -1573,6 +1585,7 @@ fn can_compress_talon(
                 && !s.face_up
                 && s.open_next_on_rank.is_none()
                 && !s.fill_grid_holes_then_row
+                && !s.fill_grid_holes_repeat
                 && !s.redeal_redistribute_reverse
                 && s.skip_when_same_index_full.is_none()
                 && !s.only_when_empty_first_round

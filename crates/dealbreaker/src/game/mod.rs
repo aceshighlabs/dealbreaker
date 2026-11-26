@@ -285,6 +285,8 @@ pub(crate) struct Group {
     pub grid_bottom_open: bool,
     /// Groups tried in order when pushing `to`'s top card off before placing onto a non-empty pile.
     pub push_off_to: Vec<u16>,
+    /// Push-off destinations skip `accepts_from`/`max_accept` checks.
+    pub push_off_bypasses_accept: bool,
     /// Shift bottom `k / 2` contiguous piles above an emptied pile down by one row.
     pub fission_shift: bool,
     /// Pile `i` accepts cards only while pile `i % other.count` is non-empty in every listed group.
@@ -566,6 +568,7 @@ impl Group {
             grid_vertical: false,
             grid_bottom_open: false,
             push_off_to: Vec::new(),
+            push_off_bypasses_accept: false,
             fission_shift: false,
             requires_same_index_groups_non_empty: Vec::new(),
             from_pile_sets: None,
@@ -616,6 +619,7 @@ pub(crate) struct Stock {
     pub skip_run_with_rank: Option<u8>,
     pub open_next_on_rank: Option<u8>,
     pub fill_grid_holes_then_row: bool,
+    pub fill_grid_holes_repeat: bool,
     pub redeal_redistribute_reverse: bool,
     pub skip_when_same_index_full: Option<u16>,
     pub redeal_from_groups: Vec<u16>,
@@ -662,6 +666,7 @@ impl Stock {
             || self.deal_empty_first
             || self.open_next_on_rank.is_some()
             || self.fill_grid_holes_then_row
+            || self.fill_grid_holes_repeat
             || self.redeal_redistribute_reverse
             || self.skip_when_same_index_full.is_some()
             || self.top_up_group_to.is_some()

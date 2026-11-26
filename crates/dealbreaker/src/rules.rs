@@ -758,6 +758,14 @@ pub struct GroupRules {
     /// first accepting pile among these groups (tried in order) before placing the moved card.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub push_off_to: Vec<String>,
+    /// With `push_off_to`: the pushed-off card is placed on its destination pile by the push-off
+    /// itself, so the destination's own acceptance limits do not apply to it. The destination is
+    /// still checked for its build rule, empty rule, capacity (`max_cards`) and availability, but
+    /// not for `accepts_from`/`empty_accepts_from` membership or `max_accept`/`empty_max_accept`/
+    /// `non_empty_max_accept`. This lets a destination refuse direct moves from this group while
+    /// still receiving pushed-off cards.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub push_off_bypasses_accept: bool,
     /// When a move empties pile `i` in this grid group, count contiguous non-empty piles directly
     /// above `i` (`k` piles) and shift the bottom `k / 2` of them down by one row.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1178,6 +1186,7 @@ impl GroupRules {
             empty_match_suit_of: None,
             from_requires_left_empty: false,
             push_off_to: Vec::new(),
+            push_off_bypasses_accept: false,
             fission_shift: false,
             wild_permissive: false,
             min_accept: None,
@@ -1444,6 +1453,11 @@ impl GroupRules {
 
     pub fn push_off_to(mut self, groups: &[&str]) -> Self {
         self.push_off_to = groups.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    pub fn push_off_bypasses_accept(mut self) -> Self {
+        self.push_off_bypasses_accept = true;
         self
     }
 
@@ -1896,6 +1910,13 @@ pub struct StockRules {
     /// within the occupied rows.
     #[serde(default, skip_serializing_if = "is_false")]
     pub fill_grid_holes_then_row: bool,
+    /// With `fill_grid_holes_then_row`: phase 1 repeats. Each pass fills, for every non-empty
+    /// column in index order, the empty cell directly above that column's topmost card (one cell
+    /// per column per pass), and passes continue until every non-empty column's topmost card is
+    /// in row 0 or the stock runs out. Only then does phase 2 (the next row) run. Without this
+    /// flag phase 1 is a single pass over the lowest gap in each column.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fill_grid_holes_repeat: bool,
     /// When the stock is empty and finite redeals remain, pick up `to[count - 1 - redeals_used]`
     /// face-down (top-to-bottom), deal its cards face-up rightward from that index wrapping
     /// around `to[0..count]`, and increment `redeals_used`.
@@ -1972,6 +1993,7 @@ impl StockRules {
             skip_run_with_rank: None,
             open_next_on_rank: None,
             fill_grid_holes_then_row: false,
+            fill_grid_holes_repeat: false,
             redeal_redistribute_reverse: false,
             skip_when_same_index_full: None,
             redeal_from_groups: Vec::new(),
