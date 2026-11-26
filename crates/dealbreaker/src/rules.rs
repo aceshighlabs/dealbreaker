@@ -737,6 +737,19 @@ pub struct GroupRules {
     /// A face-down top card turns up only while some pile of the named group is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flip_when_any_empty: Option<String>,
+    /// When the destination pile holds a single card, accept any single card regardless of `build`
+    /// rules.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub accept_any_on_single: bool,
+    /// Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the
+    /// named group is non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_requires_same_index_non_empty: Option<String>,
+    /// Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the
+    /// named group is non-empty and the incoming card's suit matches that pile's bottom card's
+    /// suit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub empty_match_suit_of: Option<String>,
 }
 
 /// When two piles in the same group may swap their contents on a move from one to the other.
@@ -999,6 +1012,9 @@ impl GroupRules {
             flip_after_prev_empty: false,
             flip_when_all_at_most: None,
             flip_when_any_empty: None,
+            accept_any_on_single: false,
+            empty_requires_same_index_non_empty: None,
+            empty_match_suit_of: None,
         }
     }
 
@@ -1229,6 +1245,21 @@ impl GroupRules {
 
     pub fn rank_sequence(mut self, ranks: &[u8]) -> Self {
         self.rank_sequence = ranks.to_vec();
+        self
+    }
+
+    pub fn accept_any_on_single(mut self) -> Self {
+        self.accept_any_on_single = true;
+        self
+    }
+
+    pub fn empty_requires_same_index_non_empty(mut self, group: &str) -> Self {
+        self.empty_requires_same_index_non_empty = Some(group.to_string());
+        self
+    }
+
+    pub fn empty_match_suit_of(mut self, group: &str) -> Self {
+        self.empty_match_suit_of = Some(group.to_string());
         self
     }
 }
@@ -1599,6 +1630,12 @@ pub struct StockRules {
     /// build rule goes) includes a card of this rank (Fechter's Game: a king run on top).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_run_with_rank: Option<u8>,
+    /// For a multi-pile target: deal one card at a time; if its rank equals this rank, deal it to
+    /// the first empty target pile (falling back to the last non-empty pile, or the first pile if
+    /// all are empty); otherwise deal it to the last non-empty target pile (or the first pile if
+    /// all are empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_next_on_rank: Option<u8>,
 }
 
 impl StockRules {
@@ -1636,7 +1673,13 @@ impl StockRules {
             skip_built_from: None,
             max_deals: None,
             skip_run_with_rank: None,
+            open_next_on_rank: None,
         }
+    }
+
+    pub fn open_next_on_rank(mut self, rank: u8) -> Self {
+        self.open_next_on_rank = Some(rank);
+        self
     }
 }
 
@@ -1971,9 +2014,19 @@ pub enum RemovalKind {
     /// Remove `1..=max_len` consecutive non-empty piles in a group when the piles immediately
     /// before and after the run match in suit or rank.
     BetweenMatch { max_len: u8 },
-    /// Remove `1..=max_len` consecutive non-empty piles in a group when the sum of their ranks is
-    /// a multiple of `divisor`.
-    ContiguousSumMultiple { divisor: u8, max_len: u8 },
+    /// Remove `min_len..=max_len` (default `min_len`: 1) consecutive non-empty piles in a group
+    /// when the sum of their ranks (with J/Q/K counting as 10 if `face_ten` is set) is a multiple
+    /// of `divisor` and at most `max_sum` (if set).
+    ContiguousSumMultiple {
+        divisor: u8,
+        max_len: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_len: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_sum: Option<u8>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        face_ten: bool,
+    },
     /// Remove two playable cards of the same rank when that rank is listed in `ranks`.
     SameRankIn { ranks: Vec<u8> },
     /// Remove two playable cards whose ranks differ by one of `distances` (Cheops: 0 or 1,

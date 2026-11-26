@@ -51,6 +51,9 @@ pub enum Action {
     /// Remove the top cards of some piles together, to the rule's discard pile.
     /// `rule` is the index of the removal rule; `piles[..n]` are sorted pile numbers.
     Remove { rule: u8, n: u8, piles: [u16; 4] },
+    /// Remove the top cards of `len` consecutive piles starting at `start`, to the rule's
+    /// discard pile (used for variable-length contiguous removals longer than 4 piles).
+    RemoveRange { rule: u8, start: u16, len: u16 },
 }
 
 /// A move as the solver plays it: `talon` stock deals (or redeals) first, then the action.
@@ -247,6 +250,13 @@ pub(crate) struct Group {
     pub flip_when_all_at_most: Option<u16>,
     /// A face-down top turns up only while some pile of this group is empty.
     pub flip_when_any_empty: Option<u16>,
+    /// When the destination pile holds a single card, accept any single card regardless of `build`.
+    pub accept_any_on_single: bool,
+    /// Empty pile `i` accepts cards only while pile `i % other.count` of this group is non-empty.
+    pub empty_requires_same_index_non_empty: Option<u16>,
+    /// Empty pile `i` accepts cards only while pile `i % other.count` of this group is non-empty
+    /// and the card's suit matches that pile's bottom card's suit.
+    pub empty_match_suit_of: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -356,6 +366,8 @@ impl Group {
             || self.moves_when_same_index_empty.is_some()
             || self.requires_same_index_non_empty.is_some()
             || self.accept_when_same_index_empty.is_some()
+            || self.empty_requires_same_index_non_empty.is_some()
+            || self.empty_match_suit_of.is_some()
             || self.move_from_frontier.is_some()
             || self.empty_open_after_bases.is_some()
             || self.empty_open_when_full.is_some()
@@ -475,6 +487,9 @@ impl Group {
             flip_after_prev_empty: false,
             flip_when_all_at_most: None,
             flip_when_any_empty: None,
+            accept_any_on_single: false,
+            empty_requires_same_index_non_empty: None,
+            empty_match_suit_of: None,
         }
     }
 }
@@ -514,6 +529,7 @@ pub(crate) struct Stock {
     pub skip_built_from: Option<u8>,
     pub max_deals: Option<u32>,
     pub skip_run_with_rank: Option<u8>,
+    pub open_next_on_rank: Option<u8>,
 }
 
 impl Stock {
@@ -549,6 +565,7 @@ impl Stock {
             || self.skip_empty
             || self.first_empty
             || self.deal_empty_first
+            || self.open_next_on_rank.is_some()
     }
 }
 
@@ -755,6 +772,9 @@ impl Game {
                         .map(|&p| self.pile_ref(p))
                         .collect(),
                 }),
+                Action::RemoveRange { start, len, .. } => out.push(Step::Remove {
+                    piles: (start..start + len).map(|p| self.pile_ref(p)).collect(),
+                }),
             }
             self.apply(&mut s, Move::new(mv.action), &mut j);
             j.clear();
@@ -793,8 +813,13 @@ impl Game {
                 want.sort_unstable();
                 let mut moves = Vec::new();
                 self.gen_removals(s, None, &mut moves);
-                return moves.into_iter().find(|m| {
-                    matches!(m.action, Action::Remove { n, piles, .. } if piles[..n as usize] == want[..])
+                return moves.into_iter().find(|m| match m.action {
+                    Action::Remove { n, piles, .. } => piles[..n as usize] == want[..],
+                    Action::RemoveRange { start, len, .. } => {
+                        want.len() == len as usize
+                            && want.iter().enumerate().all(|(i, &p)| p == start + i as u16)
+                    }
+                    _ => false,
                 });
             }
         };
@@ -1016,5 +1041,213 @@ mod tests {
             .find(|st| matches!(st, Step::Remove { .. }))
             .expect("pyramid seed 1 has a removal");
         assert!(g_pyr.step_to_move(&s_pyr, &remove).is_some());
+    }
+
+    #[test]
+    fn contiguous_sum_range_and_r1_mechanics() {
+        use crate::card::{Card, Suit};
+
+        // 1) Variable-length ContiguousSumMultiple (len = 6 > 4 -> Action::RemoveRange),
+        //    min_len = 2, max_sum = 30, face_ten = true.
+        let mut t = GroupRules::new("tableau", PileKind::Tableau, 10)
+            .empty(EmptyRule::None)
+            .moves(MoveUnit::None)
+            .max_cards(1);
+        t.compact = false;
+        let mut r = Rules::new(
+            "contiguous_range_test",
+            Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 11, 12, 13]),
+            vec![
+                GroupRules::new("foundation", PileKind::Foundation, 1)
+                    .build(BuildBy::None, Dir::Up)
+                    .empty(EmptyRule::None),
+                t,
+                GroupRules::new("stock", PileKind::Stock, 1),
+            ],
+            vec![
+                DealStep::to("tableau").piles(&[0]).each(1),
+                DealStep::to("stock").rest().down(),
+            ],
+        );
+        r.removal = vec![RemovalRules::new(
+            RemovalKind::ContiguousSumMultiple {
+                divisor: 10,
+                max_len: 10,
+                min_len: Some(2),
+                max_sum: Some(30),
+                face_ten: true,
+            },
+            &["tableau"],
+            "foundation",
+        )];
+        r.win = WinRule::Count {
+            group: "foundation".into(),
+            cards: 6,
+        };
+        // Serde round-trip check.
+        let json = serde_json::to_string(&r).unwrap();
+        let r_back: Rules = serde_json::from_str(&json).unwrap();
+        assert_eq!(r, r_back);
+        // Existing JSON without new ContiguousSumMultiple fields deserializes with defaults.
+        let legacy_json = r#"{"contiguous_sum_multiple":{"divisor":10,"max_len":4}}"#;
+        let legacy: RemovalKind = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(
+            legacy,
+            RemovalKind::ContiguousSumMultiple {
+                divisor: 10,
+                max_len: 4,
+                min_len: None,
+                max_sum: None,
+                face_ten: false,
+            }
+        );
+
+        let g = Game::new(r).unwrap();
+        assert!(!g.groups[1].symmetric);
+        let mut s = g.deal(0);
+        for p in &mut s.piles {
+            p.clear();
+        }
+        // Piles 1..=6 (tableau 0..=5): 1 + 2 + 3 + 4 + J(10) + Q(10) = 30 (6 cards).
+        // Pile 7 (tableau 6): K(10) -> single K blocked by min_len=2, and 30+10=40 blocked by max_sum=30.
+        let tab = g.groups[1].start;
+        s.piles[tab as usize].push(Card::new(Suit::Spades, 1));
+        s.piles[tab as usize + 1].push(Card::new(Suit::Spades, 2));
+        s.piles[tab as usize + 2].push(Card::new(Suit::Spades, 3));
+        s.piles[tab as usize + 3].push(Card::new(Suit::Spades, 4));
+        s.piles[tab as usize + 4].push(Card::new(Suit::Hearts, 11));
+        s.piles[tab as usize + 5].push(Card::new(Suit::Hearts, 12));
+        s.piles[tab as usize + 6].push(Card::new(Suit::Hearts, 13));
+
+        let moves = g.legal_moves(&s);
+        let range_mv = moves
+            .iter()
+            .copied()
+            .find(|m| matches!(m.action, Action::RemoveRange { len: 6, .. }))
+            .expect("6-card contiguous removal totaling 30");
+        // 7-card sum is 40 > max_sum(30), and single J/Q/K is < min_len(2).
+        assert!(!moves
+            .iter()
+            .any(|m| matches!(m.action, Action::RemoveRange { len: 7, .. })));
+        assert!(!moves
+            .iter()
+            .any(|m| matches!(m.action, Action::Remove { n: 1, .. })));
+
+        let steps = g.steps(&s, &[range_mv]);
+        assert_eq!(
+            steps[0],
+            Step::Remove {
+                piles: (0..6)
+                    .map(|index| PileRef {
+                        group: "tableau".into(),
+                        index,
+                    })
+                    .collect()
+            }
+        );
+        assert_eq!(g.step_to_move(&s, &steps[0]), Some(range_mv));
+
+        let orig = s.clone();
+        let mut j = Vec::new();
+        g.apply(&mut s, range_mv, &mut j);
+        assert_eq!(s.piles[g.groups[0].start as usize].len(), 6);
+        assert!(g.is_won(&s));
+        g.undo_to(&mut s, &mut j, 0);
+        assert_eq!(s, orig);
+
+        // 2) open_next_on_rank + accept_any_on_single + empty_requires_same_index_non_empty + empty_match_suit_of.
+        let mut r2 = Rules::new(
+            "r1_gates_test",
+            Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]),
+            vec![
+                GroupRules::new("stock", PileKind::Stock, 1),
+                GroupRules::new("foundation", PileKind::Foundation, 2)
+                    .build(BuildBy::Suit, Dir::Up)
+                    .empty(EmptyRule::Rank(1))
+                    .max_cards(4),
+                GroupRules::new("tableau", PileKind::Tableau, 4)
+                    .build(BuildBy::Suit, Dir::Down)
+                    .moves(MoveUnit::Top)
+                    .empty(EmptyRule::Any)
+                    .accept_any_on_single()
+                    .empty_requires_same_index_non_empty("foundation")
+                    .empty_match_suit_of("foundation"),
+            ],
+            vec![DealStep::to("stock").rest().down()],
+        );
+        r2.stock = Some(StockRules::to("tableau").open_next_on_rank(4));
+        let g2 = Game::new(r2).unwrap();
+        assert!(!g2.compress_talon);
+        assert!(!g2.any_autoplay);
+        assert!(!g2.groups[1].symmetric);
+        assert!(!g2.groups[2].symmetric);
+
+        let mut s2 = g2.deal(0);
+        for p in &mut s2.piles {
+            p.clear();
+        }
+        let sp = g2.stock_pile.unwrap() as usize;
+        let t0 = g2.groups[2].start as usize;
+        let f0 = g2.groups[1].start as usize;
+        // Put 2S then 4H on stock (top of stock is 4H, then 2S).
+        s2.piles[sp].push(Card::new(Suit::Spades, 2).down());
+        s2.piles[sp].push(Card::new(Suit::Hearts, 4).down());
+
+        // Deal 1 (4H == open_next_on_rank 4): goes to first empty pile t0.
+        let s2_before = s2.clone();
+        let mut j2 = Vec::new();
+        g2.apply(&mut s2, Move::new(Action::Deal), &mut j2);
+        assert_eq!(s2.piles[t0], vec![Card::new(Suit::Hearts, 4)]);
+        // Deal 2 (2S != 4): goes to last non-empty pile t0.
+        g2.apply(&mut s2, Move::new(Action::Deal), &mut j2);
+        assert_eq!(
+            s2.piles[t0],
+            vec![Card::new(Suit::Hearts, 4), Card::new(Suit::Spades, 2)]
+        );
+        g2.undo_to(&mut s2, &mut j2, 0);
+        assert_eq!(s2, s2_before);
+
+        // Verify accept_any_on_single and empty_match_suit_of:
+        // Put 2H on t1 (single card), 3S on t0, AS on f0.
+        s2.piles[sp].clear();
+        s2.piles[f0].push(Card::new(Suit::Spades, 1));
+        s2.piles[t0].push(Card::new(Suit::Spades, 3));
+        s2.piles[t0 + 1].push(Card::new(Suit::Hearts, 2));
+        // 3S can go on 2H (len == 1, accept_any_on_single).
+        assert!(g2.is_legal(
+            &s2,
+            Move::new(Action::Transfer {
+                from: t0 as u16,
+                to: (t0 + 1) as u16,
+                count: 1,
+            })
+        ));
+        // 2H CANNOT go on empty t2 (f0 has Spades, t2 % 2 == 0 -> must match Spades).
+        assert!(!g2.is_legal(
+            &s2,
+            Move::new(Action::Transfer {
+                from: (t0 + 1) as u16,
+                to: (t0 + 2) as u16,
+                count: 1,
+            })
+        ));
+        // 3S CAN go on empty t2 (f0 has Spades, t2 % 2 == 0).
+        assert!(g2.is_legal(
+            &s2,
+            Move::new(Action::Transfer {
+                from: t0 as u16,
+                to: (t0 + 2) as u16,
+                count: 1,
+            })
+        ));
+        // 3S CANNOT go on empty t3 (f1 is empty).
+        assert!(!g2.is_legal(
+            &s2,
+            Move::new(Action::Transfer {
+                from: t0 as u16,
+                to: (t0 + 3) as u16,
+                count: 1,
+            })
+        ));
     }
 }

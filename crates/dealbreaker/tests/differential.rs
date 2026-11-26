@@ -2176,6 +2176,9 @@ fn ribbon_replace_and_removals() {
             RemovalKind::ContiguousSumMultiple {
                 divisor: 5,
                 max_len: 3,
+                min_len: None,
+                max_sum: None,
+                face_ten: false,
             },
             10u16,
         ),
@@ -4051,4 +4054,98 @@ fn ring_neighbours_and_ring_runs() {
         length: 3,
     };
     check(rules, 0..60);
+}
+
+#[test]
+fn contiguous_sum_face_ten() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 11, 12]);
+    let mut t = GroupRules::new("tableau", PileKind::Tableau, 12)
+        .empty(EmptyRule::None)
+        .moves(MoveUnit::None)
+        .max_cards(1);
+    t.compact = true;
+    let mut r = Rules::new(
+        "mini-contiguous-sum-face-ten",
+        pack,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Up)
+                .empty(EmptyRule::None),
+            t,
+        ],
+        vec![
+            DealStep::to("tableau").piles(&[0, 1, 2, 3, 4, 5]).each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau");
+    st.first_empty = true;
+    r.stock = Some(st);
+    r.removal = vec![RemovalRules::new(
+        RemovalKind::ContiguousSumMultiple {
+            divisor: 10,
+            max_len: 10,
+            min_len: Some(2),
+            max_sum: Some(30),
+            face_ten: true,
+        },
+        &["tableau"],
+        "foundation",
+    )];
+    r.win = WinRule::Count {
+        group: "foundation".into(),
+        cards: 12,
+    };
+    check(r, 0..40);
+}
+
+#[test]
+fn open_next_on_rank_and_single() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]);
+    let mut r = Rules::new(
+        "mini-open-next-and-single",
+        pack,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::None, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any)
+                .accept_any_on_single()
+                .empty_requires_same_index_non_empty("foundation"),
+        ],
+        vec![
+            DealStep::to("tableau").piles(&[0]).each(4),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.stock = Some(StockRules::to("tableau").open_next_on_rank(6));
+    check(r, 0..40);
+}
+
+#[test]
+fn empty_match_suit_of() {
+    let pack = Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4, 5]);
+    let r = Rules::new(
+        "mini-empty-match-suit-of",
+        pack,
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("tableau", PileKind::Tableau, 6)
+                .build(BuildBy::Suit, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any)
+                .empty_match_suit_of("foundation"),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 3, 2, 2, 2])],
+    );
+    check(r, 0..40);
 }

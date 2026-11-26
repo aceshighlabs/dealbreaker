@@ -326,6 +326,33 @@ impl Game {
                     self.deal_from_stock(s, j, st.pile, p, n);
                 }
             }
+            _ if st.open_next_on_rank.is_some() => {
+                if round_targets.is_empty() {
+                    return;
+                }
+                let r = st.open_next_on_rank.unwrap();
+                for _ in 0..count {
+                    let Some(&top) = s.piles[st.pile as usize].last() else {
+                        break;
+                    };
+                    let last_non_empty = round_targets
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|&p| !s.piles[p as usize].is_empty());
+                    let dst = if !top.is_joker() && top.rank() == r {
+                        round_targets
+                            .iter()
+                            .copied()
+                            .find(|&p| s.piles[p as usize].is_empty())
+                            .or(last_non_empty)
+                            .unwrap_or(round_targets[0])
+                    } else {
+                        last_non_empty.unwrap_or(round_targets[0])
+                    };
+                    self.deal_from_stock(s, j, st.pile, dst, 1);
+                }
+            }
             _ if st.skip_run_with_rank.is_some() => {
                 let r = st.skip_run_with_rank.unwrap();
                 let targets: Vec<u16> = round_targets
@@ -1568,6 +1595,14 @@ impl Game {
                     self.push(s, j, Op::Shift { from, to, count: 1 });
                 }
                 self.settle_with(s, j, &piles[..n as usize]);
+            }
+            Action::RemoveRange { rule, start, len } => {
+                let to = self.removal[rule as usize].to;
+                for from in start..start + len {
+                    self.push(s, j, Op::Shift { from, to, count: 1 });
+                }
+                let touched: Vec<u16> = (start..start + len).collect();
+                self.settle_with(s, j, &touched);
             }
         }
     }

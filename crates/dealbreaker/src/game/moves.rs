@@ -1141,6 +1141,11 @@ impl Game {
         }
         let ok = if unrestricted
             || (tg.accept_on_face_down && dst.last().is_some_and(|c| !c.is_face_up()))
+            || (tg.accept_any_on_single
+                && dst.len() == 1
+                && n == 1
+                && dst[0].is_face_up()
+                && (tr.admits >> card.face() & 1 != 0))
         {
             true
         } else if let Some(n) = tg.repeat_rank {
@@ -1245,6 +1250,27 @@ impl Game {
             let ref_pile = self.groups[ref_gi as usize].start + (to - tg.start);
             if from != ref_pile && !s.piles[ref_pile as usize].is_empty() {
                 return false;
+            }
+        }
+        if let Some(ref_gi) = tg.empty_requires_same_index_non_empty {
+            if dst.is_empty() {
+                let ref_g = &self.groups[ref_gi as usize];
+                let ref_pile = ref_g.start + ((to - tg.start) % ref_g.count);
+                if s.piles[ref_pile as usize].is_empty() {
+                    return false;
+                }
+            }
+        }
+        if let Some(ref_gi) = tg.empty_match_suit_of {
+            if dst.is_empty() {
+                let ref_g = &self.groups[ref_gi as usize];
+                let ref_pile = ref_g.start + ((to - tg.start) % ref_g.count);
+                let Some(&ref_bottom) = s.piles[ref_pile as usize].first() else {
+                    return false;
+                };
+                if !card.is_joker() && !ref_bottom.is_joker() && card.suit() != ref_bottom.suit() {
+                    return false;
+                }
             }
         }
         if tg.requires_prev_non_empty
@@ -1477,6 +1503,7 @@ impl Game {
                     if !tr.complete_runs
                         && tg.unrestricted_from == 0
                         && tg.rank_sequence.is_empty()
+                        && !(tg.accept_any_on_single && dst.len() == 1)
                         && tr.build.by == BuildBy::None
                         && tg.swap_bases.is_none()
                         && tg.final_from_same_index.is_none()
@@ -1524,6 +1551,12 @@ impl Game {
                     || tg.final_from_same_index.is_some()
                 {
                     u64::MAX
+                } else if tg.accept_any_on_single && dst.len() == 1 {
+                    if dst[0].is_face_up() {
+                        tr.admits
+                    } else {
+                        continue;
+                    }
                 } else if dst_empty {
                     let m = self.empty_set(to, s);
                     if m == 0 {
@@ -1633,7 +1666,10 @@ impl Game {
                             if tr.empty == EmptyRule::None {
                                 continue;
                             }
-                        } else if tr.build.by == BuildBy::None && tg.swap_bases.is_none() {
+                        } else if !(tg.accept_any_on_single && dst.len() == 1)
+                            && tr.build.by == BuildBy::None
+                            && tg.swap_bases.is_none()
+                        {
                             continue;
                         }
                     }
@@ -1677,6 +1713,7 @@ impl Game {
                     && !tr.complete_runs
                     && !dst_empty
                     && !unrestricted
+                    && !(tg.accept_any_on_single && dst.len() == 1)
                     && tg.rank_sequence.is_empty()
                     && tg.swap_bases.is_none()
                 {
@@ -1999,9 +2036,18 @@ impl Game {
                         }
                     }
                 }
-                RemovalKind::ContiguousSumMultiple { divisor, max_len } => {
+                RemovalKind::ContiguousSumMultiple {
+                    divisor,
+                    max_len,
+                    min_len,
+                    max_sum,
+                    face_ten,
+                } => {
                     let div = *divisor as u32;
+                    let min_l = min_len.unwrap_or(1) as usize;
                     let max_l = *max_len as usize;
+                    let max_s = max_sum.map(|m| m as u32);
+                    let mut buf: Vec<u16> = Vec::with_capacity(max_l);
                     for (gi, g) in self.groups.iter().enumerate() {
                         if r.from & (1 << gi) == 0 {
                             continue;
@@ -2010,7 +2056,7 @@ impl Game {
                         let end = g.start + g.count;
                         for p in start..end {
                             let mut sum = 0u32;
-                            let mut buf = [0u16; 4];
+                            buf.clear();
                             for k in 0..max_l {
                                 let q = p + k as u16;
                                 if q >= end || !self.available(s, q) {
@@ -2019,13 +2065,38 @@ impl Game {
                                 let Some(&c) = s.piles[q as usize].last() else {
                                     break;
                                 };
-                                if !c.is_face_up() || c.is_joker() {
+                                if !c.is_face_up()
+                                    || c.is_joker()
+                                    || r.exclude_ranks.contains(&c.rank())
+                                {
                                     break;
                                 }
-                                sum += c.rank() as u32;
-                                buf[k] = q;
-                                if sum % div == 0 {
-                                    emit(&buf[..=k]);
+                                let val = if *face_ten && c.rank() > 10 {
+                                    10
+                                } else {
+                                    c.rank() as u32
+                                };
+                                sum += val;
+                                if max_s.is_some_and(|m| sum > m) {
+                                    break;
+                                }
+                                buf.push(q);
+                                let len = k + 1;
+                                if len >= min_l
+                                    && sum % div == 0
+                                    && only.is_none_or(|o| o >= p && o <= q)
+                                    && neighbours(&buf)
+                                {
+                                    let action = if len <= 4 {
+                                        removal_action(ri, &buf)
+                                    } else {
+                                        Action::RemoveRange {
+                                            rule: ri as u8,
+                                            start: p,
+                                            len: len as u16,
+                                        }
+                                    };
+                                    out.push(Move::new(action));
                                 }
                             }
                         }

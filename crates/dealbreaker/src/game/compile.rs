@@ -224,6 +224,9 @@ fn compile_pile_rules(
         && !g.requires_prev_non_empty
         && g.requires_same_index_non_empty.is_none()
         && g.accept_when_same_index_empty.is_none()
+        && !g.accept_any_on_single
+        && g.empty_requires_same_index_non_empty.is_none()
+        && g.empty_match_suit_of.is_none()
         && !g.match_longest_rank
         && !g.lock_build_dir
         && !g.lock_pile_dir
@@ -304,6 +307,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.skip_empty
             || sr.first_empty
             || sr.deal_empty_first
+            || sr.open_next_on_rank.is_some()
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
     // dealt, so no foundation play is free of consequences. A joker can stand on any card, so
@@ -317,6 +321,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             gr.no_build_single_while_stock
                 || gr.flip_when_any_empty.is_some()
                 || gr.flip_after_prev_empty
+                || gr.accept_any_on_single
+                || gr.empty_requires_same_index_non_empty.is_some()
+                || gr.empty_match_suit_of.is_some()
         });
 
     let mut groups = Vec::new();
@@ -439,6 +446,14 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             }
         };
         let flip_when_any_empty = match &g.flip_when_any_empty {
+            None => None,
+            Some(name) => Some(find_group(rules, name)?),
+        };
+        let empty_requires_same_index_non_empty = match &g.empty_requires_same_index_non_empty {
+            None => None,
+            Some(name) => Some(find_group(rules, name)?),
+        };
+        let empty_match_suit_of = match &g.empty_match_suit_of {
             None => None,
             Some(name) => Some(find_group(rules, name)?),
         };
@@ -575,6 +590,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             flip_after_prev_empty: g.flip_after_prev_empty,
             flip_when_all_at_most: g.flip_when_all_at_most,
             flip_when_any_empty,
+            accept_any_on_single: g.accept_any_on_single,
+            empty_requires_same_index_non_empty,
+            empty_match_suit_of,
         };
         grp.symmetric = g.layout.is_none()
             && g.piles.is_empty()
@@ -713,6 +731,9 @@ fn compile_stock(
             if sr.count == 0 {
                 return err("stock count must be at least 1");
             }
+            if let Some(r) = sr.open_next_on_rank {
+                validate_rank("stock open_next_on_rank", r)?;
+            }
             if sr.count_per_round.contains(&0) {
                 return err("stock count_per_round entries must be at least 1");
             }
@@ -834,6 +855,7 @@ fn compile_stock(
                 skip_built_from: sr.skip_built_from,
                 max_deals: sr.max_deals,
                 skip_run_with_rank: sr.skip_run_with_rank,
+                open_next_on_rank: sr.open_next_on_rank,
             };
             if s.redeals > 0 && s.target_kind == PileKind::Foundation {
                 return err("redeals can't gather from a foundation group");
@@ -876,6 +898,14 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
             mark(groups, r as usize, true);
             mark(groups, i, true);
         }
+        if let Some(r) = groups[i].empty_requires_same_index_non_empty {
+            mark(groups, r as usize, true);
+            mark(groups, i, true);
+        }
+        if let Some(r) = groups[i].empty_match_suit_of {
+            mark(groups, r as usize, true);
+            mark(groups, i, true);
+        }
         if let Some(r) = groups[i].flip_when_same_index_full {
             mark(groups, r as usize, false);
         }
@@ -889,7 +919,11 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
     is_refill_source
 }
 
-fn compile_removals(rules: &Rules, groups: &[Group]) -> Result<Vec<Removal>, RulesError> {
+fn compile_removals(
+    rules: &Rules,
+    groups: &mut [Group],
+    is_refill_source: &mut [bool],
+) -> Result<Vec<Removal>, RulesError> {
     let mut removal = Vec::new();
     for r in &rules.removal {
         match &r.kind {
@@ -898,17 +932,50 @@ fn compile_removals(rules: &Rules, groups: &[Group]) -> Result<Vec<Removal>, Rul
                     return err("between_match max_len must be 1..=4");
                 }
             }
-            RemovalKind::ContiguousSumMultiple { divisor, max_len } => {
+            RemovalKind::ContiguousSumMultiple {
+                divisor,
+                max_len,
+                min_len,
+                max_sum,
+                face_ten: _,
+            } => {
                 if *divisor == 0 {
                     return err("contiguous_sum_multiple divisor must be at least 1");
                 }
-                if *max_len == 0 || *max_len > 4 {
-                    return err("contiguous_sum_multiple max_len must be 1..=4");
+                if *max_len == 0 {
+                    return err("contiguous_sum_multiple max_len must be at least 1");
+                }
+                if let Some(min) = min_len {
+                    if *min == 0 || *min > *max_len {
+                        return err("contiguous_sum_multiple min_len must be 1..=max_len");
+                    }
+                }
+                if let Some(ms) = max_sum {
+                    if *ms == 0 {
+                        return err("contiguous_sum_multiple max_sum must be at least 1");
+                    }
                 }
             }
             _ => {}
         }
         let from = resolve_group_mask(rules, &r.from)?;
+        let positional = r.adjacent.is_some()
+            || matches!(
+                r.kind,
+                RemovalKind::ReachSuitOrRank { .. }
+                    | RemovalKind::BetweenMatch { .. }
+                    | RemovalKind::ContiguousSumMultiple { .. }
+            );
+        if positional {
+            for (gi, g) in groups.iter_mut().enumerate() {
+                if from & (1 << gi) != 0 && g.count > 1 {
+                    g.symmetric = false;
+                    g.symmetric_when_no_stock = false;
+                    g.symmetric_when_no_redeal = false;
+                    is_refill_source[gi] = true;
+                }
+            }
+        }
         let adjacent = match r.adjacent {
             None => None,
             Some(a) => {
@@ -1085,6 +1152,7 @@ fn can_compress_talon(
         (Some(s), Some(w))
             if s.target_kind == PileKind::Waste
                 && !s.face_up
+                && s.open_next_on_rank.is_none()
                 && !groups.iter().any(|g| g.depends_on_stock_empty()) =>
         {
             let wg = &groups[s.target as usize];
@@ -1131,7 +1199,7 @@ impl Game {
         let (covered_by, has_covers) = compile_covers(&rules, &groups, npiles)?;
         let (stock, stock_pile) = compile_stock(&rules, &mut groups)?;
         let mut is_refill_source = mark_positional_sources(&mut groups, &pile_rules);
-        let removal = compile_removals(&rules, &groups)?;
+        let removal = compile_removals(&rules, &mut groups, &mut is_refill_source)?;
         let win = compile_win(&rules, &groups, &pile_rules)?;
         if let Win::PilesBuilt {
             group,
@@ -1388,6 +1456,9 @@ impl Game {
                     && !gr.requires_prev_non_empty
                     && gr.requires_same_index_non_empty.is_none()
                     && gr.accept_when_same_index_empty.is_none()
+                    && !gr.accept_any_on_single
+                    && gr.empty_requires_same_index_non_empty.is_none()
+                    && gr.empty_match_suit_of.is_none()
                     && !gr.match_longest_rank
                     && gr.max_same_rank.is_none()
                     && (pr.admits & all_real_in_pack) == all_real_in_pack
@@ -1528,6 +1599,7 @@ impl Game {
                         tr.complete_runs
                             || !tg.rank_sequence.is_empty()
                             || tg.unrestricted_from & (1 << fg) != 0
+                            || tg.accept_any_on_single
                             || tr.empty != EmptyRule::None
                             || tr.build.by != BuildBy::None
                     })
@@ -1972,15 +2044,43 @@ mod tests {
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
             divisor: 0,
             max_len: 2,
+            min_len: None,
+            max_sum: None,
+            face_ten: false,
         };
         assert!(Game::new(r).unwrap_err().0.contains("divisor"));
 
         let mut r = presets::pyramid();
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
             divisor: 10,
-            max_len: 5,
+            max_len: 0,
+            min_len: None,
+            max_sum: None,
+            face_ten: false,
         };
         assert!(Game::new(r).unwrap_err().0.contains("max_len"));
+
+        let mut r = presets::pyramid();
+        r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
+            divisor: 10,
+            max_len: 3,
+            min_len: Some(4),
+            max_sum: None,
+            face_ten: false,
+        };
+        assert!(Game::new(r).unwrap_err().0.contains("min_len"));
+
+        let mut r = presets::klondike1();
+        r.stock.as_mut().unwrap().open_next_on_rank = Some(14);
+        assert!(Game::new(r).unwrap_err().0.contains("open_next_on_rank"));
+
+        let mut r = presets::freecell();
+        r.groups[2].empty_requires_same_index_non_empty = Some("nonexistent".into());
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+
+        let mut r = presets::freecell();
+        r.groups[2].empty_match_suit_of = Some("nonexistent".into());
+        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
 
         let mut r = presets::pyramid();
         r.removal[0].adjacent = Some(Adjacency::Eight);
