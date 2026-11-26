@@ -803,6 +803,10 @@ pub struct GroupRules {
     /// Cards are added only while the pile's total stays within a target (Ladybug's rows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sum_limit: Option<SumLimit>,
+    /// When a pile is refilled from another group, a card of these ranks that a foundation
+    /// takes goes there instead, and the next card is taken (Intelligence's aces).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refill_divert_ranks: Vec<u8>,
     /// Fewest cards accepted in a single move onto a pile of this group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_accept: Option<u16>,
@@ -1279,6 +1283,7 @@ impl GroupRules {
             accept_when_piles_full: None,
             joker_bomb: false,
             sum_limit: None,
+            refill_divert_ranks: Vec::new(),
             min_accept: None,
             requires_same_index_groups_non_empty: Vec::new(),
             from_pile_sets: None,
@@ -1574,6 +1579,11 @@ impl GroupRules {
     /// Accept cards only while piles `piles` (all of them if empty) of `group` are full.
     pub fn accept_when_piles_full(mut self, group: &str, piles: &[u16]) -> Self {
         self.accept_when_piles_full = Some(PilesFull::new(group, piles));
+        self
+    }
+
+    pub fn refill_divert_ranks(mut self, ranks: &[u8]) -> Self {
+        self.refill_divert_ranks = ranks.to_vec();
         self
     }
 
@@ -2275,6 +2285,16 @@ pub enum RedealHow {
     /// Fill empty cells in row-major order (one face-up card each) from `refill_from` without
     /// shifting existing cards.
     FillEmpty { refill_from: String },
+    /// Gather the group's piles and the `reserve` group into one stack, face down, and shuffle
+    /// it. Then deal face up to each pile in turn until it holds `per_pile` cards, setting aside
+    /// on a foundation (when one takes it) every card of the `divert_ranks` that comes up. What
+    /// is left goes back to the reserve, face down (Intelligence).
+    ShuffleFill {
+        per_pile: u16,
+        reserve: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        divert_ranks: Vec<u8>,
+    },
 }
 
 /// One step of the opening deal.

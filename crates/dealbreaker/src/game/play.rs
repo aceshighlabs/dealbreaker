@@ -1274,6 +1274,42 @@ impl Game {
             RedealHow::ShuffleRedeal => {
                 self.redeal_shuffle_redeal(s, j, g, gp);
             }
+            RedealHow::ShuffleFill {
+                per_pile,
+                ref divert_ranks,
+                ..
+            } => {
+                let reserve = rd.refill.expect("shuffle_fill validated reserve");
+                self.gather_pile_face_down(s, j, reserve, gp);
+                for p in g.piles() {
+                    self.gather_pile_face_down(s, j, p, gp);
+                }
+                self.shuffle_pile(s, j, gp);
+                for p in g.piles() {
+                    while s.piles[p as usize].len() < per_pile as usize {
+                        let Some(&top) = s.piles[gp as usize].last() else {
+                            break;
+                        };
+                        let fp = divert_ranks
+                            .contains(&top.rank())
+                            .then(|| self.find_foundation(s, top.up()))
+                            .flatten();
+                        self.deal_from_stock(s, j, gp, fp.unwrap_or(p), 1);
+                    }
+                }
+                let left = s.piles[gp as usize].len() as u16;
+                if left > 0 {
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: gp,
+                            to: reserve,
+                            count: left,
+                        },
+                    );
+                }
+            }
             RedealHow::GridShuffle
             | RedealHow::GridShuffleRandomGaps
             | RedealHow::GridShuffleEndGaps => {
@@ -1634,6 +1670,13 @@ impl Game {
                     let Some(&top) = s.piles[q as usize].last() else {
                         break;
                     };
+                    if g.refill_divert_ranks.contains(&top.rank()) {
+                        if let Some(fp) = self.find_foundation(s, top.up()) {
+                            self.deal_from_stock(s, j, q, fp, 1);
+                            sub += 1;
+                            continue;
+                        }
+                    }
                     if top.is_face_up() {
                         self.push(
                             s,

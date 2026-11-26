@@ -124,6 +124,7 @@ fn hint_inner(
             crate::rules::RedealHow::Shuffle { .. }
                 | crate::rules::RedealHow::ShuffleTopUp { .. }
                 | crate::rules::RedealHow::ShuffleRedeal
+                | crate::rules::RedealHow::ShuffleFill { .. }
                 | crate::rules::RedealHow::GridShuffle
                 | crate::rules::RedealHow::GridShuffleRandomGaps
                 | crate::rules::RedealHow::GridShuffleEndGaps
@@ -132,7 +133,7 @@ fn hint_inner(
         .rules()
         .stock
         .as_ref()
-        .is_some_and(|st| st.redeal_shuffle);
+        .is_some_and(|st| st.redeal_shuffle || st.fill_empty_or_reshuffle);
     let samples = if hidden.is_empty() && !random_future {
         1
     } else {

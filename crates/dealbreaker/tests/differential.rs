@@ -5523,3 +5523,64 @@ fn gap_fill_or_reshuffle_counts_redeals() {
     }
     assert!(!g.can_deal(&s));
 }
+
+// ----- Rows refilled from a reserve, aces set aside, reshuffling redeals ----------------------
+
+/// Two packs, rows build up or down in suit, the cards left over after the deal sit face down in
+/// a reserve. An emptied row is refilled with three cards from it, and the table plus the
+/// reserve may be reshuffled and dealt out again (aces going straight to the foundations).
+fn mini_reserve_fan() -> Rules {
+    let mut deal_rows = DealStep::to("tableau").each(2);
+    deal_rows.divert_ranks = Some(vec![1]);
+    let mut r = Rules::new(
+        "mini reserve fan",
+        small(1..=5, &[Suit::Spades, Suit::Hearts], 2),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 4),
+            GroupRules::new("reserve", PileKind::Reserve, 1)
+                .moves(MoveUnit::None)
+                .max_cards(40)
+                .accepts_from(&[])
+                .no_flip(),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::Suit, Dir::Either)
+                .empty(EmptyRule::None)
+                .refill_from(&["reserve"])
+                .refill_count(3)
+                .refill_divert_ranks(&[1]),
+        ],
+        vec![deal_rows, DealStep::to("reserve").rest().down()],
+    );
+    r.redeal = Some(RedealRules::new(
+        "tableau",
+        RedealHow::ShuffleFill {
+            per_pile: 3,
+            reserve: "reserve".into(),
+            divert_ranks: vec![1],
+        },
+    ));
+    r.redeal.as_mut().unwrap().times = 2;
+    r
+}
+
+#[test]
+fn reserve_fan_refill_and_redeal() {
+    check(mini_reserve_fan(), 0..40);
+}
+
+#[test]
+fn reserve_fan_redeal_fills_rows_and_keeps_aces_out() {
+    let g = Game::new(mini_reserve_fan()).unwrap();
+    let mut s = g.deal(2);
+    g.play(&mut s, Move::new(Action::Deal)).unwrap();
+    g.validate(&s).unwrap();
+    assert_eq!(s.redeals_used, 1);
+    let t0 = g.pile_index("tableau", 0).unwrap() as usize;
+    for i in 0..4 {
+        let row = &s.piles[t0 + i];
+        assert_eq!(row.len(), 3);
+        assert!(row.iter().all(|c| c.rank() != 1 && c.is_face_up()));
+    }
+    let r = g.pile_index("reserve", 0).unwrap() as usize;
+    assert!(s.piles[r].iter().all(|c| !c.is_face_up()));
+}

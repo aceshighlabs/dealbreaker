@@ -2235,6 +2235,15 @@
           "format": "uint16",
           "minimum": 0.0
         },
+        "refill_divert_ranks": {
+          "description": "When a pile is refilled from another group, a card of these ranks that a foundation takes goes there instead, and the next card is taken (Intelligence's aces).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
         "refill_first_face_down": {
           "description": "When refilling an emptied pile from the stock with `refill_count > 1`, deal the first card face down unless it is the last card in the stock, and the remaining cards face up.",
           "type": "boolean"
@@ -3168,6 +3177,41 @@
               ],
               "properties": {
                 "refill_from": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Gather the group's piles and the `reserve` group into one stack, face down, and shuffle it. Then deal face up to each pile in turn until it holds `per_pile` cards, setting aside on a foundation (when one takes it) every card of the `divert_ranks` that comes up. What is left goes back to the reserve, face down (Intelligence).",
+          "type": "object",
+          "required": [
+            "shuffle_fill"
+          ],
+          "properties": {
+            "shuffle_fill": {
+              "type": "object",
+              "required": [
+                "per_pile",
+                "reserve"
+              ],
+              "properties": {
+                "divert_ranks": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0.0
+                  }
+                },
+                "per_pile": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                },
+                "reserve": {
                   "type": "string"
                 }
               }

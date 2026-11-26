@@ -312,6 +312,7 @@ pub(crate) struct Group {
     pub accept_when_piles_full: Option<(u16, Vec<u16>)>,
     pub joker_bomb: bool,
     pub sum_limit: Option<crate::rules::SumLimit>,
+    pub refill_divert_ranks: Vec<u8>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -595,6 +596,7 @@ impl Group {
             accept_when_piles_full: None,
             joker_bomb: false,
             sum_limit: None,
+            refill_divert_ranks: Vec::new(),
             min_accept_len: None,
         }
     }

@@ -831,6 +831,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             accept_when_piles_full,
             joker_bomb: g.joker_bomb,
             sum_limit: g.sum_limit.clone(),
+            refill_divert_ranks: g.refill_divert_ranks.clone(),
             min_accept_len: g.min_accept_len,
         };
         grp.symmetric = g.layout.is_none()
@@ -924,7 +925,8 @@ fn compile_redeal(
         | RedealHow::CompactColumns {
             refill_from: Some(n),
         }
-        | RedealHow::FillEmpty { refill_from: n } => {
+        | RedealHow::FillEmpty { refill_from: n }
+        | RedealHow::ShuffleFill { reserve: n, .. } => {
             let rf = find_group(rules, n)?;
             if groups[rf as usize].count > 1 {
                 groups[rf as usize].symmetric = false;
@@ -937,6 +939,7 @@ fn compile_redeal(
     };
     if let RedealHow::Regroup { per_pile: 0 }
     | RedealHow::Shuffle { per_pile: 0 }
+    | RedealHow::ShuffleFill { per_pile: 0, .. }
     | RedealHow::ShuffleTopUp { per_pile: 0 } = rd.how
     {
         return err("redeal per_pile must be at least 1");
