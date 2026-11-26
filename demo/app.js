@@ -733,7 +733,7 @@ async function boot() {
         worker = await WorkerSolver.fromRules(parsed);
         isCustomRules = true;
         currentRules = await worker.rules();
-        elRulesEditor.value = JSON.stringify(compactRules(currentRules), null, 2);
+        elRulesEditor.value = JSON.stringify(currentRules, null, 2);
         btnSolve.textContent = isScored() ? "Best Score" : "Solve";
         elMsWrap.classList.add("hidden");
         await dealCurrent();
