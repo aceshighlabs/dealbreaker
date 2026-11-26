@@ -750,6 +750,28 @@ pub struct GroupRules {
     /// suit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty_match_suit_of: Option<String>,
+    /// Permissive jokers: a joker may be placed onto any non-empty face-up pile in this group
+    /// (even if the top card is in `blocked_ranks`), and any card or movable run may be placed
+    /// onto a pile whose top card is a joker (ignoring build rank/suit/color constraints).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wild_permissive: bool,
+    /// Fewest cards accepted in a single move onto a pile of this group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_accept: Option<u16>,
+    /// Pile `i` of this group accepts cards only while pile `i % other.len()` is non-empty in
+    /// every listed group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires_same_index_groups_non_empty: Vec<String>,
+    /// See [`FromPileSets`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_pile_sets: Option<FromPileSets>,
+    /// See [`FlushAtLen`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flush_at_len: Option<FlushAtLen>,
+    /// When placing a card onto pile `dst` at depth `k = dst.len()`, require its suit to match
+    /// `other[k]` for every pile `other` in this group with `other.len() > k`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub match_depth_suit: bool,
 }
 
 /// When two piles in the same group may swap their contents on a move from one to the other.
@@ -813,6 +835,9 @@ pub struct FromPileMap {
     /// For each pile of that group, the only pile of this group it may send cards to, or -1 for
     /// any.
     pub to: Vec<i16>,
+    /// Cards whose rank is in this list bypass the pile restriction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub except_ranks: Vec<u8>,
 }
 
 impl FromPileMap {
@@ -820,7 +845,62 @@ impl FromPileMap {
         FromPileMap {
             group: group.to_string(),
             to: to.to_vec(),
+            except_ranks: Vec::new(),
         }
+    }
+
+    pub fn except_ranks(mut self, ranks: &[u8]) -> Self {
+        self.except_ranks = ranks.to_vec();
+        self
+    }
+}
+
+/// Which piles of this group each pile of `group` may send cards to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct FromPileSets {
+    /// Group the cards come from.
+    pub group: String,
+    /// For each pile of that group, the pile indices of this group it may send cards to.
+    pub to: Vec<Vec<u16>>,
+}
+
+impl FromPileSets {
+    pub fn new(group: &str, to: Vec<Vec<u16>>) -> FromPileSets {
+        FromPileSets {
+            group: group.to_string(),
+            to,
+        }
+    }
+}
+
+/// When a pile reaches `len` cards, optionally pull one card from `pull_from` onto it, then flush
+/// all cards of the pile (bottom-to-top) onto `to[0]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct FlushAtLen {
+    pub len: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_from: Option<String>,
+    pub to: String,
+}
+
+impl FlushAtLen {
+    pub fn new(len: u16, to: &str) -> FlushAtLen {
+        FlushAtLen {
+            len,
+            pull_from: None,
+            to: to.to_string(),
+        }
+    }
+
+    pub fn pull_from(mut self, group: &str) -> Self {
+        self.pull_from = Some(group.to_string());
+        self
     }
 }
 
@@ -1015,6 +1095,12 @@ impl GroupRules {
             accept_any_on_single: false,
             empty_requires_same_index_non_empty: None,
             empty_match_suit_of: None,
+            wild_permissive: false,
+            min_accept: None,
+            requires_same_index_groups_non_empty: Vec::new(),
+            from_pile_sets: None,
+            flush_at_len: None,
+            match_depth_suit: false,
         }
     }
 
@@ -1262,6 +1348,36 @@ impl GroupRules {
         self.empty_match_suit_of = Some(group.to_string());
         self
     }
+
+    pub fn wild_permissive(mut self) -> Self {
+        self.wild_permissive = true;
+        self
+    }
+
+    pub fn min_accept(mut self, n: u16) -> Self {
+        self.min_accept = Some(n);
+        self
+    }
+
+    pub fn requires_same_index_groups_non_empty(mut self, groups: &[&str]) -> Self {
+        self.requires_same_index_groups_non_empty = groups.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    pub fn from_pile_sets(mut self, sets: FromPileSets) -> Self {
+        self.from_pile_sets = Some(sets);
+        self
+    }
+
+    pub fn flush_at_len(mut self, flush: FlushAtLen) -> Self {
+        self.flush_at_len = Some(flush);
+        self
+    }
+
+    pub fn match_depth_suit(mut self) -> Self {
+        self.match_depth_suit = true;
+        self
+    }
 }
 
 /// How cards are built on one another.
@@ -1451,6 +1567,15 @@ pub enum EmptyRule {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         left_extra: Vec<(u8, u8)>,
     },
+    /// A card whose rank is `offset` places after the bottom card of `group[pile]`, wrapping
+    /// around the pack's rank sequence (rejects if `group[pile]` is empty).
+    AfterPileBottom {
+        group: String,
+        pile: u16,
+        offset: i8,
+    },
+    /// Any card whose rank is not in this list.
+    ExceptRanks(Vec<u8>),
 }
 
 /// Which cards may leave a pile together.
@@ -1636,6 +1761,15 @@ pub struct StockRules {
     /// all are empty).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_next_on_rank: Option<u8>,
+    /// When the stock is empty and finite redeals remain, pick up `to[count - 1 - redeals_used]`
+    /// face-down (top-to-bottom), deal its cards face-up rightward from that index wrapping
+    /// around `to[0..count]`, and increment `redeals_used`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub redeal_redistribute_reverse: bool,
+    /// When dealing one card per pile to a multi-pile target, skip pile `i` if `other_group[i]`
+    /// is at its `max_cards` capacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_when_same_index_full: Option<String>,
 }
 
 impl StockRules {
@@ -1674,11 +1808,23 @@ impl StockRules {
             max_deals: None,
             skip_run_with_rank: None,
             open_next_on_rank: None,
+            redeal_redistribute_reverse: false,
+            skip_when_same_index_full: None,
         }
     }
 
     pub fn open_next_on_rank(mut self, rank: u8) -> Self {
         self.open_next_on_rank = Some(rank);
+        self
+    }
+
+    pub fn redeal_redistribute_reverse(mut self) -> Self {
+        self.redeal_redistribute_reverse = true;
+        self
+    }
+
+    pub fn skip_when_same_index_full(mut self, group: &str) -> Self {
+        self.skip_when_same_index_full = Some(group.to_string());
         self
     }
 }

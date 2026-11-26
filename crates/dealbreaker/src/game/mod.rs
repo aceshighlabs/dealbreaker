@@ -147,8 +147,8 @@ pub(crate) struct Group {
     pub accept_whole_from_group: bool,
     pub repeat_rank: Option<u16>,
     pub dropdown: bool,
-    /// (source group, for each source pile the target index in this group or -1).
-    pub from_pile_map: Option<(u16, Vec<i16>)>,
+    /// (source group, for each source pile the target index in this group or -1, except_ranks).
+    pub from_pile_map: Option<(u16, Vec<i16>, Vec<u8>)>,
     pub clear_tops: Option<(u16, u16)>,
     /// (target pile index in this group, source group, source pile index in that group) banned in the first round.
     pub first_round_bans: Vec<(u16, u16, u16)>,
@@ -257,6 +257,21 @@ pub(crate) struct Group {
     /// Empty pile `i` accepts cards only while pile `i % other.count` of this group is non-empty
     /// and the card's suit matches that pile's bottom card's suit.
     pub empty_match_suit_of: Option<u16>,
+    /// Pile `i` accepts cards only while pile `i % other.count` is non-empty in every listed group.
+    pub requires_same_index_groups_non_empty: Vec<u16>,
+    /// (source group, for each source pile the allowed destination pile indices in this group).
+    pub from_pile_sets: Option<(u16, Vec<Vec<u16>>)>,
+    /// Auto-flush when a pile reaches `len` cards.
+    pub flush_at_len: Option<CompiledFlushAtLen>,
+    /// Placing a card at depth `k` requires matching suit with `other[k]` in this group.
+    pub match_depth_suit: bool,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct CompiledFlushAtLen {
+    pub len: u16,
+    pub pull_from: Option<u16>,
+    pub to: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -297,8 +312,14 @@ pub(crate) struct PileRules {
     pub fits: [u64; FACES],
     /// Jokers are wild here.
     pub wild: bool,
+    /// Permissive jokers here.
+    pub wild_permissive: bool,
+    /// Minimum cards accepted per move.
+    pub min_accept: u16,
     /// Resolved target group and rank offset for [`EmptyRule::AfterPile`].
     pub after_pile: Option<(u16, i8)>,
+    /// Resolved target group, pile index, and rank offset for [`EmptyRule::AfterPileBottom`].
+    pub after_pile_bottom: Option<(u16, u16, i8)>,
 }
 
 impl PileRules {
@@ -318,7 +339,10 @@ impl PileRules {
             admits,
             empty_suit,
             wild,
+            wild_permissive,
+            min_accept,
             after_pile,
+            after_pile_bottom,
             autoplay: _,
             competing_foundation: _,
             sink: _,
@@ -336,7 +360,10 @@ impl PileRules {
             && *admits == other.admits
             && *empty_suit == other.empty_suit
             && *wild == other.wild
+            && *wild_permissive == other.wild_permissive
+            && *min_accept == other.min_accept
             && *after_pile == other.after_pile
+            && *after_pile_bottom == other.after_pile_bottom
     }
 
     /// True if two foundation piles accept the exact same card sequences (for autoplay conflict
@@ -378,6 +405,9 @@ impl Group {
             || self.refill_same_index
             || self.refill_nearest
             || self.one_way_split.is_some()
+            || self.from_pile_map.is_some()
+            || !self.requires_same_index_groups_non_empty.is_empty()
+            || self.from_pile_sets.is_some()
     }
 
     /// True if moves to or from this group are gated on the stock being empty.
@@ -401,6 +431,7 @@ impl Group {
             || self.flip_when_all_at_most.is_some()
             || self.flip_when_any_empty.is_some()
             || self.flip_when_dealt_out
+            || self.flush_at_len.is_some()
     }
 
     /// Internal single-pile scratch group (used for redeal gathering).
@@ -490,6 +521,10 @@ impl Group {
             accept_any_on_single: false,
             empty_requires_same_index_non_empty: None,
             empty_match_suit_of: None,
+            requires_same_index_groups_non_empty: Vec::new(),
+            from_pile_sets: None,
+            flush_at_len: None,
+            match_depth_suit: false,
         }
     }
 }
@@ -530,6 +565,8 @@ pub(crate) struct Stock {
     pub max_deals: Option<u32>,
     pub skip_run_with_rank: Option<u8>,
     pub open_next_on_rank: Option<u8>,
+    pub redeal_redistribute_reverse: bool,
+    pub skip_when_same_index_full: Option<u16>,
 }
 
 impl Stock {
@@ -566,6 +603,8 @@ impl Stock {
             || self.first_empty
             || self.deal_empty_first
             || self.open_next_on_rank.is_some()
+            || self.redeal_redistribute_reverse
+            || self.skip_when_same_index_full.is_some()
     }
 }
 

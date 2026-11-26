@@ -1009,6 +1009,56 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "A card whose rank is `offset` places after the bottom card of `group[pile]`, wrapping around the pack's rank sequence (rejects if `group[pile]` is empty).",
+          "type": "object",
+          "required": [
+            "after_pile_bottom"
+          ],
+          "properties": {
+            "after_pile_bottom": {
+              "type": "object",
+              "required": [
+                "group",
+                "offset",
+                "pile"
+              ],
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "offset": {
+                  "type": "integer",
+                  "format": "int8"
+                },
+                "pile": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Any card whose rank is not in this list.",
+          "type": "object",
+          "required": [
+            "except_ranks"
+          ],
+          "properties": {
+            "except_ranks": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0.0
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },
@@ -1046,8 +1096,65 @@
       },
       "additionalProperties": false
     },
+    "FlushAtLen": {
+      "description": "When a pile reaches `len` cards, optionally pull one card from `pull_from` onto it, then flush all cards of the pile (bottom-to-top) onto `to[0]`.",
+      "type": "object",
+      "required": [
+        "len",
+        "to"
+      ],
+      "properties": {
+        "len": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "pull_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "FromPileMap": {
       "description": "Which pile of this group a pile of `group` may send cards to (Rittenhouse's foundations).",
+      "type": "object",
+      "required": [
+        "group",
+        "to"
+      ],
+      "properties": {
+        "except_ranks": {
+          "description": "Cards whose rank is in this list bypass the pile restriction.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "group": {
+          "description": "Group the cards come from.",
+          "type": "string"
+        },
+        "to": {
+          "description": "For each pile of that group, the only pile of this group it may send cards to, or -1 for any.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int16"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "FromPileSets": {
+      "description": "Which piles of this group each pile of `group` may send cards to.",
       "type": "object",
       "required": [
         "group",
@@ -1059,11 +1166,15 @@
           "type": "string"
         },
         "to": {
-          "description": "For each pile of that group, the only pile of this group it may send cards to, or -1 for any.",
+          "description": "For each pile of that group, the pile indices of this group it may send cards to.",
           "type": "array",
           "items": {
-            "type": "integer",
-            "format": "int16"
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint16",
+              "minimum": 0.0
+            }
           }
         }
       },
@@ -1096,6 +1207,10 @@
         "name"
       ],
       "properties": {
+        "accept_any_on_single": {
+          "description": "When the destination pile holds a single card, accept any single card regardless of `build` rules.",
+          "type": "boolean"
+        },
         "accept_on_face_down": {
           "description": "A pile whose top card is face down takes any cards at all (Blind Patience).",
           "type": "boolean"
@@ -1236,6 +1351,13 @@
             "type": "string"
           }
         },
+        "empty_match_suit_of": {
+          "description": "Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the named group is non-empty and the incoming card's suit matches that pile's bottom card's suit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "empty_max_accept": {
           "description": "Most cards that may be placed onto an empty pile in one move. Default: same as `max_accept`.",
           "type": [
@@ -1267,6 +1389,13 @@
         },
         "empty_open_when_full": {
           "description": "Empty piles take any card once the first pile of the named group is full (The Plot: once the first foundation holds a whole suit the empty rows are open).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "empty_requires_same_index_non_empty": {
+          "description": "Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the named group is non-empty.",
           "type": [
             "string",
             "null"
@@ -1343,6 +1472,17 @@
             "null"
           ]
         },
+        "flush_at_len": {
+          "description": "See [`FlushAtLen`].",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FlushAtLen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "freeze_when_built": {
           "description": "A pile holding `max_cards` cards that all follow its build rule is closed: no card may be moved from it.",
           "type": "boolean"
@@ -1352,6 +1492,17 @@
           "anyOf": [
             {
               "$ref": "#/definitions/FromPileMap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from_pile_sets": {
+          "description": "See [`FromPileSets`].",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FromPileSets"
             },
             {
               "type": "null"
@@ -1378,6 +1529,10 @@
         },
         "lock_pile_dir": {
           "description": "When `build.dir` is `either`, each pile locks its own build direction (up or down) once it holds two cards.",
+          "type": "boolean"
+        },
+        "match_depth_suit": {
+          "description": "When placing a card onto pile `dst` at depth `k = dst.len()`, require its suit to match `other[k]` for every pile `other` in this group with `other.len() > k`.",
           "type": "boolean"
         },
         "match_longest_rank": {
@@ -1409,6 +1564,15 @@
             "null"
           ],
           "format": "uint8",
+          "minimum": 0.0
+        },
+        "min_accept": {
+          "description": "Fewest cards accepted in a single move onto a pile of this group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
           "minimum": 0.0
         },
         "min_cards": {
@@ -1601,6 +1765,13 @@
           "description": "Each pile after the first only accepts a card whose rank is already present on the previous pile in the group (when empty, it must match the previous pile's bottom card).",
           "type": "boolean"
         },
+        "requires_same_index_groups_non_empty": {
+          "description": "Pile `i` of this group accepts cards only while pile `i % other.len()` is non-empty in every listed group.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "requires_same_index_non_empty": {
           "description": "Cards may be added to pile `i` of this group only once pile `i` of the named group is non-empty (the groups must have the same pile count).",
           "type": [
@@ -1684,6 +1855,10 @@
             "boolean",
             "null"
           ]
+        },
+        "wild_permissive": {
+          "description": "Permissive jokers: a joker may be placed onto any non-empty face-up pile in this group (even if the top card is in `blocked_ranks`), and any card or movable run may be placed onto a pile whose top card is a joker (ignoring build rank/suit/color constraints).",
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -2489,7 +2664,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Remove `1..=max_len` consecutive non-empty piles in a group when the sum of their ranks is a multiple of `divisor`.",
+          "description": "Remove `min_len..=max_len` (default `min_len`: 1) consecutive non-empty piles in a group when the sum of their ranks (with J/Q/K counting as 10 if `face_ten` is set) is a multiple of `divisor` and at most `max_sum` (if set).",
           "type": "object",
           "required": [
             "contiguous_sum_multiple"
@@ -2507,8 +2682,27 @@
                   "format": "uint8",
                   "minimum": 0.0
                 },
+                "face_ten": {
+                  "type": "boolean"
+                },
                 "max_len": {
                   "type": "integer",
+                  "format": "uint8",
+                  "minimum": 0.0
+                },
+                "max_sum": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint8",
+                  "minimum": 0.0
+                },
+                "min_len": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
                   "format": "uint8",
                   "minimum": 0.0
                 }
@@ -2858,6 +3052,15 @@
           "description": "Deal only when the target pile is empty: each card must be played before the next is turned (Calculation, Sir Tommy).",
           "type": "boolean"
         },
+        "open_next_on_rank": {
+          "description": "For a multi-pile target: deal one card at a time; if its rank equals this rank, deal it to the first empty target pile (falling back to the last non-empty pile, or the first pile if all are empty); otherwise deal it to the last non-empty target pile (or the first pile if all are empty).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
         "piles": {
           "description": "Specific piles of `to` to deal to (indices within the group). Default: all piles.",
           "type": [
@@ -2892,6 +3095,10 @@
         },
         "redeal_gather_only": {
           "description": "On redeal only gather the target group back into the stock (nothing is dealt); the stock is played from its top (Puss in the Corner).",
+          "type": "boolean"
+        },
+        "redeal_redistribute_reverse": {
+          "description": "When the stock is empty and finite redeals remain, pick up `to[count - 1 - redeals_used]` face-down (top-to-bottom), deal its cards face-up rightward from that index wrapping around `to[0..count]`, and increment `redeals_used`.",
           "type": "boolean"
         },
         "redeal_reverse": {
@@ -2947,6 +3154,13 @@
           ],
           "format": "uint8",
           "minimum": 0.0
+        },
+        "skip_when_same_index_full": {
+          "description": "When dealing one card per pile to a multi-pile target, skip pile `i` if `other_group[i]` is at its `max_cards` capacity.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "to": {
           "description": "Group the stock deals to. If it is a waste or foundation, `count` cards go onto its first pile. Otherwise (tableau, reserve, cell), `count` rounds of one card go to each pile in turn while cards remain.",

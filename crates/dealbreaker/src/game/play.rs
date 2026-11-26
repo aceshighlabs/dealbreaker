@@ -193,6 +193,31 @@ impl Game {
     /// (already settled) and should not also deal a round.
     fn redeal_empty_stock(&self, s: &mut State, j: &mut Vec<Op>, st: &super::Stock) -> bool {
         let tg = &self.groups[st.target as usize];
+        if st.redeal_redistribute_reverse {
+            let count = tg.count as usize;
+            let idx = count - 1 - (s.redeals_used as usize % count);
+            let src = tg.start + idx as u16;
+            let n = s.piles[src as usize].len() as u16;
+            if n > 0 {
+                self.push(
+                    s,
+                    j,
+                    Op::Turn {
+                        from: src,
+                        to: st.pile,
+                        count: n,
+                        up: false,
+                    },
+                );
+                for i in 0..n as usize {
+                    let dst = tg.start + ((idx + i) % count) as u16;
+                    self.deal_from_stock(s, j, st.pile, dst, 1);
+                }
+            }
+            self.push(s, j, Op::Redeal);
+            self.settle(s, j);
+            return true;
+        }
         if st.target_kind == PileKind::Waste {
             let n = s.piles[tg.start as usize].len() as u16;
             self.push(
@@ -311,6 +336,13 @@ impl Game {
             }
             return;
         }
+        let skip_full = |s: &State, p: u16| -> bool {
+            st.skip_when_same_index_full.is_some_and(|ogi| {
+                let idx = p - self.groups[st.target as usize].start;
+                let op = self.groups[ogi as usize].start + idx;
+                s.piles[op as usize].len() >= self.rule(op).max_cards as usize
+            })
+        };
         match st.target_kind {
             PileKind::Waste | PileKind::Foundation => {
                 let n = count.min(stock_len);
@@ -320,7 +352,7 @@ impl Game {
                 if let Some(p) = round_targets
                     .iter()
                     .copied()
-                    .find(|&p| s.piles[p as usize].is_empty())
+                    .find(|&p| !skip_full(s, p) && s.piles[p as usize].is_empty())
                 {
                     let n = count.min(stock_len);
                     self.deal_from_stock(s, j, st.pile, p, n);
@@ -358,7 +390,9 @@ impl Game {
                 let targets: Vec<u16> = round_targets
                     .iter()
                     .copied()
-                    .filter(|&p| !self.top_run_has_rank(p, &s.piles[p as usize], r))
+                    .filter(|&p| {
+                        !skip_full(s, p) && !self.top_run_has_rank(p, &s.piles[p as usize], r)
+                    })
                     .collect();
                 for _ in 0..count {
                     for &p in &targets {
@@ -374,7 +408,9 @@ impl Game {
                 let targets: Vec<u16> = round_targets
                     .iter()
                     .copied()
-                    .filter(|&p| !self.is_built_from(p, &s.piles[p as usize], from))
+                    .filter(|&p| {
+                        !skip_full(s, p) && !self.is_built_from(p, &s.piles[p as usize], from)
+                    })
                     .collect();
                 for _ in 0..count {
                     for &p in &targets {
@@ -389,10 +425,12 @@ impl Game {
                 let mut targets: Vec<u16> = round_targets
                     .iter()
                     .copied()
-                    .filter(|&p| !s.piles[p as usize].is_empty())
+                    .filter(|&p| !skip_full(s, p) && !s.piles[p as usize].is_empty())
                     .collect();
                 if targets.is_empty() {
-                    targets.push(round_targets[0]);
+                    if let Some(&first_ok) = round_targets.iter().find(|&&p| !skip_full(s, p)) {
+                        targets.push(first_ok);
+                    }
                 }
                 for _ in 0..count {
                     for &p in &targets {
@@ -407,15 +445,19 @@ impl Game {
                 let empties: Vec<u16> = round_targets
                     .iter()
                     .copied()
-                    .filter(|&p| s.piles[p as usize].is_empty())
+                    .filter(|&p| !skip_full(s, p) && s.piles[p as usize].is_empty())
                     .collect();
-                let targets: &[u16] = if empties.is_empty() {
+                let targets: Vec<u16> = if empties.is_empty() {
                     round_targets
+                        .iter()
+                        .copied()
+                        .filter(|&p| !skip_full(s, p))
+                        .collect()
                 } else {
-                    &empties
+                    empties
                 };
                 for _ in 0..count {
-                    for &p in targets {
+                    for &p in &targets {
                         if s.piles[st.pile as usize].is_empty() {
                             break;
                         }
@@ -425,6 +467,9 @@ impl Game {
             }
             _ if st.deal_per_pile => {
                 for &p in round_targets {
+                    if skip_full(s, p) {
+                        continue;
+                    }
                     let rem = s.piles[st.pile as usize].len() as u16;
                     if rem == 0 {
                         break;
@@ -438,6 +483,9 @@ impl Game {
                     for &p in round_targets {
                         if s.piles[st.pile as usize].is_empty() {
                             break;
+                        }
+                        if skip_full(s, p) {
+                            continue;
                         }
                         self.deal_one_with_divert(s, j, st, p, true);
                     }
@@ -1484,6 +1532,39 @@ impl Game {
                         self.push(s, j, Op::Shift { from: p, to, count });
                     }
                     changed = true;
+                }
+            }
+            for g in self.groups.iter().filter(|g| g.flush_at_len.is_some()) {
+                let flush = g.flush_at_len.unwrap();
+                let flush_to = self.groups[flush.to as usize].start;
+                for p in g.piles() {
+                    if s.piles[p as usize].len() == flush.len as usize {
+                        if let Some(src_gi) = flush.pull_from {
+                            let src_p = self.groups[src_gi as usize].start;
+                            if !s.piles[src_p as usize].is_empty() {
+                                self.deal_from_stock(s, j, src_p, p, 1);
+                                if s.piles[src_p as usize].is_empty()
+                                    && !next_emptied.contains(&src_p)
+                                {
+                                    next_emptied.push(src_p);
+                                }
+                            }
+                        }
+                        let total = s.piles[p as usize].len() as u16;
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to: flush_to,
+                                count: total,
+                            },
+                        );
+                        if !next_emptied.contains(&p) {
+                            next_emptied.push(p);
+                        }
+                        changed = true;
+                    }
                 }
             }
             if self.rules.auto_flip {
