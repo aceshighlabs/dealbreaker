@@ -1,6 +1,7 @@
 //! The engine: rules compiled into lookup tables, positions, legal moves, and reversible play.
 
 mod compile;
+mod counters;
 mod deal;
 mod moves;
 mod play;
@@ -38,6 +39,8 @@ pub struct State {
     pub base_rank: Option<u8>,
     /// Seed for shuffles during play (shuffling redeals). Fixed for the game.
     pub seed: u64,
+    /// The two counters of [`AuxRules`]; always zero in games without them.
+    pub aux: [i16; 2],
 }
 
 /// What a move does after any talon steps.
@@ -99,6 +102,8 @@ pub(crate) enum Op {
     Swap { pile: u16, i: u16, j: u16 },
     /// Swap the entire contents of two piles.
     SwapPiles(u16, u16),
+    /// Counter `slot` goes from `was` to `now`.
+    SetAux { slot: u8, was: i16, now: i16 },
 }
 
 /// Compiled opening base-rank choice rules.
@@ -791,6 +796,10 @@ pub struct Game {
     pub(crate) any_secondary_stock: bool,
     pub(crate) hooks: Option<std::sync::Arc<dyn crate::hooks::Hooks>>,
     pub(crate) score: Option<crate::score::Score>,
+    /// Compiled counter rules.
+    pub(crate) aux: Option<counters::CompiledAux>,
+    /// Starting values of the counters.
+    pub(crate) aux_initial: [i16; 2],
 }
 
 impl Game {

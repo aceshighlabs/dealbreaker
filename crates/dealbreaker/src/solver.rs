@@ -696,7 +696,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     touch(to, count);
                 }
                 Op::Flip(p) => touch(p, 1),
-                Op::Redeal | Op::SetBaseRank(_) | Op::SetLatch { .. } => {}
+                Op::Redeal | Op::SetBaseRank(_) | Op::SetLatch { .. } | Op::SetAux { .. } => {}
                 Op::Swap { pile, .. } => touch(pile, u16::MAX),
                 Op::SwapPiles(a, b) => touch(a, b),
             }
@@ -1608,6 +1608,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
         }
         h.write_u128(s.redeals_used as u128);
         h.write_u128(s.base_rank.unwrap_or(0) as u128);
+        if self.g.uses_aux() {
+            h.write_u128(((s.aux[0] as u16 as u128) << 16) | s.aux[1] as u16 as u128);
+        }
         h.finish()
     }
 
@@ -2149,11 +2152,13 @@ fn encode_into(s: &State, v: &mut Vec<u8>) {
     }
     v.extend_from_slice(&s.redeals_used.to_le_bytes());
     v.push(s.base_rank.unwrap_or(0));
+    v.extend_from_slice(&s.aux[0].to_le_bytes());
+    v.extend_from_slice(&s.aux[1].to_le_bytes());
 }
 
 fn encode(s: &State) -> Box<[u8]> {
     let n: usize = s.piles.iter().map(|p| p.len() + 1).sum();
-    let mut v = Vec::with_capacity(n + 5);
+    let mut v = Vec::with_capacity(n + 9);
     encode_into(s, &mut v);
     v.into_boxed_slice()
 }
@@ -2169,6 +2174,10 @@ fn decode_into(b: &[u8], s: &mut State) {
     }
     s.redeals_used = u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
     s.base_rank = if b[i + 4] == 0 { None } else { Some(b[i + 4]) };
+    s.aux = [
+        i16::from_le_bytes([b[i + 5], b[i + 6]]),
+        i16::from_le_bytes([b[i + 7], b[i + 8]]),
+    ];
     // `seed` never changes during play, so it isn't encoded; `s` keeps the start's.
 }
 

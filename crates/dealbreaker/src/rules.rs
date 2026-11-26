@@ -112,6 +112,10 @@ pub struct Rules {
     /// (Royal Marriage: the king of hearts last). Only for seeded deals.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deck_last: Vec<CardRef>,
+    /// Two general-purpose counters that rules can update on events and test in conditions
+    /// (see [`AuxRules`]). Games that use them are never auto-played or talon-compressed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aux: Option<AuxRules>,
 }
 
 /// A card named by suit and rank.
@@ -228,6 +232,7 @@ impl Rules {
             deck_first: Vec::new(),
             separate_decks: false,
             deck_last: Vec::new(),
+            aux: None,
         }
     }
 }
@@ -2770,6 +2775,175 @@ pub struct PokerPoints {
 }
 
 #[cfg(feature = "json")]
+/// Counter rules: two small signed counters kept with the position.
+///
+/// `updates` change a counter when an event happens (a stock deal, a move between two groups);
+/// `gates` forbid an event unless a condition holds. Conditions are tested on the position
+/// before the event. Counters are part of the position (hashed, and saved in position data).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct AuxRules {
+    /// Starting values of the two counters.
+    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    pub initial: [i16; 2],
+    /// Counter changes, applied in order for every matching event.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updates: Vec<AuxUpdate>,
+    /// An event is allowed only if every gate for it holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gates: Vec<AuxGate>,
+}
+
+fn is_zero_pair(p: &[i16; 2]) -> bool {
+    *p == [0, 0]
+}
+
+impl AuxRules {
+    /// No counters changes or gates yet, counters starting at `initial`.
+    pub fn new(initial: [i16; 2]) -> AuxRules {
+        AuxRules {
+            initial,
+            updates: Vec::new(),
+            gates: Vec::new(),
+        }
+    }
+
+    /// Change counter `slot` with `op` when `on` happens (and `when` holds, if given).
+    pub fn update(mut self, on: AuxEvent, when: Option<AuxCond>, slot: u8, op: AuxOp) -> Self {
+        self.updates.push(AuxUpdate { on, when, slot, op });
+        self
+    }
+
+    /// Allow `on` only while `require` holds.
+    pub fn gate(mut self, on: AuxEvent, require: AuxCond) -> Self {
+        self.gates.push(AuxGate { on, require });
+        self
+    }
+}
+
+/// A counter change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct AuxUpdate {
+    pub on: AuxEvent,
+    /// Only when this holds (tested before the event). Default: always.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<AuxCond>,
+    /// Which counter: 0 or 1.
+    pub slot: u8,
+    pub op: AuxOp,
+}
+
+/// A condition on an event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct AuxGate {
+    pub on: AuxEvent,
+    pub require: AuxCond,
+}
+
+/// Something that happens in play.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AuxEvent {
+    /// The stock deals, or the waste is turned back into it, or the tableau is redealt. Test
+    /// whether the stock is empty with a condition to tell the cases apart.
+    Deal,
+    /// A card (or run) moves from a pile of group `from` to a pile of group `to`; a group left
+    /// out matches any. Cards that go by themselves (refills, settling) are not moves.
+    Transfer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// A pile of `group` (any group if left out) is about to be refilled automatically.
+    /// Only usable in gates.
+    Refill {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
+}
+
+/// How a counter changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AuxOp {
+    /// Set to a value.
+    Set(i16),
+    /// Raise to at least `floor` (if given), add `by`, then reduce modulo `modulo` (if given).
+    Add {
+        by: i16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modulo: Option<i16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        floor: Option<i16>,
+    },
+    /// Set to the index, within its group, of the pile the moved cards came from. A
+    /// [`AuxEvent::Transfer`] only. Makes pile numbering matter, so piles are not symmetric.
+    SourcePile,
+}
+
+/// A test on the position (and, for moves, the cards moved).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AuxCond {
+    /// Counter `slot` compared with `value`.
+    Counter {
+        slot: u8,
+        cmp: AuxCmp,
+        value: i16,
+    },
+    /// Some pile of the group is empty.
+    AnyEmpty {
+        group: String,
+    },
+    /// Some pile of the group holds a card.
+    AnyNonEmpty {
+        group: String,
+    },
+    /// The first card moved has rank `counter + offset` (a [`AuxEvent::Transfer`] only).
+    RankIsCounter {
+        slot: u8,
+        offset: i16,
+    },
+    /// The counter holds a pile index, and it and the pile the cards come from (an index in
+    /// its own group) lie together in one of the `sets` (a [`AuxEvent::Transfer`] only).
+    SharesSetWithSource {
+        slot: u8,
+        sets: Vec<Vec<u16>>,
+    },
+    Not(Box<AuxCond>),
+    All(Vec<AuxCond>),
+    Any(Vec<AuxCond>),
+}
+
+/// A comparison.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AuxCmp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
 impl Rules {
     pub fn from_json(s: &str) -> Result<Rules, serde_json::Error> {
         serde_json::from_str(s)

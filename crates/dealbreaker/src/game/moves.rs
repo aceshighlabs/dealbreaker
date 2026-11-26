@@ -3,6 +3,7 @@
 use crate::card::{Card, JOKER, REAL_FACES};
 use crate::rules::*;
 
+use super::counters::AuxCtx;
 use super::{Action, Game, Move, PileRules, State};
 
 /// Is `over`'s suit the one after `under`'s in `cycle`?
@@ -1249,6 +1250,9 @@ impl Game {
         let tg = self.group_of(to);
         let tr = self.rule(to);
         let fgi = self.pile_group[from as usize];
+        if !self.aux_allows(s, AuxCtx::Transfer { from, to, n }) {
+            return false;
+        }
         if let Some(cb) = &self.choose_base {
             if s.base_rank.is_none()
                 && ((fgi != cb.from_group && Some(fgi) != cb.also_from_group)
@@ -2550,6 +2554,9 @@ impl Game {
                     })
             })
         {
+            return false;
+        }
+        if !self.aux_allows(s, AuxCtx::Deal) {
             return false;
         }
         if let Some(rd) = &self.redeal {

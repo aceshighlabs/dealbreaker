@@ -379,6 +379,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
     // dealt, so no foundation play is free of consequences. A joker can stand on any card, so
     // with jokers about no card is ever done with.
     let autoplay_globally_allowed = rules.safe_autoplay
+        && rules.aux.is_none()
         && rules.redeal.is_none()
         && !stock_redeals_non_waste
         && !stock_sensitive_to_empty
@@ -1752,6 +1753,16 @@ impl Game {
                 },
             }),
         };
+        let aux = super::counters::compile_aux(&rules)?;
+        let aux_initial = rules.aux.as_ref().map_or([0, 0], |a| a.initial);
+        if aux.as_ref().is_some_and(|a| a.positional) {
+            for g in &mut groups {
+                g.symmetric = false;
+                g.symmetric_when_no_stock = false;
+                g.symmetric_when_no_redeal = false;
+            }
+        }
+        let compress_talon = compress_talon && aux.is_none();
         let simple_settle = !groups.iter().any(|g| g.needs_settle())
             && !stock
                 .as_ref()
@@ -1796,6 +1807,8 @@ impl Game {
             any_secondary_stock,
             hooks: None,
             score: None,
+            aux,
+            aux_initial,
         };
         game.score = game.compile_score()?;
         if let Some(sc) = &game.score {

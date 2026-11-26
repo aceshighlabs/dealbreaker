@@ -173,6 +173,7 @@ impl Game {
             redeals_used: 0,
             base_rank: None,
             seed: 0,
+            aux: self.aux_initial,
         };
         for step in &self.rules.deal {
             let gi = self

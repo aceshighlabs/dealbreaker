@@ -4934,3 +4934,96 @@ fn joker_bomb_aces_up() {
     }
     check(r, 0..40);
 }
+
+// ----- Counter rules --------------------------------------------------------------------------
+
+/// Klondike where a counter counts stock deals round three, and tableau cards may go to the
+/// foundations only while it is not 1. Brute force must agree with every search strategy, which
+/// also means the counter is hashed and the talon is not compressed.
+#[test]
+fn aux_gate_on_deals() {
+    let mut r = mini_klondike(1, None);
+    r.name += ", counter gate";
+    r.aux = Some(
+        AuxRules::new([0, 0])
+            .update(
+                AuxEvent::Deal,
+                None,
+                0,
+                AuxOp::Add {
+                    by: 1,
+                    modulo: Some(3),
+                    floor: None,
+                },
+            )
+            .gate(
+                AuxEvent::Transfer {
+                    from: Some("tableau".into()),
+                    to: Some("foundation".into()),
+                },
+                AuxCond::Counter {
+                    slot: 0,
+                    cmp: AuxCmp::Ne,
+                    value: 1,
+                },
+            ),
+    );
+    check(r, 0..40);
+}
+
+/// A counter reset by a move, and a gate on dealing that needs it: the stock may deal only after
+/// a card has gone from the waste to the tableau since the last deal (the first deal is free).
+#[test]
+fn aux_deal_needs_play() {
+    let mut r = mini_klondike(1, None);
+    r.name += ", deal needs play";
+    r.aux = Some(
+        AuxRules::new([1, 0])
+            .update(AuxEvent::Deal, None, 0, AuxOp::Set(0))
+            .update(
+                AuxEvent::Transfer {
+                    from: Some("waste".into()),
+                    to: None,
+                },
+                None,
+                0,
+                AuxOp::Set(1),
+            )
+            .gate(
+                AuxEvent::Deal,
+                AuxCond::Any(vec![
+                    AuxCond::Counter {
+                        slot: 0,
+                        cmp: AuxCmp::Eq,
+                        value: 1,
+                    },
+                    AuxCond::Not(Box::new(AuxCond::AnyNonEmpty {
+                        group: "waste".into(),
+                    })),
+                ]),
+            ),
+    );
+    check(r, 0..40);
+}
+
+#[test]
+fn aux_state_round_trip() {
+    let mut r = mini_klondike(1, None);
+    r.aux = Some(AuxRules::new([0, 2]).update(AuxEvent::Deal, None, 0, AuxOp::Set(5)));
+    let g = Game::new(r).unwrap();
+    let mut s = g.deal(3);
+    assert_eq!(s.aux, [0, 2]);
+    g.play(&mut s, Move::new(Action::Deal)).unwrap();
+    assert_eq!(s.aux, [5, 2]);
+    let d = g.state_to_data(&s);
+    assert_eq!(d.aux, Some([5, 2]));
+    assert_eq!(g.state_from_data(&d).unwrap(), s);
+    let json = serde_json::to_string(&d).unwrap();
+    assert!(json.contains("\"aux\":[5,2]"));
+    // A game without counters leaves the field out.
+    let g = Game::new(mini_klondike(1, None)).unwrap();
+    let s = g.deal(3);
+    assert!(!serde_json::to_string(&g.state_to_data(&s))
+        .unwrap()
+        .contains("aux"));
+}

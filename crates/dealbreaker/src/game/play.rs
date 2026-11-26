@@ -4,6 +4,7 @@ use crate::card::Card;
 use crate::rng::Rng;
 use crate::rules::*;
 
+use super::counters::AuxCtx;
 use super::{Action, Game, IllegalMove, Move, Op, State, Win};
 
 impl Game {
@@ -51,6 +52,7 @@ impl Game {
             Op::SetLatch { now, .. } => s.base_rank = now.then_some(1),
             Op::Swap { pile, i, j } => s.piles[pile as usize].swap(i as usize, j as usize),
             Op::SwapPiles(a, b) => s.piles.swap(a as usize, b as usize),
+            Op::SetAux { slot, now, .. } => s.aux[slot as usize] = now,
         }
     }
 
@@ -84,10 +86,11 @@ impl Game {
             Op::SetLatch { was, .. } => s.base_rank = was.then_some(1),
             Op::Swap { .. } => self.do_op(s, op),
             Op::SwapPiles(a, b) => s.piles.swap(a as usize, b as usize),
+            Op::SetAux { slot, was, .. } => s.aux[slot as usize] = was,
         }
     }
 
-    fn push(&self, s: &mut State, j: &mut Vec<Op>, op: Op) {
+    pub(super) fn push(&self, s: &mut State, j: &mut Vec<Op>, op: Op) {
         self.do_op(s, op);
         j.push(op);
     }
@@ -631,6 +634,7 @@ impl Game {
         if !self.can_deal(s) {
             return false;
         }
+        self.aux_update(s, j, AuxCtx::Deal);
         if self.redeal.is_some() {
             self.tableau_redeal(s, j);
             self.settle(s, j);
@@ -1650,8 +1654,11 @@ impl Game {
         next_emptied: &mut Vec<u16>,
     ) -> bool {
         let mut changed = false;
-        for g in &self.groups {
+        for (gi, g) in self.groups.iter().enumerate() {
             if g.refill_from.is_empty() {
+                continue;
+            }
+            if !self.aux_allows(s, AuxCtx::Refill { group: gi as u16 }) {
                 continue;
             }
             if let Some(gate) = g.refill_when_empty {
@@ -1807,6 +1814,7 @@ impl Game {
                         let n = st
                             .deal_count(s.redeals_used)
                             .min(s.piles[st.pile as usize].len() as u16);
+                        self.aux_update(s, j, AuxCtx::Deal);
                         self.deal_from_stock(s, j, st.pile, target, n);
                         changed = true;
                         if let Some(gi) = st.auto_for_empty {
@@ -1948,6 +1956,15 @@ impl Game {
         }
         match mv.action {
             Action::Transfer { from, to, count } => {
+                self.aux_update(
+                    s,
+                    j,
+                    AuxCtx::Transfer {
+                        from,
+                        to,
+                        n: count as usize,
+                    },
+                );
                 if self.can_swap(s, from, to) {
                     self.push(s, j, Op::SwapPiles(from, to));
                     self.settle_with(s, j, &[]);

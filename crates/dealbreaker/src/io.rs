@@ -29,6 +29,10 @@ pub struct StateData {
     /// Seed for shuffles during play (shuffling redeals). Part of the deal.
     #[serde(default, skip_serializing_if = "is_zero64")]
     pub seed: u64,
+    /// The counters of games with counter rules. Left out, they start at the game's initial
+    /// values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aux: Option<[i16; 2]>,
 }
 
 fn is_zero64(n: &u64) -> bool {
@@ -66,6 +70,7 @@ impl Game {
             redeals_used: s.redeals_used,
             base_rank: s.base_rank,
             seed: s.seed,
+            aux: self.uses_aux().then_some(s.aux),
         }
     }
 
@@ -75,6 +80,7 @@ impl Game {
             redeals_used: d.redeals_used,
             base_rank: d.base_rank,
             seed: d.seed,
+            aux: d.aux.unwrap_or(self.aux_initial),
         };
         for (name, piles) in &d.piles {
             let g = self
@@ -113,6 +119,7 @@ impl Game {
             redeals_used: d.redeals_used,
             base_rank: d.base_rank,
             seed: d.seed,
+            aux: d.aux.unwrap_or(self.aux_initial),
         };
         let mut unknown_slots: Vec<(usize, usize)> = Vec::new();
         let mut concrete: Vec<Card> = Vec::new();

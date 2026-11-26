@@ -22,6 +22,17 @@
       "description": "Turn up a face-down card when it becomes the top of an uncovered pile. Default true.",
       "type": "boolean"
     },
+    "aux": {
+      "description": "Two general-purpose counters that rules can update on events and test in conditions (see [`AuxRules`]). Games that use them are never auto-played or talon-compressed.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/AuxRules"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "choose_base": {
       "description": "Opening choice of the foundation base rank: before a base rank is set, only a single-card move from this group to a foundation is legal, and its rank becomes the base rank.",
       "anyOf": [
@@ -162,6 +173,407 @@
           ]
         }
       ]
+    },
+    "AuxCmp": {
+      "description": "A comparison.",
+      "type": "string",
+      "enum": [
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge"
+      ]
+    },
+    "AuxCond": {
+      "description": "A test on the position (and, for moves, the cards moved).",
+      "oneOf": [
+        {
+          "description": "Counter `slot` compared with `value`.",
+          "type": "object",
+          "required": [
+            "counter"
+          ],
+          "properties": {
+            "counter": {
+              "type": "object",
+              "required": [
+                "cmp",
+                "slot",
+                "value"
+              ],
+              "properties": {
+                "cmp": {
+                  "$ref": "#/definitions/AuxCmp"
+                },
+                "slot": {
+                  "type": "integer",
+                  "format": "uint8",
+                  "minimum": 0.0
+                },
+                "value": {
+                  "type": "integer",
+                  "format": "int16"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Some pile of the group is empty.",
+          "type": "object",
+          "required": [
+            "any_empty"
+          ],
+          "properties": {
+            "any_empty": {
+              "type": "object",
+              "required": [
+                "group"
+              ],
+              "properties": {
+                "group": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Some pile of the group holds a card.",
+          "type": "object",
+          "required": [
+            "any_non_empty"
+          ],
+          "properties": {
+            "any_non_empty": {
+              "type": "object",
+              "required": [
+                "group"
+              ],
+              "properties": {
+                "group": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "The first card moved has rank `counter + offset` (a [`AuxEvent::Transfer`] only).",
+          "type": "object",
+          "required": [
+            "rank_is_counter"
+          ],
+          "properties": {
+            "rank_is_counter": {
+              "type": "object",
+              "required": [
+                "offset",
+                "slot"
+              ],
+              "properties": {
+                "offset": {
+                  "type": "integer",
+                  "format": "int16"
+                },
+                "slot": {
+                  "type": "integer",
+                  "format": "uint8",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "The counter holds a pile index, and it and the pile the cards come from (an index in its own group) lie together in one of the `sets` (a [`AuxEvent::Transfer`] only).",
+          "type": "object",
+          "required": [
+            "shares_set_with_source"
+          ],
+          "properties": {
+            "shares_set_with_source": {
+              "type": "object",
+              "required": [
+                "sets",
+                "slot"
+              ],
+              "properties": {
+                "sets": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "format": "uint16",
+                      "minimum": 0.0
+                    }
+                  }
+                },
+                "slot": {
+                  "type": "integer",
+                  "format": "uint8",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "not"
+          ],
+          "properties": {
+            "not": {
+              "$ref": "#/definitions/AuxCond"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AuxCond"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "any"
+          ],
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/AuxCond"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AuxEvent": {
+      "description": "Something that happens in play.",
+      "oneOf": [
+        {
+          "description": "The stock deals, or the waste is turned back into it, or the tableau is redealt. Test whether the stock is empty with a condition to tell the cases apart.",
+          "type": "string",
+          "enum": [
+            "deal"
+          ]
+        },
+        {
+          "description": "A card (or run) moves from a pile of group `from` to a pile of group `to`; a group left out matches any. Cards that go by themselves (refills, settling) are not moves.",
+          "type": "object",
+          "required": [
+            "transfer"
+          ],
+          "properties": {
+            "transfer": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "to": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "A pile of `group` (any group if left out) is about to be refilled automatically. Only usable in gates.",
+          "type": "object",
+          "required": [
+            "refill"
+          ],
+          "properties": {
+            "refill": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AuxGate": {
+      "description": "A condition on an event.",
+      "type": "object",
+      "required": [
+        "on",
+        "require"
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/definitions/AuxEvent"
+        },
+        "require": {
+          "$ref": "#/definitions/AuxCond"
+        }
+      },
+      "additionalProperties": false
+    },
+    "AuxOp": {
+      "description": "How a counter changes.",
+      "oneOf": [
+        {
+          "description": "Set to a value.",
+          "type": "object",
+          "required": [
+            "set"
+          ],
+          "properties": {
+            "set": {
+              "type": "integer",
+              "format": "int16"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Raise to at least `floor` (if given), add `by`, then reduce modulo `modulo` (if given).",
+          "type": "object",
+          "required": [
+            "add"
+          ],
+          "properties": {
+            "add": {
+              "type": "object",
+              "required": [
+                "by"
+              ],
+              "properties": {
+                "by": {
+                  "type": "integer",
+                  "format": "int16"
+                },
+                "floor": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int16"
+                },
+                "modulo": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int16"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Set to the index, within its group, of the pile the moved cards came from. A [`AuxEvent::Transfer`] only. Makes pile numbering matter, so piles are not symmetric.",
+          "type": "string",
+          "enum": [
+            "source_pile"
+          ]
+        }
+      ]
+    },
+    "AuxRules": {
+      "description": "Counter rules: two small signed counters kept with the position.\n\n`updates` change a counter when an event happens (a stock deal, a move between two groups); `gates` forbid an event unless a condition holds. Conditions are tested on the position before the event. Counters are part of the position (hashed, and saved in position data).",
+      "type": "object",
+      "properties": {
+        "gates": {
+          "description": "An event is allowed only if every gate for it holds.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AuxGate"
+          }
+        },
+        "initial": {
+          "description": "Starting values of the two counters.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int16"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "updates": {
+          "description": "Counter changes, applied in order for every matching event.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AuxUpdate"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "AuxUpdate": {
+      "description": "A counter change.",
+      "type": "object",
+      "required": [
+        "on",
+        "op",
+        "slot"
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/definitions/AuxEvent"
+        },
+        "op": {
+          "$ref": "#/definitions/AuxOp"
+        },
+        "slot": {
+          "description": "Which counter: 0 or 1.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "when": {
+          "description": "Only when this holds (tested before the event). Default: always.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuxCond"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "Build": {
       "description": "How cards are built on one another.",
