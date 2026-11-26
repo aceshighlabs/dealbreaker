@@ -3784,6 +3784,30 @@ fn reserve_flips_only_once_dealt_out() {
 }
 
 #[test]
+fn per_suit_build_steps() {
+    // Hearts build down by two (wrapping), clubs by one.
+    let r = Rules::new(
+        "mini per-suit step",
+        Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3, 4, 5]),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build_rule(Build::new(BuildBy::Suit, Dir::Up).wrap())
+                .empty(EmptyRule::Rank(1)),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build_rule(
+                    Build::new(BuildBy::Suit, Dir::Down)
+                        .wrap()
+                        .suit_steps(&[(Suit::Hearts, 2)]),
+                )
+                .moves(MoveUnit::Run)
+                .empty(EmptyRule::None),
+        ],
+        vec![DealStep::to("tableau").counts(&[4, 3, 3])],
+    );
+    check(r, 0..40);
+}
+
+#[test]
 fn deck_first_and_last_fix_the_ends_of_the_pack() {
     let mut r = Rules::new(
         "mini fixed ends",

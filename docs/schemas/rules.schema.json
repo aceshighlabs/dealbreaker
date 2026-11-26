@@ -693,6 +693,25 @@
             "$ref": "#/definitions/Suit"
           }
         },
+        "suit_steps": {
+          "description": "Per-suit override of `step`, keyed by the suit of the lower card (the build step of a suit-matched build differing by suit). Suits not listed use `step`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": [
+              {
+                "$ref": "#/definitions/Suit"
+              },
+              {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0.0
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
         "wrap": {
           "description": "The sequence wraps: king to ace and ace to king.",
           "type": "boolean"

@@ -77,7 +77,11 @@ impl Game {
             return false;
         }
         let n = self.nranks as i16;
-        let step = b.step as i16;
+        let step = b
+            .suit_steps
+            .iter()
+            .find(|&&(s, _)| s == under.suit())
+            .map_or(b.step, |&(_, k)| k) as i16;
         let up = |from: u8, to: u8, to_rank: u8| -> bool {
             let d = to as i16 - from as i16;
             (d == step && !(step == 1 && b.gap_ranks.contains(&to_rank)))

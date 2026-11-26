@@ -176,7 +176,13 @@ fn compile_pile_rules(
         },
         _ => Build::default(),
     });
-    if build.step == 0 || build.step >= pack.nranks.max(2) {
+    if build.step == 0
+        || build.step >= pack.nranks.max(2)
+        || build
+            .suit_steps
+            .iter()
+            .any(|&(_, k)| k == 0 || k >= pack.nranks.max(2))
+    {
         return err(format!("{:?}: build step out of range", g.name));
     }
     let empty = empty.unwrap_or(match g.kind {

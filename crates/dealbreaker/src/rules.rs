@@ -1862,6 +1862,10 @@ pub struct Build {
     /// Ranks between consecutive cards (default 1).
     #[serde(default = "one_u8", skip_serializing_if = "is_one_u8")]
     pub step: u8,
+    /// Per-suit override of `step`, keyed by the suit of the lower card (the build step of a
+    /// suit-matched build differing by suit). Suits not listed use `step`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suit_steps: Vec<(Suit, u8)>,
     /// Nothing may be built on cards of these ranks (Golf: kings).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked_ranks: Vec<u8>,
@@ -1902,6 +1906,11 @@ impl Build {
         self
     }
 
+    pub fn suit_steps(mut self, steps: &[(Suit, u8)]) -> Self {
+        self.suit_steps = steps.to_vec();
+        self
+    }
+
     pub fn blocked_ranks(mut self, ranks: &[u8]) -> Self {
         self.blocked_ranks = ranks.to_vec();
         self
@@ -1925,6 +1934,7 @@ impl Default for Build {
             dir: Dir::Down,
             wrap: false,
             step: 1,
+            suit_steps: Vec::new(),
             blocked_ranks: Vec::new(),
             gap_ranks: Vec::new(),
             extra_pairs: Vec::new(),
