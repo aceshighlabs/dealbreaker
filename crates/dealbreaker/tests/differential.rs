@@ -5980,3 +5980,54 @@ fn stock_drop_to_before_deal() {
     assert_eq!(s.piles[r0 + 1].len(), 1);
     check(r, 0..40);
 }
+
+#[test]
+fn spill_when_hollow() {
+    let pack = Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3, 4, 5, 6]);
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 3)
+        .build(BuildBy::Any, Dir::Down)
+        .empty(EmptyRule::None)
+        .moves(MoveUnit::Run)
+        .no_flip();
+    tab.spill_when_hollow = true;
+    let r = Rules::new(
+        "mini-spill-when-hollow",
+        pack,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            tab,
+        ],
+        vec![
+            DealStep::to("tableau").each(2).down(),
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let g = Game::new(r.clone()).unwrap();
+    let st = g.pile_index("stock", 0).unwrap() as usize;
+    let t0 = g.pile_index("tableau", 0).unwrap() as usize;
+    let mut spilled = false;
+    for seed in 0..40 {
+        let s = g.deal(seed);
+        for mv in g.legal_moves(&s) {
+            let Action::Transfer { from, .. } = mv.action else {
+                continue;
+            };
+            let f = from as usize;
+            let mut s2 = s.clone();
+            g.play(&mut s2, mv).unwrap();
+            if (t0..t0 + 3).contains(&f) && s2.piles[st].is_empty() && !s.piles[st].is_empty() {
+                assert_eq!(s2.piles[f].len(), 3);
+                assert!(s2.piles[f][..2].iter().all(|c| !c.is_face_up()));
+                assert!(s2.piles[f][2].is_face_up());
+                spilled = true;
+            }
+        }
+    }
+    assert!(spilled, "the spill never happened");
+    check(r, 0..40);
+}

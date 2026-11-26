@@ -267,6 +267,7 @@ pub(crate) struct Group {
     pub run_len: Option<u8>,
     pub compact_when_stock_empty: bool,
     pub flip_when_dealt_out: bool,
+    pub spill_when_hollow: bool,
     pub auto_foundation_rank: Option<u8>,
     /// Refill only while every pile of this group is empty.
     pub refill_when_empty: Option<u16>,
@@ -543,6 +544,7 @@ impl Group {
             || self.empty_needs_first_full
             || self.flip_when_same_index_full.is_some()
             || self.flip_when_same_index_non_empty.is_some()
+            || self.spill_when_hollow
             || self.flip_after_prev_empty
             || self.flip_when_any_empty.is_some()
             || self.refill_same_index
@@ -581,6 +583,7 @@ impl Group {
             || self.flip_when_all_at_most.is_some()
             || self.flip_when_any_empty.is_some()
             || self.flip_when_dealt_out
+            || self.spill_when_hollow
             || self.fission_shift
             || self.flush_at_len.is_some()
             || !self.pair_flush.is_empty()
@@ -663,6 +666,7 @@ impl Group {
             run_len: None,
             compact_when_stock_empty: false,
             flip_when_dealt_out: false,
+            spill_when_hollow: false,
             auto_foundation_rank: None,
             refill_when_empty: None,
             no_build_single_while_stock: false,

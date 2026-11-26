@@ -2034,6 +2034,47 @@ impl Game {
                     changed = true;
                 }
             }
+            if let Some(sp) = self.stock_pile {
+                for g in self.groups.iter().filter(|g| g.spill_when_hollow) {
+                    for p in g.piles() {
+                        let n = g.count as usize;
+                        let pile = &s.piles[p as usize];
+                        if pile.len() != n - 1 || pile.iter().any(|c| c.is_face_up()) {
+                            continue;
+                        }
+                        for q in g.piles().filter(|&q| q != p) {
+                            self.push(s, j, Op::Flip(p));
+                            self.push(
+                                s,
+                                j,
+                                Op::Shift {
+                                    from: p,
+                                    to: q,
+                                    count: 1,
+                                },
+                            );
+                        }
+                        for _ in 0..n - 1 {
+                            if s.piles[sp as usize].is_empty() {
+                                break;
+                            }
+                            self.push(
+                                s,
+                                j,
+                                Op::Shift {
+                                    from: sp,
+                                    to: p,
+                                    count: 1,
+                                },
+                            );
+                        }
+                        if !s.piles[sp as usize].is_empty() {
+                            self.deal_from_stock(s, j, sp, p, 1);
+                        }
+                        changed = true;
+                    }
+                }
+            }
             for g in self.groups.iter().filter(|g| g.staging.is_some()) {
                 let stg = g.staging.as_ref().unwrap();
                 let to = self.groups[stg.to as usize].start;

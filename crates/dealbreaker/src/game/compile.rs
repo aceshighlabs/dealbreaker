@@ -415,6 +415,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.flush_at_len.is_some()
                 || !gr.pair_flush.is_empty()
                 || gr.refill_group_on_leave.is_some()
+                || gr.spill_when_hollow
                 || gr.staging.is_some()
                 || gr.match_depth_suit
                 || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
@@ -883,6 +884,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             run_len: g.run_len,
             compact_when_stock_empty: g.compact_when_stock_empty,
             flip_when_dealt_out: g.flip_when_dealt_out,
+            spill_when_hollow: g.spill_when_hollow,
             auto_foundation_rank: g.auto_foundation_rank,
             refill_when_empty: g
                 .refill_when_empty
@@ -1826,6 +1828,7 @@ fn can_compress_talon(
                 g.refill_from.contains(&s.target)
                     || g.refill_from.contains(&sg)
                     || g.refill_group_on_leave.is_some()
+                    || g.spill_when_hollow
             });
             let feeds_flush = wg.flush_at_len.is_some()
                 || groups.iter().any(|g| {

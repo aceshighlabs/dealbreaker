@@ -710,6 +710,12 @@ pub struct GroupRules {
     /// (Last Chance's reserve).
     #[serde(default, skip_serializing_if = "is_false")]
     pub flip_when_dealt_out: bool,
+    /// When a move leaves a pile of this group holding exactly one card fewer than the group has
+    /// piles, all of them face down, those cards are turned up one by one and each goes onto a
+    /// different one of the other piles (in order). The pile is then dealt one face-down card
+    /// per other pile from the stock, then one more face up, as far as the stock lasts.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub spill_when_hollow: bool,
     /// With `compact`: close gaps only once the stock is empty; until then they are refilled
     /// from it (Quatorze).
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1426,6 +1432,7 @@ impl GroupRules {
             run_len: None,
             compact_when_stock_empty: false,
             flip_when_dealt_out: false,
+            spill_when_hollow: false,
             auto_foundation_rank: None,
             refill_when_empty: None,
             no_build_single_while_stock: false,
