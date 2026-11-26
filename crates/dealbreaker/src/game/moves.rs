@@ -1395,6 +1395,14 @@ impl Game {
                 }
             }
         }
+        if tg.run_must_fit_build
+            && n > 1
+            && src[src.len() - n..]
+                .windows(2)
+                .any(|w| !w[0].is_joker() && !w[1].is_joker() && !self.fits(&tr.build, w[0], w[1]))
+        {
+            return false;
+        }
         if tg.accept_whole_from_group
             && self.pile_group[from as usize] == self.pile_group[to as usize]
             && n != src.len()

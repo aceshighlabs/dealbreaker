@@ -813,6 +813,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some(n) => Some(find_group(rules, n)?),
             },
             accept_whole_from_group: g.accept_whole_from_group,
+            run_must_fit_build: g.run_must_fit_build,
             repeat_rank: g.repeat_rank,
             dropdown: g.dropdown,
             from_pile_map: match &g.from_pile_map {

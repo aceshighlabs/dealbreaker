@@ -176,6 +176,8 @@ pub(crate) struct Group {
     pub reach_grid: bool,
     pub empty_needs_group_empty: Option<u16>,
     pub accept_whole_from_group: bool,
+    /// A run of several cards put here must also be a valid run under this pile's build rule.
+    pub run_must_fit_build: bool,
     pub repeat_rank: Option<u16>,
     pub dropdown: bool,
     /// (source group, for each source pile the target index in this group or -1, plus gating flags and except_ranks).
@@ -613,6 +615,7 @@ impl Group {
             reach_grid: false,
             empty_needs_group_empty: None,
             accept_whole_from_group: false,
+            run_must_fit_build: false,
             repeat_rank: None,
             dropdown: false,
             from_pile_map: None,

@@ -4083,6 +4083,31 @@ fn suit_chain_foundation() {
 }
 
 #[test]
+fn run_must_fit_destination_build() {
+    let pack = Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3, 4]);
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 4)
+        .build(BuildBy::Alternate, Dir::Down)
+        .moves(MoveUnit::Run)
+        .empty(EmptyRule::Any)
+        .pile(PileOverride::on(&[2, 3]).build(Build::new(BuildBy::Alternate, Dir::Up)));
+    tab.run_must_fit_build = true;
+    check(
+        Rules::new(
+            "mini two-way-tableaux",
+            pack,
+            vec![
+                GroupRules::new("foundation", PileKind::Foundation, 2)
+                    .build(BuildBy::Suit, Dir::Up)
+                    .max_cards(4),
+                tab,
+            ],
+            vec![DealStep::to("tableau").counts(&[3, 3, 1, 1])],
+        ),
+        0..40,
+    );
+}
+
+#[test]
 fn retry_after_divert_gives_the_pile_the_next_card() {
     let mut step = DealStep::to("tableau").each(2);
     step.auto_foundation = true;

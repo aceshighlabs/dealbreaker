@@ -479,6 +479,10 @@ pub struct GroupRules {
     /// Cards from piles of this same group are taken only as the whole pile (Dutchess).
     #[serde(default, skip_serializing_if = "is_false")]
     pub accept_whole_from_group: bool,
+    /// A run of several cards put on a pile of this group must also be a valid run under that
+    /// pile's own build rule (a descending run cannot go on a pile that builds up).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub run_must_fit_build: bool,
     /// A pile takes this many cards of one rank in a row, then goes on to the next rank of the
     /// pack, wrapping round (Four by Four). Use with `build: any/any` so nothing is ruled out
     /// before the pile itself is looked at.
@@ -1367,6 +1371,7 @@ impl GroupRules {
             reach_grid: false,
             empty_needs_group_empty: None,
             accept_whole_from_group: false,
+            run_must_fit_build: false,
             repeat_rank: None,
             dropdown: false,
             from_pile_map: None,
