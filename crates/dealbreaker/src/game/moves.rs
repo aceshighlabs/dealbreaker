@@ -1383,6 +1383,11 @@ impl Game {
                 return false;
             }
         }
+        if let Some(stg) = &tg.staging {
+            if n != 1 || !stg.accepts(dst, src[src.len() - 1]) {
+                return false;
+            }
+        }
         if tg.require_valid_base && !dst.is_empty() && !self.empty_accepts(to, dst[0], s) {
             return false;
         }

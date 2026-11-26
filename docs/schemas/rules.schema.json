@@ -1706,6 +1706,13 @@
           "format": "uint16",
           "minimum": 0.0
         },
+        "pair_flush": {
+          "description": "When a pile of this group holds exactly two cards whose bottom card has one of the listed ranks, both go at once to the pile of another group that belongs to the bottom card's suit. See [`PairFlush`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PairFlush"
+          }
+        },
         "piles": {
           "description": "Different rules for particular piles of the group (Calculation's foundations, each building by a different step from a different base).",
           "type": "array",
@@ -1869,6 +1876,17 @@
           "anyOf": [
             {
               "$ref": "#/definitions/SecondaryStock"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "staging": {
+          "description": "A holding pile whose cards are cleared as a set once their total comes right (the reserve in games that discard card combinations). See [`Staging`].",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Staging"
             },
             {
               "type": "null"
@@ -2217,6 +2235,39 @@
           "items": {
             "$ref": "#/definitions/Suit"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PairFlush": {
+      "description": "Part of [`GroupRules::pair_flush`]: a two-card pile whose bottom card has a rank in `bottom_ranks` is cleared into the pile of group `to` that belongs to the bottom card's suit (`to` has one pile per suit of the pack, in the pack's suit order).",
+      "type": "object",
+      "required": [
+        "bottom_ranks",
+        "to"
+      ],
+      "properties": {
+        "bottom_ranks": {
+          "description": "Ranks of the bottom card that trigger this flush.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "first": {
+          "description": "If set, the card of this rank ends up underneath the other whichever way round the pair lay; otherwise the pair keeps its order.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "to": {
+          "description": "Group receiving the pair.",
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -3129,6 +3180,75 @@
         "unlock_when_to_empty": {
           "description": "Only allow dealing while `to[0]` is empty (unless `stay_unlocked_below` applies).",
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Staging": {
+      "description": "Part of [`GroupRules::staging`]. Cards below `court_from` (rank 1 = ace) are pips and count for their rank; the rest are courts and count for nothing. A pile is cleared, all at once, into the first pile of group `to` when it holds exactly the `court_set` ranks (if given), or when its pips sum to `pip_sum` with `pip_courts` courts among its cards. The pile takes any card, subject to the optional limits below.",
+      "type": "object",
+      "required": [
+        "court_from",
+        "pip_sum",
+        "to"
+      ],
+      "properties": {
+        "cap_pip_sum": {
+          "description": "A pip may be added only if the pip total stays within `pip_sum`.",
+          "type": "boolean"
+        },
+        "court_from": {
+          "description": "Lowest rank that is a court.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "court_set": {
+          "description": "A pile holding exactly these ranks (one card each) clears whatever the pips.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        },
+        "distinct_ranks": {
+          "description": "No two cards of one rank may sit on the pile.",
+          "type": "boolean"
+        },
+        "exact_at_pips": {
+          "description": "The pip that would be the `n`th on the pile must bring the pip total to exactly `pip_sum`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "max_courts": {
+          "description": "At most this many courts may sit on the pile.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "pip_courts": {
+          "description": "Courts the pile must hold alongside a clearing pip total.",
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "pip_sum": {
+          "description": "Pip total that clears the pile.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "to": {
+          "description": "Group receiving a cleared pile.",
+          "type": "string"
         }
       },
       "additionalProperties": false

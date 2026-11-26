@@ -4,8 +4,9 @@ use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
 use super::{
-    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledSecondaryStock, Game,
-    Group, PileRules, Redeal, Removal, RulesError, Stock, Win,
+    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledPairFlush,
+    CompiledSecondaryStock, CompiledStaging, Game, Group, PileRules, Redeal, Removal, RulesError,
+    Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -318,6 +319,8 @@ fn compile_pile_rules(
             && !g.match_longest_rank
             && !g.match_depth_suit
             && g.flush_at_len.is_none()
+            && g.pair_flush.is_empty()
+            && g.staging.is_none()
             && !g.lock_build_dir
             && !g.lock_pile_dir
             && g.rank_sequence.is_empty()
@@ -395,6 +398,8 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.wild_permissive
                 || !gr.requires_same_index_groups_non_empty.is_empty()
                 || gr.flush_at_len.is_some()
+                || !gr.pair_flush.is_empty()
+                || gr.staging.is_some()
                 || gr.match_depth_suit
                 || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
                 || gr
@@ -601,6 +606,51 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some((fg, fps.to.clone()))
             }
         };
+        let staging = match &g.staging {
+            None => None,
+            Some(st) => {
+                validate_rank("staging court_from", st.court_from)?;
+                if rules.pack.jokers > 0 {
+                    return err(format!("{:?}: staging doesn't support jokers", g.name));
+                }
+                let mut court_set = st.court_set.clone();
+                court_set.sort_unstable();
+                Some(CompiledStaging {
+                    to: find_group(rules, &st.to)?,
+                    court_from: st.court_from,
+                    pip_sum: st.pip_sum,
+                    pip_courts: st.pip_courts,
+                    court_set,
+                    distinct_ranks: st.distinct_ranks,
+                    max_courts: st.max_courts,
+                    cap_pip_sum: st.cap_pip_sum,
+                    exact_at_pips: st.exact_at_pips,
+                })
+            }
+        };
+        let mut pair_flush = Vec::with_capacity(g.pair_flush.len());
+        for pf in &g.pair_flush {
+            let to = find_group(rules, &pf.to)?;
+            if rules.groups[to as usize].count as usize != rules.pack.suits.len() {
+                return err(format!(
+                    "{:?}: pair_flush group {:?} needs one pile per suit",
+                    g.name, pf.to
+                ));
+            }
+            for &r in pf.bottom_ranks.iter().chain(pf.first.iter()) {
+                validate_rank("pair_flush", r)?;
+            }
+            let mut suit_pos = [u8::MAX; 4];
+            for (i, &su) in rules.pack.suits.iter().enumerate() {
+                suit_pos[su as usize] = i as u8;
+            }
+            pair_flush.push(CompiledPairFlush {
+                bottom_ranks: pf.bottom_ranks.clone(),
+                to,
+                suit_pos,
+                first: pf.first,
+            });
+        }
         let flush_at_len = match &g.flush_at_len {
             None => None,
             Some(f) => {
@@ -793,6 +843,8 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             moves_when_group_cards_at_least,
             accept_first_round_only: g.accept_first_round_only,
             min_accept_len: g.min_accept_len,
+            staging,
+            pair_flush,
         };
         grp.symmetric = g.layout.is_none()
             && g.piles.is_empty()
@@ -1326,6 +1378,9 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
         }
         if let Some(ss) = &groups[i].secondary_stock {
             mark(groups, ss.to as usize, true);
+        }
+        for pf in groups[i].pair_flush.clone() {
+            mark(groups, pf.to as usize, true);
         }
         for p in groups[i].piles() {
             if let Some((r, _)) = pile_rules[p as usize].after_pile {

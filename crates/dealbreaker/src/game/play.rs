@@ -1864,6 +1864,76 @@ impl Game {
                     changed = true;
                 }
             }
+            for g in self.groups.iter().filter(|g| g.staging.is_some()) {
+                let stg = g.staging.as_ref().unwrap();
+                let to = self.groups[stg.to as usize].start;
+                for p in g.piles() {
+                    if stg.clears(&s.piles[p as usize]) {
+                        let count = s.piles[p as usize].len() as u16;
+                        self.push(s, j, Op::Shift { from: p, to, count });
+                        if !next_emptied.contains(&p) {
+                            next_emptied.push(p);
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            for g in self.groups.iter().filter(|g| !g.pair_flush.is_empty()) {
+                for p in g.piles() {
+                    let pile = &s.piles[p as usize];
+                    if pile.len() != 2 || !pile.iter().all(|c| c.is_face_up()) {
+                        continue;
+                    }
+                    let (bottom, top) = (pile[0], pile[1]);
+                    let Some(pf) = g
+                        .pair_flush
+                        .iter()
+                        .find(|pf| pf.bottom_ranks.contains(&bottom.rank()))
+                    else {
+                        continue;
+                    };
+                    let pos = pf.suit_pos[bottom.suit() as usize];
+                    if pos == u8::MAX {
+                        continue;
+                    }
+                    let to = self.groups[pf.to as usize].start + u16::from(pos);
+                    let flip = pf.first.is_some_and(|r| top.rank() == r);
+                    if flip {
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to,
+                                count: 1,
+                            },
+                        );
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to,
+                                count: 1,
+                            },
+                        );
+                    } else {
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to,
+                                count: 2,
+                            },
+                        );
+                    }
+                    if !next_emptied.contains(&p) {
+                        next_emptied.push(p);
+                    }
+                    changed = true;
+                }
+            }
             for g in self.groups.iter().filter(|g| g.flush_at_len.is_some()) {
                 let flush = g.flush_at_len.unwrap();
                 let flush_to = self.groups[flush.to as usize].start;

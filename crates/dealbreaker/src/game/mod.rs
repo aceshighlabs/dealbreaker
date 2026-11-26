@@ -301,6 +301,83 @@ pub(crate) struct Group {
     pub moves_when_group_cards_at_least: Option<(u16, u16)>,
     pub accept_first_round_only: bool,
     pub min_accept_len: Option<u16>,
+    pub staging: Option<CompiledStaging>,
+    pub pair_flush: Vec<CompiledPairFlush>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledStaging {
+    pub to: u16,
+    pub court_from: u8,
+    pub pip_sum: u16,
+    pub pip_courts: u8,
+    /// Sorted.
+    pub court_set: Vec<u8>,
+    pub distinct_ranks: bool,
+    pub max_courts: Option<u8>,
+    pub cap_pip_sum: bool,
+    pub exact_at_pips: Option<u8>,
+}
+
+impl CompiledStaging {
+    fn pips(&self, rank: u8) -> Option<u16> {
+        (rank < self.court_from).then_some(u16::from(rank))
+    }
+
+    /// May `card` be added to a staging pile holding `pile`?
+    pub(crate) fn accepts(&self, pile: &[Card], card: Card) -> bool {
+        if self.distinct_ranks && pile.iter().any(|c| c.rank() == card.rank()) {
+            return false;
+        }
+        match self.pips(card.rank()) {
+            None => {
+                let courts = pile
+                    .iter()
+                    .filter(|c| self.pips(c.rank()).is_none())
+                    .count();
+                self.max_courts.is_none_or(|m| courts < m as usize)
+            }
+            Some(p) => {
+                let (sum, n) = pile
+                    .iter()
+                    .filter_map(|c| self.pips(c.rank()))
+                    .fold((p, 1usize), |(s, n), q| (s + q, n + 1));
+                (!self.cap_pip_sum || sum <= self.pip_sum)
+                    && self
+                        .exact_at_pips
+                        .is_none_or(|k| n != k as usize || sum == self.pip_sum)
+            }
+        }
+    }
+
+    /// Does the pile `pile` clear?
+    pub(crate) fn clears(&self, pile: &[Card]) -> bool {
+        if pile.is_empty() {
+            return false;
+        }
+        if !self.court_set.is_empty() {
+            let mut ranks: Vec<u8> = pile.iter().map(|c| c.rank()).collect();
+            ranks.sort_unstable();
+            if ranks == self.court_set {
+                return true;
+            }
+        }
+        let courts = pile
+            .iter()
+            .filter(|c| self.pips(c.rank()).is_none())
+            .count();
+        let sum: u16 = pile.iter().filter_map(|c| self.pips(c.rank())).sum();
+        courts == self.pip_courts as usize && sum == self.pip_sum
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledPairFlush {
+    pub bottom_ranks: Vec<u8>,
+    pub to: u16,
+    /// Index within the destination group for each suit (indexed by `Suit as usize`).
+    pub suit_pos: [u8; 4],
+    pub first: Option<u8>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -475,6 +552,8 @@ impl Group {
             || self.flip_when_dealt_out
             || self.fission_shift
             || self.flush_at_len.is_some()
+            || !self.pair_flush.is_empty()
+            || self.staging.is_some()
     }
 
     /// Internal single-pile scratch group (used for redeal gathering).
@@ -578,6 +657,8 @@ impl Group {
             moves_when_group_cards_at_least: None,
             accept_first_round_only: false,
             min_accept_len: None,
+            staging: None,
+            pair_flush: Vec::new(),
         }
     }
 }
