@@ -159,6 +159,7 @@ impl Game {
                 .is_some_and(|b| card.rank() == self.rank_from(b, *o)),
             EmptyRule::AfterLeft { .. }
             | EmptyRule::AfterNeighbor { .. }
+            | EmptyRule::AfterRing { .. }
             | EmptyRule::AfterPile { .. }
             | EmptyRule::SameBase => self.empty_set(pile, s) >> card.face() & 1 != 0,
         }
@@ -312,6 +313,35 @@ impl Game {
                                 }
                                 m &= m - 1;
                             }
+                        }
+                    }
+                }
+                out
+            }
+            EmptyRule::AfterRing { left_extra } => {
+                let g = self.group_of(pile);
+                let n = g.count;
+                let i = pile - g.start;
+                let mut out = 0u64;
+                let left = &s.piles[(g.start + (i + n - 1) % n) as usize];
+                if let Some(&lc) = left.last() {
+                    out |= real & self.accept_set(r, left, 0, false);
+                    for &(under, over) in left_extra {
+                        if lc.rank() == under {
+                            out |= real & self.rank_faces[over as usize];
+                        }
+                    }
+                }
+                let right = &s.piles[(g.start + (i + 1) % n) as usize];
+                if let Some(&rc) = right.last() {
+                    if rc.is_face_up() && !rc.is_joker() {
+                        let mut m = real;
+                        while m != 0 {
+                            let f = m.trailing_zeros() as usize;
+                            if r.fits[f] >> rc.face() & 1 != 0 {
+                                out |= 1 << f;
+                            }
+                            m &= m - 1;
                         }
                     }
                 }

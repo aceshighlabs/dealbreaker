@@ -4028,3 +4028,27 @@ fn retry_after_divert_gives_the_pile_the_next_card() {
         0..40,
     );
 }
+
+#[test]
+fn ring_neighbours_and_ring_runs() {
+    // Six cards in a ring of eight cells: a card goes beside the previous or next rank of its
+    // suit, and an ace may also follow a three of any suit.
+    let mut rules = Rules::new(
+        "mini maze",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3]),
+        vec![GroupRules::new("tableau", PileKind::Tableau, 8)
+            .build(BuildBy::Suit, Dir::Up)
+            .moves(MoveUnit::Top)
+            .max_cards(1)
+            .empty(EmptyRule::AfterRing {
+                left_extra: vec![(3, 1)],
+            })],
+        vec![DealStep::to("tableau").piles(&[0, 1, 2, 3, 4, 5]).each(1)],
+    );
+    rules.win = WinRule::RingRuns {
+        group: "tableau".into(),
+        runs: 2,
+        length: 3,
+    };
+    check(rules, 0..60);
+}

@@ -456,7 +456,9 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             }
         };
         let has_after_pile = (start as usize..start as usize + g.count as usize)
-            .any(|p| pile_rules[p].after_pile.is_some());
+            .any(|p| pile_rules[p].after_pile.is_some())
+            || (start as usize..start as usize + g.count as usize)
+                .any(|p| matches!(pile_rules[p].empty, EmptyRule::AfterRing { .. }));
         let mut grp = Group {
             name: g.name.clone(),
             kind: g.kind,
@@ -964,6 +966,11 @@ fn compile_win(
                 .map(|n| find_group(rules, n))
                 .collect::<Result<_, _>>()?,
         )),
+        WinRule::RingRuns {
+            group,
+            runs,
+            length,
+        } => Ok(Win::RingRuns(find_group(rules, group)?, *runs, *length)),
         WinRule::Count { group, cards } => Ok(Win::Count(find_group(rules, group)?, *cards)),
         WinRule::CountAndEmpty {
             group,
@@ -1297,6 +1304,7 @@ impl Game {
                     .fold(0u64, |m, &r| m | (real & self.rank_faces[r as usize])),
                 EmptyRule::AfterLeft { .. }
                 | EmptyRule::AfterNeighbor { .. }
+                | EmptyRule::AfterRing { .. }
                 | EmptyRule::AfterPile { .. } => return real,
             };
             let mut cur = start_mask;
@@ -1416,6 +1424,10 @@ impl Game {
                 || gr.hidden
                 || gr.columns.is_some()
                 || gr.has_positional_rules()
+                || matches!(
+                    self.pile_rules[gr.start as usize].empty,
+                    EmptyRule::AfterRing { .. }
+                )
                 || is_refill_source[gi]
                 || self
                     .redeal
@@ -1630,7 +1642,9 @@ impl Game {
         let symmetric = rg.piles.is_empty()
             && !matches!(
                 self.pile_rules[g.start as usize].empty,
-                EmptyRule::AfterLeft { .. } | EmptyRule::AfterNeighbor { .. }
+                EmptyRule::AfterLeft { .. }
+                    | EmptyRule::AfterNeighbor { .. }
+                    | EmptyRule::AfterRing { .. }
             )
             && !g.has_positional_rules()
             && g.refill_from.is_empty()
@@ -1638,7 +1652,7 @@ impl Game {
             && self.removal.iter().all(|r| r.from & bit == 0)
             && self.redeal.as_ref().is_none_or(|rd| rd.group != gi)
             && self.stock.as_ref().is_none_or(|st| st.target != gi)
-            && !matches!(self.win, Win::Rows(wg, ..) if wg == gi);
+            && !matches!(self.win, Win::Rows(wg, ..) | Win::RingRuns(wg, ..) if wg == gi);
         let hands = match &sr.hands {
             crate::rules::Hands::Poker(table) => {
                 let points = points_table(&table.points());

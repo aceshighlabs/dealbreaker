@@ -1412,6 +1412,14 @@ pub enum EmptyRule {
     /// Any card if every pile in this group is empty; otherwise only a card matching the bottom
     /// card's rank of the first non-empty pile in this group.
     SameBase,
+    /// In a ring of piles (the group's last pile is followed by its first): a card that could be
+    /// built on the top card of the pile before it, or a card that the top card of the pile after
+    /// it could be built on (Maze). `left_extra` lists `(under, over)` rank pairs, of any suit,
+    /// that also let a card go after the pile before it (Maze: an ace after a queen).
+    AfterRing {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_extra: Vec<(u8, u8)>,
+    },
 }
 
 /// Which cards may leave a pile together.
@@ -2060,6 +2068,14 @@ pub enum WinRule {
         /// Every non-empty pile must start (at its bottom) with a card of this rank.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bottom: Option<u8>,
+    },
+    /// The cards of a ring of single-card piles form `runs` runs of `length` cards, each one suit
+    /// from the first rank up, with no gap inside a run (Maze: four runs from ace to queen).
+    /// Reading the cards round the ring, starting from the first ace, each run starts with an ace.
+    RingRuns {
+        group: String,
+        runs: u16,
+        length: u16,
     },
 }
 

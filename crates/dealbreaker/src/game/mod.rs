@@ -568,6 +568,8 @@ pub(crate) enum Win {
     AllOnFoundations,
     Empty(Vec<u16>),
     PilesEmpty(u16, Vec<u16>, Vec<u16>),
+    /// Group, runs, run length.
+    RingRuns(u16, u16, u16),
     Count(u16, u16),
     /// Group, card count, groups that must be empty.
     CountAndEmpty(u16, u16, Vec<u16>),

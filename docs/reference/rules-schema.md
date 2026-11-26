@@ -234,6 +234,7 @@ What an empty pile accepts.
 - `{ "after_neighbor": ... }` (`object`) — In a grid: like [`EmptyRule::AfterLeft`], or a card that the top card of the pile to the right (if any) could be built on.
 - `{ "after_pile": ... }` (`object`) — A card whose rank is `offset` places after the top card of the pile at the same index in `group`, wrapping around the pack's rank sequence.
 - `"same_base"` — Any card if every pile in this group is empty; otherwise only a card matching the bottom card's rank of the first non-empty pile in this group.
+- `{ "after_ring": ... }` (`object`) — In a ring of piles (the group's last pile is followed by its first): a card that could be built on the top card of the pile before it, or a card that the top card of the pile after it could be built on (Maze). `left_extra` lists `(under, over)` rank pairs, of any suit, that also let a card go after the pile before it (Maze: an ace after a queen).
 
 ### MoveUnit {#moveunit}
 
@@ -503,6 +504,7 @@ When the game is won.
 - `{ "color_split": ... }` (`object`) — The first `red` piles of `group` hold only red cards and the rest only black ones (Fire and Ice).
 - `{ "rows_built": ... }` (`object`) — Like [`WinRule::Rows`], but checks each row's ordered prefix using `build` instead of the group's build rule.
 - `{ "piles_built": ... }` (`object`) — Every non-empty pile of `group` (or the single pile at `pile`) satisfies optional `length` and `build` sequence checks, and every group in `empty` is empty.
+- `{ "ring_runs": ... }` (`object`) — The cards of a ring of single-card piles form `runs` runs of `length` cards, each one suit from the first rank up, with no gap inside a run (Maze: four runs from ace to queen). Reading the cards round the ring, starting from the first ace, each run starts with an ace.
 
 ### SearchHints {#searchhints}
 

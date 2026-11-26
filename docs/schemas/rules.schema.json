@@ -974,6 +974,41 @@
           "enum": [
             "same_base"
           ]
+        },
+        {
+          "description": "In a ring of piles (the group's last pile is followed by its first): a card that could be built on the top card of the pile before it, or a card that the top card of the pile after it could be built on (Maze). `left_extra` lists `(under, over)` rank pairs, of any suit, that also let a card go after the pile before it (Maze: an ace after a queen).",
+          "type": "object",
+          "required": [
+            "after_ring"
+          ],
+          "properties": {
+            "after_ring": {
+              "type": "object",
+              "properties": {
+                "left_extra": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 0.0
+                      },
+                      {
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 0.0
+                      }
+                    ],
+                    "maxItems": 2,
+                    "minItems": 2
+                  }
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },
@@ -3357,6 +3392,39 @@
                     "integer",
                     "null"
                   ],
+                  "format": "uint16",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "The cards of a ring of single-card piles form `runs` runs of `length` cards, each one suit from the first rank up, with no gap inside a run (Maze: four runs from ace to queen). Reading the cards round the ring, starting from the first ace, each run starts with an ace.",
+          "type": "object",
+          "required": [
+            "ring_runs"
+          ],
+          "properties": {
+            "ring_runs": {
+              "type": "object",
+              "required": [
+                "group",
+                "length",
+                "runs"
+              ],
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "length": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                },
+                "runs": {
+                  "type": "integer",
                   "format": "uint16",
                   "minimum": 0.0
                 }

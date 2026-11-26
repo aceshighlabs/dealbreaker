@@ -1605,6 +1605,30 @@ impl Game {
                             .all(|p| s.piles[p as usize].is_empty())
                     })
             }
+            Win::RingRuns(gi, runs, len) => {
+                let g = &self.groups[*gi as usize];
+                let (n, len, runs) = (g.count as i32, *len as usize, *runs as usize);
+                let rows: Vec<(i32, Card)> = g
+                    .piles()
+                    .enumerate()
+                    .filter_map(|(i, p)| s.piles[p as usize].last().map(|&c| (i as i32, c)))
+                    .collect();
+                if rows.len() != runs * len {
+                    return false;
+                }
+                let Some(first) = rows.iter().position(|(_, c)| c.rank() == 1) else {
+                    return false;
+                };
+                (0..runs).all(|k| {
+                    let at = |x: usize| rows[(first + k * len + x) % rows.len()];
+                    let (a, z) = (at(0), at(len - 1));
+                    (z.0 - a.0).rem_euclid(n) == len as i32 - 1
+                        && (0..len).all(|x| {
+                            let (_, c) = at(x);
+                            c.suit() == a.1.suit() && c.rank() as usize == x + 1
+                        })
+                })
+            }
             Win::AtMostPiles(gi, n) => {
                 self.groups[*gi as usize]
                     .piles()
