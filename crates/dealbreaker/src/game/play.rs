@@ -42,6 +42,10 @@ impl Game {
                     s.piles[to as usize].push(if up { c.up() } else { c.down() });
                 }
             }
+            Op::Pick { from, to, index } => {
+                let c = s.piles[from as usize].remove(index as usize);
+                s.piles[to as usize].push(c);
+            }
             Op::Flip(p) => {
                 let c = s.piles[p as usize].last_mut().expect("flip empty pile");
                 *c = c.flipped();
@@ -78,6 +82,12 @@ impl Game {
                     up: !up,
                 },
             ),
+            Op::Pick { from, to, index } => {
+                let c = s.piles[to as usize]
+                    .pop()
+                    .expect("pick undo from empty pile");
+                s.piles[from as usize].insert(index as usize, c);
+            }
             Op::Flip(p) => self.do_op(s, Op::Flip(p)),
             Op::Redeal => s.redeals_used -= 1,
             Op::SetBaseRank(_) => s.base_rank = None,
@@ -355,6 +365,11 @@ impl Game {
                 self.gather_pile_face_down(s, j, p, st.pile);
             }
         }
+        if let Some(bg) = st.bookend {
+            for p in self.groups[bg as usize].piles() {
+                self.gather_pile_face_down(s, j, p, st.pile);
+            }
+        }
         if st.redeal_flip_stock {
             let n = s.piles[st.pile as usize].len();
             for i in 0..n / 2 {
@@ -455,6 +470,26 @@ impl Game {
         }
         let count = st.deal_count(s.redeals_used);
         let round_targets = st.round_targets(s.redeals_used);
+        if let Some(bg) = st.bookend {
+            let bgr = &self.groups[bg as usize];
+            let (first, last) = (bgr.start, bgr.start + bgr.count - 1);
+            let bracketed = s.redeals_used < st.redeals;
+            if bracketed && !s.piles[st.pile as usize].is_empty() {
+                self.deal_from_stock(s, j, st.pile, first, 1);
+            }
+            for _ in 0..count {
+                for &p in round_targets {
+                    if s.piles[st.pile as usize].is_empty() {
+                        break;
+                    }
+                    self.deal_from_stock(s, j, st.pile, p, 1);
+                }
+            }
+            if bracketed && !s.piles[st.pile as usize].is_empty() {
+                self.deal_from_stock(s, j, st.pile, last, 1);
+            }
+            return;
+        }
         if let Some(ft) = st
             .final_to
             .filter(|&ft| stock_len <= self.groups[ft as usize].count)
@@ -2123,6 +2158,10 @@ impl Game {
                     }
                     self.settle_with(s, j, &[from]);
                 }
+            }
+            Action::Pick { from, to, index } => {
+                self.push(s, j, Op::Pick { from, to, index });
+                self.settle_with(s, j, &[from]);
             }
             Action::Deal => {
                 let ok = self.talon_step(s, j);

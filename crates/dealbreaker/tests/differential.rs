@@ -5089,3 +5089,50 @@ fn refill_group_on_leave_with_reshuffle() {
     r.stock = Some(st);
     check(r, 0..40);
 }
+
+/// Rows dealt between two reserve piles, reserves that give up any card once the stock is gone,
+/// and a final round that deals to the rows alone.
+#[test]
+fn bookend_deal_and_any_single_pick() {
+    let mut r = Rules::new(
+        "mini bookend and pick",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("up", PileKind::Foundation, 1)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("down", PileKind::Foundation, 1)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::Rank(6))
+                .max_cards(6),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_accept(0),
+            GroupRules::new("reserve", PileKind::Reserve, 2)
+                .moves(MoveUnit::AnySingle)
+                .moves_when_stock_empty(),
+        ],
+        vec![
+            DealStep::to("reserve").piles(&[0]).each(1),
+            DealStep::to("tableau").each(1),
+            DealStep::to("reserve").piles(&[1]).each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau").bookend("reserve");
+    st.redeals = 1;
+    r.stock = Some(st);
+    let g = Game::new(r.clone()).unwrap();
+    let picks = (0..40u64)
+        .filter(|&seed| {
+            let s = g.deal(seed);
+            let r = solve(&g, &s, &SolveOptions::default());
+            matches!(&r.outcome, Outcome::Solved(m) if m.iter().any(|mv| matches!(mv.action, Action::Pick { .. })))
+        })
+        .count();
+    assert!(picks > 0, "no solution uses a pick");
+    check(r, 0..40);
+}

@@ -1923,6 +1923,9 @@ pub enum MoveUnit {
     /// Any run of one suit whose ranks are consecutive, from the top (for piles that build more
     /// loosely than they move).
     SuitSequence,
+    /// Any single card of the pile, whatever its depth (a pile spread out so every card shows).
+    /// Cards other than the top are moved by a pick step naming their position.
+    AnySingle,
 }
 
 /// Overlapping piles: a pile is playable only once every pile covering it is empty.
@@ -2112,6 +2115,13 @@ pub struct StockRules {
     /// the stock. Any further waste cards stay where they are.
     #[serde(default, skip_serializing_if = "is_false")]
     pub redeal_waste_onto_group: bool,
+    /// For a multi-pile target: bracket each deal with this group's first and last piles. A deal
+    /// puts one card on the first pile, then one on each pile of `to`, then one on the last pile
+    /// (cards permitting), except in the final round (after every redeal has been used), which
+    /// deals to `to` alone. On redeal this group's piles are gathered (each from its top, in pile
+    /// order) after the target's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookend: Option<String>,
     /// In round 1 (`redeals_used == 0`), dealing requires `to` to be empty; in later rounds,
     /// normal stock dealing is allowed even when `to` is non-empty.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -2180,6 +2190,7 @@ impl StockRules {
             skip_when_same_index_full: None,
             redeal_from_groups: Vec::new(),
             redeal_waste_onto_group: false,
+            bookend: None,
             only_when_empty_first_round: false,
             top_up_group_to: None,
             redeal_switch_to_auto_refill: None,
@@ -2205,6 +2216,11 @@ impl StockRules {
 
     pub fn redeal_from_groups(mut self, groups: &[&str]) -> Self {
         self.redeal_from_groups = groups.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    pub fn bookend(mut self, group: &str) -> Self {
+        self.bookend = Some(group.to_string());
         self
     }
 

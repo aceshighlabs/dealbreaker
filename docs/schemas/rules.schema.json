@@ -2233,6 +2233,13 @@
           "enum": [
             "suit_sequence"
           ]
+        },
+        {
+          "description": "Any single card of the pile, whatever its depth (a pile spread out so every card shows). Cards other than the top are moved by a pick step naming their position.",
+          "type": "string",
+          "enum": [
+            "any_single"
+          ]
         }
       ]
     },
@@ -3298,6 +3305,13 @@
         },
         "auto_for_empty": {
           "description": "With `auto`: deal to the empty waste by itself only right after a move empties a pile of this named group, once, and let that pile (with a `refill_on_empty` refill from the waste) take the card if it stays (Q.C.: a card that fits a foundation goes there, and the row stays empty).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bookend": {
+          "description": "For a multi-pile target: bracket each deal with this group's first and last piles. A deal puts one card on the first pile, then one on each pile of `to`, then one on the last pile (cards permitting), except in the final round (after every redeal has been used), which deals to `to` alone. On redeal this group's piles are gathered (each from its top, in pile order) after the target's.",
           "type": [
             "string",
             "null"

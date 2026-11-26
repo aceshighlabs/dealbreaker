@@ -695,6 +695,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     touch(from, count);
                     touch(to, count);
                 }
+                Op::Pick { from, to, .. } => {
+                    touch(from, u16::MAX);
+                    touch(to, 1);
+                }
                 Op::Flip(p) => touch(p, 1),
                 Op::Redeal | Op::SetBaseRank(_) | Op::SetLatch { .. } => {}
                 Op::Swap { pile, .. } => touch(pile, u16::MAX),
@@ -747,6 +751,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         .stock
                         .as_ref()
                         .is_some_and(|st| st.target_kind == PileKind::Foundation)
+            }
+            Action::Pick { from, to, .. } => {
+                self.g.pile_kind(from) == PileKind::Foundation
+                    || self.g.pile_kind(to) == PileKind::Foundation
             }
             Action::Remove { .. } | Action::RemoveRange { .. } => false,
             Action::DealSecondary { to, .. } => self.g.pile_kind(to) == PileKind::Foundation,

@@ -373,6 +373,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.redeal_switch_to_auto_refill.is_some()
             || sr.sweep_to_discard_round1.is_some()
             || sr.sweep_group_on_waste.is_some()
+            || sr.bookend.is_some()
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
     // dealt, so no foundation play is free of consequences. A joker can stand on any card, so
@@ -1159,6 +1160,23 @@ fn compile_stock(
                     "stock redeal_waste_onto_group needs a waste target and redeal_from_groups",
                 );
             }
+            let bookend = match &sr.bookend {
+                None => None,
+                Some(name) => {
+                    let gi = find_group(rules, name)?;
+                    let bg = &groups[gi as usize];
+                    if bg.kind == PileKind::Stock || bg.kind == PileKind::Foundation {
+                        return err("stock bookend can't be a stock or foundation group");
+                    }
+                    if matches!(tk, PileKind::Waste | PileKind::Foundation) {
+                        return err("stock bookend needs a multi-pile target");
+                    }
+                    groups[gi as usize].symmetric = false;
+                    groups[gi as usize].symmetric_when_no_stock = false;
+                    groups[gi as usize].symmetric_when_no_redeal = false;
+                    Some(gi)
+                }
+            };
             let top_up_group_to = match &sr.top_up_group_to {
                 None => None,
                 Some((name, n)) => {
@@ -1316,6 +1334,7 @@ fn compile_stock(
                 skip_when_same_index_full,
                 redeal_from_groups,
                 redeal_waste_onto_group: sr.redeal_waste_onto_group,
+                bookend,
                 only_when_empty_first_round: sr.only_when_empty_first_round,
                 top_up_group_to,
                 redeal_switch_to_auto_refill,
@@ -1827,6 +1846,7 @@ impl Game {
             compress_talon,
             simple_settle,
             movable_piles: Vec::new(),
+            pick_piles: Vec::new(),
             targets_for_group: Vec::new(),
             has_supermove: false,
             pile_sym_class: vec![u16::MAX; npiles],
@@ -2081,6 +2101,7 @@ impl Game {
                         || st.final_to == Some(gi as u16)
                         || st.skip_when_same_index_full == Some(gi as u16)
                         || st.redeal_from_groups.contains(&(gi as u16))
+                        || st.bookend == Some(gi as u16)
                         || st.top_up_group_to.is_some_and(|(t, _)| t as usize == gi)
                         || st.redeal_switch_to_auto_refill == Some(gi as u16)
                         || st.sweep_to_discard_round1 == Some(gi as u16)
@@ -2145,6 +2166,9 @@ impl Game {
             .pile_rules
             .iter()
             .any(|r| r.moves == MoveUnit::Supermove);
+        self.pick_piles = (0..self.num_piles() as u16)
+            .filter(|&p| self.pile_rules[p as usize].moves == MoveUnit::AnySingle)
+            .collect();
         self.movable_piles = (0..self.num_piles() as u16)
             .filter(|&p| self.pile_rules[p as usize].moves != MoveUnit::None)
             .collect();

@@ -607,7 +607,7 @@ impl Game {
         }
         let n = match g.moves {
             MoveUnit::None => 0,
-            MoveUnit::Top => 1,
+            MoveUnit::Top | MoveUnit::AnySingle => 1,
             MoveUnit::Whole => {
                 if cards.iter().all(|c| c.is_face_up()) {
                     cards.len()
@@ -1961,6 +1961,7 @@ impl Game {
                 if self.any_secondary_stock {
                     self.gen_secondary_deals(s, only, out);
                 }
+                self.gen_picks(s, only, out);
                 return;
             }
         }
@@ -2198,6 +2199,42 @@ impl Game {
         }
         if self.any_secondary_stock {
             self.gen_secondary_deals(s, only, out);
+        }
+        self.gen_picks(s, only, out);
+    }
+
+    /// Single cards picked from below the top of `AnySingle` piles.
+    pub(super) fn gen_picks(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
+        for &from in &self.pick_piles {
+            let src = &s.piles[from as usize];
+            let len = src.len();
+            if len < 2 || only.is_some_and(|o| o != from) || self.movable(s, from) == 0 {
+                continue;
+            }
+            let top = src[len - 1];
+            let fg = self.pile_group[from as usize] as usize;
+            let mut t = s.clone();
+            for i in 0..len - 1 {
+                let c = src[i];
+                // Identical cards give identical moves; the top card moves by transfer.
+                if !c.is_face_up()
+                    || c.face() == top.face()
+                    || src[..i].iter().any(|d| d.face() == c.face())
+                {
+                    continue;
+                }
+                t.piles[from as usize].swap(i, len - 1);
+                for &to in &self.targets_for_group[fg] {
+                    if to != from && self.can_place(&t, from, to, 1) {
+                        out.push(Move::new(Action::Pick {
+                            from,
+                            to,
+                            index: i as u16,
+                        }));
+                    }
+                }
+                t.piles[from as usize].swap(i, len - 1);
+            }
         }
     }
 
@@ -2779,11 +2816,15 @@ impl Game {
             && (self.groups[st.target as usize]
                 .piles()
                 .any(|p| !s.piles[p as usize].is_empty())
-                || st.redeal_from_groups.iter().any(|&gi| {
-                    self.groups[gi as usize]
-                        .piles()
-                        .any(|p| !s.piles[p as usize].is_empty())
-                }))
+                || st
+                    .redeal_from_groups
+                    .iter()
+                    .chain(st.bookend.iter())
+                    .any(|&gi| {
+                        self.groups[gi as usize]
+                            .piles()
+                            .any(|p| !s.piles[p as usize].is_empty())
+                    }))
     }
 
     /// Every legal move in this position, as single steps (stock deals are separate moves).
@@ -2842,6 +2883,7 @@ impl Game {
         if self.any_secondary_stock {
             self.gen_secondary_deals(s, None, out);
         }
+        self.gen_picks(s, None, out);
     }
 }
 
