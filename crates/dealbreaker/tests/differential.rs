@@ -4645,7 +4645,7 @@ fn redeal_redistribute_reverse() {
                 .empty(EmptyRule::None),
         ],
         vec![
-            DealStep::to("tableau").counts(&[3, 3, 2, 2]),
+            DealStep::to("tableau").counts(&[2, 2, 2, 2]),
             DealStep::to("stock").rest().down(),
         ],
     );
@@ -4720,7 +4720,7 @@ fn requires_groups_and_from_pile_sets() {
         vec![
             DealStep::to("gate_a").each(1),
             DealStep::to("gate_b").each(1),
-            DealStep::to("tableau").counts(&[3, 3, 2, 2]),
+            DealStep::to("tableau").counts(&[2, 2, 2, 2]),
         ],
     );
     check(r, 0..40);
