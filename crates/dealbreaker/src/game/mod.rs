@@ -278,6 +278,8 @@ pub(crate) struct Group {
     pub flip_when_same_index_full: Option<u16>,
     /// Auto-flip pile `i` when pile `i` of this group is non-empty.
     pub flip_when_same_index_non_empty: Option<u16>,
+    /// Keep the top card of pile `i` face down while pile `i` of this group is non-empty.
+    pub face_down_while_same_index_non_empty: Option<u16>,
     /// A face-down top turns up only once the previous pile is empty.
     pub flip_after_prev_empty: bool,
     pub flip_when_all_at_most: Option<u16>,
@@ -543,6 +545,7 @@ impl Group {
             || self.empty_needs_first_full
             || self.flip_when_same_index_full.is_some()
             || self.flip_when_same_index_non_empty.is_some()
+            || self.face_down_while_same_index_non_empty.is_some()
             || self.flip_after_prev_empty
             || self.flip_when_any_empty.is_some()
             || self.refill_same_index
@@ -577,6 +580,7 @@ impl Group {
             || self.auto_foundation_rank.is_some()
             || self.flip_when_same_index_full.is_some()
             || self.flip_when_same_index_non_empty.is_some()
+            || self.face_down_while_same_index_non_empty.is_some()
             || self.flip_after_prev_empty
             || self.flip_when_all_at_most.is_some()
             || self.flip_when_any_empty.is_some()
@@ -669,6 +673,7 @@ impl Group {
             refill_first_face_down: false,
             flip_when_same_index_full: None,
             flip_when_same_index_non_empty: None,
+            face_down_while_same_index_non_empty: None,
             flip_after_prev_empty: false,
             flip_when_all_at_most: None,
             flip_when_any_empty: None,

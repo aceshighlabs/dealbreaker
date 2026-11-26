@@ -1896,6 +1896,13 @@
             }
           ]
         },
+        "face_down_while_same_index_non_empty": {
+          "description": "The top card of pile `i` in this group is kept face down while pile `i` of the named group is non-empty, and face up otherwise (overrides `no_flip`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "final_from_same_index": {
           "description": "When a pile is one card shy of `max_cards`, its final card must come from the pile at the same index within this group (overriding `accepts_from`).",
           "type": [

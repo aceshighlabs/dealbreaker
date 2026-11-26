@@ -589,6 +589,19 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 Some(ref_gi)
             }
         };
+        let face_down_while_same_index_non_empty = match &g.face_down_while_same_index_non_empty {
+            None => None,
+            Some(name) => {
+                let ref_gi = find_group(rules, name)?;
+                if rules.groups[ref_gi as usize].count < g.count {
+                    return err(format!(
+                        "{:?}: face_down_while_same_index_non_empty group {:?} has fewer piles",
+                        g.name, name
+                    ));
+                }
+                Some(ref_gi)
+            }
+        };
         let has_after_pile = (start as usize..start as usize + g.count as usize).any(|p| {
             pile_rules[p].after_pile.is_some() || pile_rules[p].after_pile_bottom.is_some()
         }) || (start as usize..start as usize + g.count as usize).any(|p| {
@@ -893,6 +906,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             refill_first_face_down: g.refill_first_face_down,
             flip_when_same_index_full,
             flip_when_same_index_non_empty,
+            face_down_while_same_index_non_empty,
             flip_after_prev_empty: g.flip_after_prev_empty,
             flip_when_all_at_most: g.flip_when_all_at_most,
             flip_when_any_empty,
@@ -1510,6 +1524,10 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
         }
         if let Some(r) = groups[i].flip_when_same_index_non_empty {
             mark(groups, r as usize, false);
+        }
+        if let Some(r) = groups[i].face_down_while_same_index_non_empty {
+            mark(groups, r as usize, false);
+            mark(groups, i, false);
         }
         if let Some(m) = &groups[i].from_pile_map {
             mark(groups, m.group as usize, true);
@@ -2151,6 +2169,7 @@ impl Game {
             if self.groups.iter().any(|gr| {
                 gr.flip_when_same_index_full == Some(gi)
                     || gr.flip_when_same_index_non_empty == Some(gi)
+                    || gr.face_down_while_same_index_non_empty == Some(gi)
             }) {
                 self.pile_rules[p].autoplay = false;
             }

@@ -2968,6 +2968,26 @@ fn same_base_down_or_same_locked_flip_and_suit_or_same_rank() {
     );
     check(r3b, 0..40);
 
+    // 3c) GroupRules::face_down_while_same_index_non_empty (tableau i's top is hidden while cell i is occupied).
+    let mut tab3c = GroupRules::new("tableau", PileKind::Tableau, 2)
+        .build(BuildBy::Alternate, Dir::Down)
+        .empty(EmptyRule::Any)
+        .moves(MoveUnit::Run);
+    tab3c.face_down_while_same_index_non_empty = Some("cell".into());
+    let r3c = Rules::new(
+        "mini-hide-top",
+        pack.clone(),
+        vec![
+            GroupRules::new("cell", PileKind::Cell, 2).max_cards(1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .max_cards(3),
+            tab3c,
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3])],
+    );
+    check(r3c, 0..40);
+
     // 4) RedealHow::GridShuffleEndGaps.
     let mut r4 = Rules::new(
         "mini-grid-end-gaps",
