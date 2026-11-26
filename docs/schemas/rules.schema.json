@@ -194,6 +194,32 @@
         }
       ]
     },
+    "AsideRule": {
+      "description": "One set-aside rule: it fires for a dealt card of one of `ranks`, or (with `rank_matches_pile`) whose rank is the position of the pile in the selection (the ace for the first, the two for the second, and so on).",
+      "type": "object",
+      "required": [
+        "count"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "rank_matches_pile": {
+          "type": "boolean"
+        },
+        "ranks": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0.0
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "AuxCmp": {
       "description": "A comparison.",
       "type": "string",
@@ -1204,6 +1230,17 @@
           "anyOf": [
             {
               "$ref": "#/definitions/DealRoute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_aside": {
+          "description": "Deal `count` rounds of one card to each selected pile (face up), taking further cards off the pack and setting them aside, face down, as the rules say. The deal stops as soon as the pack runs out. The cards set aside go back on the pack's remaining cards, the last one set aside on top (the stock deals from there).",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SetAside"
             },
             {
               "type": "null"
@@ -3874,6 +3911,26 @@
       },
       "additionalProperties": false
     },
+    "SetAside": {
+      "description": "Cards a [`DealStep`] sets aside while dealing.",
+      "type": "object",
+      "properties": {
+        "per_round": {
+          "description": "Cards set aside after each round.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "rules": {
+          "description": "After each card dealt to a pile, every matching rule sets aside its `count`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AsideRule"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "Staging": {
       "description": "Part of [`GroupRules::staging`]. Cards below `court_from` (rank 1 = ace) are pips and count for their rank; the rest are courts and count for nothing. A pile is cleared, all at once, into the first pile of group `to` when it holds exactly the `court_set` ranks (if given), or when its pips sum to `pip_sum` with `pip_courts` courts among its cards. The pile takes any card, subject to the optional limits below.",
       "type": "object",
@@ -4021,6 +4078,13 @@
         "face_up": {
           "description": "Keep the top card of the stock turned face up so it may be played or removed directly.",
           "type": "boolean"
+        },
+        "fan_rows": {
+          "description": "Fan deal: `to` is a group of fan slots and this names a group of piles (one per rank, the ace's first). Counter 0 of [`Rules::aux`] (required, start it at -1) holds the open pile, or -1 for none. A deal first puts every fan card back on the open pile (slot by slot, each from its top). Then, with cards in the stock, it turns the stock's top card face up onto the first slot, opens the pile its rank names, and lays that pile's cards out on the other slots, bottom card on the second slot and so on up; a pile too tall for them sends its top cards to the last slot, the one before it and so on first. With the stock empty and redeals left, it instead gathers the piles of the named group face down into the stock (last pile first, each from its top) and deals them out again by the opening deal step that sets cards aside for that group, closing the open pile. Piles of the named group and the fan are not symmetric.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "fill_empty_or_reshuffle": {
           "description": "For a multi-pile target: if the stock has cards and some target pile is empty, deal `count` cards face up to each empty pile in turn (the stock deals only to gaps); otherwise (no gap, or the stock is out) use up one of the `redeals`: gather every target pile back into the stock, face down, shuffle it, and deal `count` cards to each pile in turn (Forest Glade).",

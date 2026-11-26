@@ -6264,3 +6264,98 @@ fn step_two_fields_each_matter() {
         assert!(differs, "{name} never changes the legal moves");
     }
 }
+
+// ----- A fan: the stock opens the pile its card names ---------------------------------------
+
+/// Four row piles (one per rank) hold the dealt cards; the stock turns its top card up onto the
+/// first fan slot and spreads the pile of that card's rank over the other slots, putting the
+/// fan back first. Some dealt cards send others from the pack to the stock. With the stock out,
+/// the rows are gathered and dealt again, twice at most.
+fn mini_fan(copies: u8, redeals: u32, fan_slots: u16, rounds: u16, closed: bool) -> Rules {
+    let mut r = Rules::new(
+        "mini fan",
+        small(1..=4, &[Suit::Spades, Suit::Hearts], copies),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2 * u16::from(copies)),
+            GroupRules::new("row", PileKind::Tableau, 4)
+                .empty(EmptyRule::None)
+                .moves(if closed {
+                    MoveUnit::None
+                } else {
+                    MoveUnit::Top
+                }),
+            GroupRules::new("fan", PileKind::Reserve, fan_slots),
+        ],
+        vec![
+            DealStep::to("row")
+                .each(rounds)
+                .set_aside(SetAside::new(1).rule(&[], true, 1).rule(&[1], false, 1)),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("fan").fan_rows("row");
+    st.redeals = redeals;
+    r.stock = Some(st);
+    r.aux = Some(AuxRules::new([-1, 0]));
+    r
+}
+
+#[test]
+fn fan_rows_one_pass() {
+    check(mini_fan(1, 0, 4, 3, false), 0..40);
+}
+
+#[test]
+fn fan_rows_redeals() {
+    check(mini_fan(2, 2, 3, 3, true), 0..40);
+}
+
+/// Two packs and a short fan, so a tall pile overflows onto the last slots.
+#[test]
+fn fan_rows_overflow() {
+    check(mini_fan(2, 0, 2, 3, false), 0..40);
+}
+
+/// The opening deal sets cards aside by the rules and returns them to the stock, and a deal
+/// opens the pile named by the stock's top card.
+#[test]
+fn fan_rows_layout() {
+    let g = Game::new(mini_fan(1, 0, 4, 1, false)).unwrap();
+    let c = |rank: u8, suit: Suit| Card::new(suit, rank);
+    let (s_, h_) = (Suit::Spades, Suit::Hearts);
+    let deck = [
+        c(3, s_),
+        c(2, s_),
+        c(4, s_),
+        c(4, h_),
+        c(1, h_),
+        c(2, h_),
+        c(3, h_),
+        c(1, s_),
+    ];
+    let mut s = g.deal_ordered(&deck).unwrap();
+    // stock 0, foundations 1-2, rows 3-6, fan 7-10
+    assert_eq!(s.piles[3], [c(3, s_)]);
+    assert_eq!(s.piles[4], [c(2, s_)]);
+    assert_eq!(s.piles[5], [c(4, h_)]);
+    assert_eq!(s.piles[6], [c(1, h_)]);
+    let down: Vec<Card> = [c(1, s_), c(4, s_), c(2, h_), c(3, h_)]
+        .iter()
+        .map(|c| c.down())
+        .collect();
+    assert_eq!(s.piles[0], down);
+    g.play(&mut s, Move::new(Action::Deal)).unwrap();
+    assert_eq!(s.piles[7], [c(3, h_)]);
+    assert_eq!(s.piles[8], [c(4, h_)]);
+    assert!(s.piles[5].is_empty());
+    assert_eq!(s.aux[0], 2);
+    // The next deal puts the fan back on the open pile (the stock card underneath), then
+    // opens the pile of the two.
+    g.play(&mut s, Move::new(Action::Deal)).unwrap();
+    assert_eq!(s.piles[5], [c(3, h_), c(4, h_)]);
+    assert_eq!(s.piles[7], [c(2, h_)]);
+    assert_eq!(s.piles[8], [c(2, s_)]);
+    assert!(s.piles[4].is_empty());
+    assert_eq!(s.aux[0], 1);
+}

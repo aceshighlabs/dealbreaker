@@ -696,6 +696,127 @@ impl Game {
         }
     }
 
+    /// A fan deal (see `StockRules::fan_rows`).
+    fn fan_deal(&self, s: &mut State, j: &mut Vec<Op>, st: &super::Stock, rows_gi: u16) {
+        let fan = &self.groups[st.target as usize];
+        let rows = &self.groups[rows_gi as usize];
+        let open = s.aux[0];
+        if open >= 0 {
+            let dst = rows.start + open as u16;
+            for p in fan.piles() {
+                while !s.piles[p as usize].is_empty() {
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: p,
+                            to: dst,
+                            count: 1,
+                        },
+                    );
+                }
+            }
+        }
+        if !s.piles[st.pile as usize].is_empty() {
+            self.deal_from_stock(s, j, st.pile, fan.start, 1);
+            let c = *s.piles[fan.start as usize]
+                .last()
+                .expect("the card just dealt");
+            let now = i16::from(c.rank()) - 1;
+            let was = s.aux[0];
+            self.push(s, j, Op::SetAux { slot: 0, was, now });
+            let row = rows.start + now as u16;
+            let room = fan.count - 1;
+            let n = s.piles[row as usize].len() as u16;
+            let extra = n.saturating_sub(room);
+            for i in 0..extra {
+                let to = fan.start + room - i;
+                self.push(
+                    s,
+                    j,
+                    Op::Shift {
+                        from: row,
+                        to,
+                        count: 1,
+                    },
+                );
+            }
+            let m = n - extra;
+            for i in 0..m {
+                let to = fan.start + m - i;
+                self.push(
+                    s,
+                    j,
+                    Op::Shift {
+                        from: row,
+                        to,
+                        count: 1,
+                    },
+                );
+            }
+            return;
+        }
+        // Stock out: gather the piles and deal them out again.
+        for p in rows.piles().rev() {
+            self.gather_pile_face_down(s, j, p, st.pile);
+        }
+        if self.needs_redeal_count(s, st) {
+            self.push(s, j, Op::Redeal);
+        }
+        let was = s.aux[0];
+        if was != -1 {
+            self.push(
+                s,
+                j,
+                Op::SetAux {
+                    slot: 0,
+                    was,
+                    now: -1,
+                },
+            );
+        }
+        let step = self
+            .rules
+            .deal
+            .iter()
+            .find(|d| d.to == rows.name && d.set_aside.is_some())
+            .expect("fan_rows validated the set-aside deal step");
+        let sa = step.set_aside.as_ref().expect("found by set_aside");
+        let targets: Vec<u16> = match &step.piles {
+            None => rows.piles().collect(),
+            Some(ix) => ix.iter().map(|&i| rows.start + i).collect(),
+        };
+        let mut pack = s.piles[st.pile as usize].iter().rev().copied();
+        let plan =
+            super::deal::plan_set_aside(sa, step.count.unwrap_or(1), targets.len(), || pack.next());
+        for (dest, _) in plan {
+            match dest {
+                Some(i) => self.deal_from_stock(s, j, st.pile, targets[i], 1),
+                None => self.push(
+                    s,
+                    j,
+                    Op::Shift {
+                        from: st.pile,
+                        to: fan.start,
+                        count: 1,
+                    },
+                ),
+            }
+        }
+        let n = s.piles[fan.start as usize].len() as u16;
+        if n > 0 {
+            self.push(
+                s,
+                j,
+                Op::Shift {
+                    from: fan.start,
+                    to: st.pile,
+                    count: n,
+                },
+            );
+        }
+    }
+
     /// One stock action: deal, or turn the waste back. Returns false if neither is possible.
     pub(crate) fn talon_step(&self, s: &mut State, j: &mut Vec<Op>) -> bool {
         if !self.can_deal(s) {
@@ -755,6 +876,11 @@ impl Game {
                     self.deal_from_stock(s, j, st.pile, to0, 1);
                 }
             }
+            self.settle(s, j);
+            return true;
+        }
+        if let Some(rows_gi) = st.fan_rows {
+            self.fan_deal(s, j, st, rows_gi);
             self.settle(s, j);
             return true;
         }

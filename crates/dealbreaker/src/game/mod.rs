@@ -772,6 +772,8 @@ pub(crate) struct Stock {
     pub sweep_scratch: Option<u16>,
     pub deal_after_play_to: Option<u16>,
     pub fill_empty_or_reshuffle: bool,
+    /// Fan deal: the group of piles whose cards the target group fans out.
+    pub fan_rows: Option<u16>,
 }
 
 impl Stock {
@@ -818,6 +820,7 @@ impl Stock {
             || self.sweep_group_on_waste.is_some()
             || self.bookend.is_some()
             || self.fill_empty_or_reshuffle
+            || self.fan_rows.is_some()
     }
 }
 

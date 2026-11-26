@@ -295,6 +295,10 @@ fn is_zero_u8(n: &u8) -> bool {
     *n == 0
 }
 
+fn is_zero_u16(n: &u16) -> bool {
+    *n == 0
+}
+
 fn is_zero_u32(n: &u32) -> bool {
     *n == 0
 }
@@ -2363,6 +2367,19 @@ pub struct StockRules {
     /// turn (Forest Glade).
     #[serde(default, skip_serializing_if = "is_false")]
     pub fill_empty_or_reshuffle: bool,
+    /// Fan deal: `to` is a group of fan slots and this names a group of piles (one per rank,
+    /// the ace's first). Counter 0 of [`Rules::aux`] (required, start it at -1) holds the open
+    /// pile, or -1 for none. A deal first puts every fan card back on the open pile (slot by
+    /// slot, each from its top). Then, with cards in the stock, it turns the stock's top card
+    /// face up onto the first slot, opens the pile its rank names, and lays that pile's cards
+    /// out on the other slots, bottom card on the second slot and so on up; a pile too tall for
+    /// them sends its top cards to the last slot, the one before it and so on first. With the
+    /// stock empty and redeals left, it instead gathers the piles of the named group face down
+    /// into the stock (last pile first, each from its top) and deals them out again by the
+    /// opening deal step that sets cards aside for that group, closing the open pile. Piles of
+    /// the named group and the fan are not symmetric.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fan_rows: Option<String>,
 }
 
 impl StockRules {
@@ -2417,11 +2434,17 @@ impl StockRules {
             sweep_group_on_waste: None,
             deal_after_play_to: None,
             fill_empty_or_reshuffle: false,
+            fan_rows: None,
         }
     }
 
     pub fn fill_empty_or_reshuffle(mut self) -> Self {
         self.fill_empty_or_reshuffle = true;
+        self
+    }
+
+    pub fn fan_rows(mut self, group: &str) -> Self {
+        self.fan_rows = Some(group.to_string());
         self
     }
 
@@ -2677,6 +2700,59 @@ pub struct DealStep {
     /// round-robin (Lady of the Manor's reserves by rank, Four Colours' rows by suit).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<DealRoute>,
+    /// Deal `count` rounds of one card to each selected pile (face up), taking further cards
+    /// off the pack and setting them aside, face down, as the rules say. The deal stops as soon
+    /// as the pack runs out. The cards set aside go back on the pack's remaining cards, the
+    /// last one set aside on top (the stock deals from there).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_aside: Option<SetAside>,
+}
+
+/// Cards a [`DealStep`] sets aside while dealing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct SetAside {
+    /// After each card dealt to a pile, every matching rule sets aside its `count`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<AsideRule>,
+    /// Cards set aside after each round.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub per_round: u16,
+}
+
+/// One set-aside rule: it fires for a dealt card of one of `ranks`, or (with
+/// `rank_matches_pile`) whose rank is the position of the pile in the selection (the ace for
+/// the first, the two for the second, and so on).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct AsideRule {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranks: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rank_matches_pile: bool,
+    pub count: u16,
+}
+
+impl SetAside {
+    pub fn new(per_round: u16) -> SetAside {
+        SetAside {
+            rules: Vec::new(),
+            per_round,
+        }
+    }
+
+    pub fn rule(mut self, ranks: &[u8], rank_matches_pile: bool, count: u16) -> Self {
+        self.rules.push(AsideRule {
+            ranks: ranks.to_vec(),
+            rank_matches_pile,
+            count,
+        });
+        self
+    }
 }
 
 /// How a `rest` deal step picks each card's pile.
@@ -2720,6 +2796,11 @@ impl DealStep {
 
     pub fn rest(mut self) -> Self {
         self.rest = true;
+        self
+    }
+
+    pub fn set_aside(mut self, sa: SetAside) -> Self {
+        self.set_aside = Some(sa);
         self
     }
 

@@ -2801,6 +2801,17 @@ impl Game {
                     .piles()
                     .any(|p| !s.piles[p as usize].is_empty());
         }
+        if let Some(rows_gi) = st.fan_rows {
+            if !s.piles[st.pile as usize].is_empty() {
+                return true;
+            }
+            return s.redeals_used < st.redeals
+                && [st.target, rows_gi].iter().any(|&gi| {
+                    self.groups[gi as usize]
+                        .piles()
+                        .any(|p| !s.piles[p as usize].is_empty())
+                });
+        }
         if st.fill_empty_or_reshuffle {
             let stock_has = !s.piles[st.pile as usize].is_empty();
             let any_empty = st.targets.iter().any(|&p| s.piles[p as usize].is_empty());

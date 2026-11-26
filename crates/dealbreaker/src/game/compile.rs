@@ -396,6 +396,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.sweep_to_discard_round1.is_some()
             || sr.sweep_group_on_waste.is_some()
             || sr.fill_empty_or_reshuffle
+            || sr.fan_rows.is_some()
             || sr.bookend.is_some()
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
@@ -1441,6 +1442,43 @@ fn compile_stock(
                 }
                 g.symmetric = false;
             }
+            let fan_rows = match &sr.fan_rows {
+                None => None,
+                Some(name) => {
+                    if rules.aux.is_none() || rules.pack.jokers > 0 {
+                        return err("stock fan_rows needs aux counters and no jokers");
+                    }
+                    if matches!(tk, PileKind::Waste | PileKind::Foundation) {
+                        return err("stock fan_rows needs a multi-pile target");
+                    }
+                    let gi = find_group(rules, name)?;
+                    if gi == target || matches!(groups[gi as usize].kind, PileKind::Stock) {
+                        return err("stock fan_rows can't be the stock or the target group");
+                    }
+                    let gr = &groups[gi as usize];
+                    let top = rules.pack.ranks.iter().copied().max().unwrap_or(0);
+                    if gr.count < u16::from(top) || groups[target as usize].count < 2 {
+                        return err("stock fan_rows needs a pile per rank and two fan slots");
+                    }
+                    if sr.redeals > 0
+                        && !rules
+                            .deal
+                            .iter()
+                            .any(|d| d.to == *name && d.set_aside.is_some() && d.count.is_some())
+                    {
+                        return err(
+                            "stock fan_rows redeals need a set_aside deal step to the group",
+                        );
+                    }
+                    for g in [gi, target] {
+                        let g = &mut groups[g as usize];
+                        g.symmetric = false;
+                        g.symmetric_when_no_stock = false;
+                        g.symmetric_when_no_redeal = false;
+                    }
+                    Some(gi)
+                }
+            };
             let s = Stock {
                 pile: groups[sg].start,
                 target,
@@ -1498,6 +1536,7 @@ fn compile_stock(
                 sweep_group_on_waste,
                 sweep_scratch,
                 fill_empty_or_reshuffle: sr.fill_empty_or_reshuffle,
+                fan_rows,
                 deal_after_play_to: match &sr.deal_after_play_to {
                     None => None,
                     Some(n) => {
@@ -1871,6 +1910,7 @@ fn can_compress_talon(
                 && s.redeal_switch_to_auto_refill.is_none()
                 && s.sweep_to_discard_round1.is_none()
                 && s.sweep_group_on_waste.is_none()
+                && s.fan_rows.is_none()
                 && !groups.iter().any(|g| {
                     g.depends_on_stock_empty()
                         || g.secondary_stock.is_some()
@@ -2087,6 +2127,17 @@ impl Game {
             }
             for r in &mut game.pile_rules {
                 r.autoplay = false;
+            }
+        }
+
+        // A fan deal moves cards in and out of its piles, so every card of them matters.
+        if let Some(st) = &game.stock {
+            if let Some(rows) = st.fan_rows {
+                for gi in [rows, st.target] {
+                    for p in game.groups[gi as usize].piles() {
+                        game.pile_rules[p as usize].sink = false;
+                    }
+                }
             }
         }
 
@@ -2348,6 +2399,7 @@ impl Game {
                         || st.redeal_switch_to_auto_refill == Some(gi as u16)
                         || st.sweep_to_discard_round1 == Some(gi as u16)
                         || st.sweep_group_on_waste == Some(gi as u16)
+                        || st.fan_rows == Some(gi as u16)
                 })
                 || gr.piles().any(|p| !self.covered_by[p as usize].is_empty())
             {

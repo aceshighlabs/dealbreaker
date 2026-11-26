@@ -4,7 +4,40 @@ use crate::card::{Card, REAL_FACES};
 use crate::rng::Rng;
 
 use super::{err, Game, RulesError, State};
-use crate::rules::DealRoute;
+use crate::rules::{DealRoute, SetAside};
+
+/// Where each card taken for a set-aside deal goes, in the order taken: `Some(i)` to the `i`th
+/// selected pile, `None` set aside. `next` gives the pack's next card; the deal ends when it
+/// runs dry.
+pub(super) fn plan_set_aside(
+    sa: &SetAside,
+    rounds: u16,
+    piles: usize,
+    mut next: impl FnMut() -> Option<Card>,
+) -> Vec<(Option<usize>, Card)> {
+    let mut out = Vec::new();
+    'deal: for _ in 0..rounds {
+        for i in 0..piles {
+            let Some(c) = next() else { break 'deal };
+            out.push((Some(i), c));
+            for rule in &sa.rules {
+                if rule.ranks.contains(&c.rank())
+                    || (rule.rank_matches_pile && c.rank() as usize == i + 1)
+                {
+                    for _ in 0..rule.count {
+                        let Some(a) = next() else { break 'deal };
+                        out.push((None, a));
+                    }
+                }
+            }
+        }
+        for _ in 0..sa.per_round {
+            let Some(a) = next() else { break 'deal };
+            out.push((None, a));
+        }
+    }
+    out
+}
 
 impl Game {
     // ----- Dealing --------------------------------------------------------------------------
@@ -211,7 +244,18 @@ impl Game {
                 first.get_or_insert(c);
                 s.piles[p as usize].push(orient(c));
             };
-            if step.of_base {
+            if let Some(sa) = &step.set_aside {
+                let rounds = step.count.ok_or_else(|| {
+                    RulesError("deal: set_aside needs the number of rounds in count".into())
+                })?;
+                let plan = plan_set_aside(sa, rounds, piles.len(), || deck.pop_front());
+                for (dest, c) in plan {
+                    match dest {
+                        Some(i) => put(&mut s, piles[i], c),
+                        None => passed.push(c.down()),
+                    }
+                }
+            } else if step.of_base {
                 let base = s.base_rank.ok_or_else(|| {
                     RulesError("deal: of_base requires an earlier set_base step".into())
                 })?;
