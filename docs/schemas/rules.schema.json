@@ -3320,6 +3320,10 @@
             "null"
           ]
         },
+        "redeal_waste_onto_group": {
+          "description": "With `redeal_from_groups` and a waste target: on redeal, instead of turning the waste over as the bottom of the new stock, its top card is first put on the first pile of the first swept group, and the groups are then swept (last pile first, each pile from its top) into the stock. Any further waste cards stay where they are.",
+          "type": "boolean"
+        },
         "redeals": {
           "description": "Times the waste may be turned back into the stock.",
           "type": "integer",

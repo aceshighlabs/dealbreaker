@@ -1931,6 +1931,12 @@ pub struct StockRules {
     /// back into the stock on redeal after `to`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub redeal_from_groups: Vec<String>,
+    /// With `redeal_from_groups` and a waste target: on redeal, instead of turning the waste over
+    /// as the bottom of the new stock, its top card is first put on the first pile of the first
+    /// swept group, and the groups are then swept (last pile first, each pile from its top) into
+    /// the stock. Any further waste cards stay where they are.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub redeal_waste_onto_group: bool,
     /// In round 1 (`redeals_used == 0`), dealing requires `to` to be empty; in later rounds,
     /// normal stock dealing is allowed even when `to` is non-empty.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1998,6 +2004,7 @@ impl StockRules {
             redeal_redistribute_reverse: false,
             skip_when_same_index_full: None,
             redeal_from_groups: Vec::new(),
+            redeal_waste_onto_group: false,
             only_when_empty_first_round: false,
             top_up_group_to: None,
             redeal_switch_to_auto_refill: None,
@@ -2023,6 +2030,11 @@ impl StockRules {
 
     pub fn redeal_from_groups(mut self, groups: &[&str]) -> Self {
         self.redeal_from_groups = groups.iter().map(|s| s.to_string()).collect();
+        self
+    }
+
+    pub fn redeal_waste_onto_group(mut self) -> Self {
+        self.redeal_waste_onto_group = true;
         self
     }
 

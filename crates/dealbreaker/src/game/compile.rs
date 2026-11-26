@@ -1087,6 +1087,13 @@ fn compile_stock(
                 groups[gi as usize].symmetric_when_no_redeal = false;
                 redeal_from_groups.push(gi);
             }
+            if sr.redeal_waste_onto_group
+                && (redeal_from_groups.is_empty() || tk != PileKind::Waste)
+            {
+                return err(
+                    "stock redeal_waste_onto_group needs a waste target and redeal_from_groups",
+                );
+            }
             let top_up_group_to = match &sr.top_up_group_to {
                 None => None,
                 Some((name, n)) => {
@@ -1243,6 +1250,7 @@ fn compile_stock(
                 redeal_redistribute_reverse: sr.redeal_redistribute_reverse,
                 skip_when_same_index_full,
                 redeal_from_groups,
+                redeal_waste_onto_group: sr.redeal_waste_onto_group,
                 only_when_empty_first_round: sr.only_when_empty_first_round,
                 top_up_group_to,
                 redeal_switch_to_auto_refill,

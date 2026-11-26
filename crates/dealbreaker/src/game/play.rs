@@ -265,7 +265,20 @@ impl Game {
         }
         if st.target_kind == PileKind::Waste {
             let n = s.piles[tg.start as usize].len() as u16;
-            if n > 0 {
+            if st.redeal_waste_onto_group {
+                if n > 0 {
+                    let first = self.groups[st.redeal_from_groups[0] as usize].start;
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: tg.start,
+                            to: first,
+                            count: 1,
+                        },
+                    );
+                }
+            } else if n > 0 {
                 self.push(
                     s,
                     j,

@@ -4749,6 +4749,43 @@ fn redeal_from_groups_and_first_round_gates() {
 }
 
 #[test]
+fn redeal_waste_onto_group() {
+    let mut r = Rules::new(
+        "mini redeal waste onto group",
+        small(1..=6, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(6),
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1).moves(MoveUnit::Top),
+            GroupRules::new("buffer", PileKind::Reserve, 2)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top)
+                .max_cards(1)
+                .accept_first_round_only(),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("tableau").each(3),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste")
+        .redeal_from_groups(&["buffer"])
+        .redeal_waste_onto_group()
+        .only_when_empty_first_round();
+    st.redeals = 1;
+    r.stock = Some(st);
+    check(r, 0..40);
+}
+
+#[test]
 fn min_accept_len_and_top_up() {
     let mut r = Rules::new(
         "mini min accept len and top up",

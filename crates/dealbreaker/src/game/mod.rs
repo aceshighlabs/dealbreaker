@@ -623,6 +623,7 @@ pub(crate) struct Stock {
     pub redeal_redistribute_reverse: bool,
     pub skip_when_same_index_full: Option<u16>,
     pub redeal_from_groups: Vec<u16>,
+    pub redeal_waste_onto_group: bool,
     pub only_when_empty_first_round: bool,
     pub top_up_group_to: Option<(u16, u16)>,
     pub redeal_switch_to_auto_refill: Option<u16>,
