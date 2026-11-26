@@ -59,6 +59,12 @@ impl Game {
                 deck.push(c);
             }
         }
+        if let Some(r) = self.rules.deck_last_rank {
+            if let Some(at) = deck.iter().position(|c| !c.is_joker() && c.rank() == r) {
+                let c = deck.remove(at);
+                deck.push(c);
+            }
+        }
         let mut s = self.deal_from(deck)?;
         s.seed = seed;
         Ok(s)
@@ -374,6 +380,13 @@ impl Game {
                     while let Some(c) = deck.pop_front() {
                         if let Some(f) = self.divert_target(&s, step, c) {
                             put(&mut s, f, c);
+                            continue;
+                        }
+                        if step.split_after {
+                            put(&mut s, piles[idx], c);
+                            if c.rank() == split_r && idx + 1 < piles.len() {
+                                idx += 1;
+                            }
                             continue;
                         }
                         if c.rank() == split_r

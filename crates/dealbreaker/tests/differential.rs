@@ -1588,6 +1588,35 @@ fn card_dependent_deal_steps() {
     );
     check(r, 0..40);
 
+    // split_after + deck_last_rank: each pile ends with an ace, the last ace is dealt last.
+    let mut after_step = DealStep::to("tableau").rest();
+    after_step.split_on_rank = Some(1);
+    after_step.split_after = true;
+    let mut r_after = Rules::new(
+        "mini split after + last rank",
+        Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 3),
+            GroupRules::new("cell", PileKind::Cell, 1),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Suit, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None),
+        ],
+        vec![after_step],
+    );
+    r_after.deck_last_rank = Some(1);
+    {
+        let g = Game::new(r_after.clone()).unwrap();
+        for seed in 0..20 {
+            let s = g.deal(seed);
+            for p in 0..3 {
+                assert_eq!(s.piles[4 + p].last().map(|c| c.rank()), Some(1));
+            }
+        }
+    }
+    check(r_after, 0..40);
+
     let mut drain_step = DealStep::to("tableau").each(3);
     drain_step.drain_foundations = true;
     let r2 = Rules::new(

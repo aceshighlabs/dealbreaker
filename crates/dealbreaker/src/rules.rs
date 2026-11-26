@@ -112,6 +112,10 @@ pub struct Rules {
     /// (Royal Marriage: the king of hearts last). Only for seeded deals.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deck_last: Vec<CardRef>,
+    /// Move the first card of this rank in the shuffled pack to the bottom, so it is dealt last.
+    /// Only for seeded deals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_last_rank: Option<u8>,
     /// Two general-purpose counters that rules can update on events and test in conditions
     /// (see [`AuxRules`]). Games that use them are never auto-played or talon-compressed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +239,7 @@ impl Rules {
             deck_first: Vec::new(),
             separate_decks: false,
             deck_last: Vec::new(),
+            deck_last_rank: None,
             aux: None,
             extract_second: None,
         }
@@ -2608,6 +2613,10 @@ pub struct DealStep {
     /// a card of this rank is dealt to a non-empty pile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_on_rank: Option<u8>,
+    /// With `split_on_rank`: advance to the next pile after placing a card of that rank (on any
+    /// pile) instead of before placing it on a non-empty pile.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub split_after: bool,
     /// During this step, place any dealt card directly on the first foundation that accepts it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub auto_foundation: bool,
