@@ -2124,7 +2124,11 @@ impl Game {
             self.pile_rules[p].fits = t;
         }
         for gi in 0..self.groups.len() {
-            let builds = self.rules.groups[gi].move_runs_by.clone();
+            let builds = self
+                .rules
+                .groups
+                .get(gi)
+                .map_or_else(Vec::new, |g| g.move_runs_by.clone());
             let mut tables = Vec::new();
             for b in &builds {
                 let mut t = [0u64; FACES];
