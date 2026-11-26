@@ -288,20 +288,23 @@ impl Game {
                 let first = *first;
                 let g = self.group_of(pile);
                 let cols = g.columns.unwrap_or(g.count);
-                if (pile - g.start) % cols == 0 {
+                let col = (pile - g.start) % cols;
+                if col == 0 && first != 0 {
                     return real & self.rank_faces[first as usize];
                 }
                 let mut out = 0u64;
-                let left = &s.piles[pile as usize - 1];
-                if !left.is_empty() {
-                    let base = if left.iter().all(|c| c.is_joker()) {
-                        self.empty_set(pile - 1, s)
-                    } else {
-                        0
-                    };
-                    out |= real & self.accept_set(r, left, base, false);
+                if col > 0 {
+                    let left = &s.piles[pile as usize - 1];
+                    if !left.is_empty() {
+                        let base = if left.iter().all(|c| c.is_joker()) {
+                            self.empty_set(pile - 1, s)
+                        } else {
+                            0
+                        };
+                        out |= real & self.accept_set(r, left, base, false);
+                    }
                 }
-                if pile + 1 < g.start + g.count {
+                if col + 1 < cols {
                     let right = &s.piles[pile as usize + 1];
                     if let Some(&rc) = right.last() {
                         if rc.is_face_up() && !rc.is_joker() {
@@ -482,13 +485,24 @@ impl Game {
         true
     }
 
-    /// Every pile covering this one is empty.
+    /// Every pile covering this one is empty (or, for `GridVertical`, at least one vertical
+    /// neighbour is empty or out of bounds).
     #[inline]
     pub(crate) fn available(&self, s: &State, pile: u16) -> bool {
-        !self.has_covers
-            || self.covered_by[pile as usize]
-                .iter()
-                .all(|&c| s.piles[c as usize].is_empty())
+        if !self.has_covers {
+            return true;
+        }
+        let g = self.group_of(pile);
+        if g.grid_vertical {
+            let cols = g.columns.unwrap_or(g.count);
+            let i = pile - g.start;
+            let above_blocked = i >= cols && !s.piles[(pile - cols) as usize].is_empty();
+            let below_blocked = i + cols < g.count && !s.piles[(pile + cols) as usize].is_empty();
+            return !(above_blocked && below_blocked);
+        }
+        self.covered_by[pile as usize]
+            .iter()
+            .all(|&c| s.piles[c as usize].is_empty())
     }
 
     /// Interlock's drop-down: the whole of pile `from`, the only pile still covering `to`, moves
@@ -916,17 +930,116 @@ impl Game {
     }
 
     /// Does `tg`'s `from_pile_map` let pile `from` send cards to pile `to`?
-    pub(crate) fn pile_map_allows(&self, tg: &crate::game::Group, from: u16, to: u16) -> bool {
-        match &tg.from_pile_map {
-            Some((fg, map)) if self.pile_group[from as usize] == *fg => {
-                let want = map
-                    .get((from - self.groups[*fg as usize].start) as usize)
-                    .copied()
-                    .unwrap_or(-1);
-                want < 0 || want as u16 == to - tg.start
-            }
-            _ => true,
+    pub(crate) fn pile_map_allows(
+        &self,
+        s: &State,
+        tg: &crate::game::Group,
+        from: u16,
+        to: u16,
+    ) -> bool {
+        let Some(m) = &tg.from_pile_map else {
+            return true;
+        };
+        if self.pile_group[from as usize] != m.group {
+            return true;
         }
+        if m.only_when_stock_non_empty
+            && self
+                .stock_pile
+                .is_none_or(|sp| s.piles[sp as usize].is_empty())
+        {
+            return true;
+        }
+        if m.only_non_empty_dest && s.piles[to as usize].is_empty() {
+            return true;
+        }
+        let want =
+            m.to.get((from - self.groups[m.group as usize].start) as usize)
+                .copied()
+                .unwrap_or(-1);
+        want < 0 || want as u16 == to - tg.start
+    }
+
+    /// First pile in `tg.push_off_to` (trying groups in order) that accepts `to`'s top card.
+    pub(crate) fn find_push_off_target(&self, s: &State, to: u16) -> Option<u16> {
+        let tg = self.group_of(to);
+        if tg.push_off_to.is_empty() {
+            return None;
+        }
+        if !s.piles[to as usize].last().is_some_and(|c| c.is_face_up()) {
+            return None;
+        }
+        for &dest_gi in &tg.push_off_to {
+            for dest in self.groups[dest_gi as usize].piles() {
+                if dest != to && self.can_place(s, to, dest, 1) {
+                    return Some(dest);
+                }
+            }
+        }
+        None
+    }
+
+    /// Compute the target cells (in deal order) for `StockRules::fill_grid_holes_then_row`.
+    pub(crate) fn grid_hole_fill_targets(&self, s: &State, st: &super::Stock) -> Vec<u16> {
+        let stock_len = s.piles[st.pile as usize].len();
+        if stock_len == 0 {
+            return Vec::new();
+        }
+        let tg = &self.groups[st.target as usize];
+        let cols = tg.columns.unwrap_or(tg.count);
+        let rows = tg.count / cols;
+        if cols == 0 || rows == 0 {
+            return Vec::new();
+        }
+        let cell = |r: u16, c: u16| tg.start + r * cols + c;
+        let mut heights = Vec::with_capacity(cols as usize);
+        for c in 0..cols {
+            let h = (0..rows)
+                .rev()
+                .find(|&r| !s.piles[cell(r, c) as usize].is_empty())
+                .map_or(0, |r| r + 1);
+            heights.push(h);
+        }
+        let max_h = heights.iter().copied().max().unwrap_or(0);
+        if max_h == 0
+            || (heights.iter().all(|&h| h == max_h)
+                && (0..cols).all(|c| !s.piles[cell(0, c) as usize].is_empty())
+                && max_h < rows)
+        {
+            return (0..cols).take(stock_len).map(|c| cell(max_h, c)).collect();
+        }
+        let mut out = Vec::new();
+        let mut rem = stock_len;
+        let mut phase1_row = vec![None::<u16>; cols as usize];
+        // Phase 1: lowest empty cell (r, c) with r < max_h - 1 where (r + 1, c) is non-empty.
+        if max_h >= 2 {
+            for c in 0..cols {
+                if rem == 0 {
+                    break;
+                }
+                if let Some(r) = (0..max_h - 1).rev().find(|&r| {
+                    s.piles[cell(r, c) as usize].is_empty()
+                        && !s.piles[cell(r + 1, c) as usize].is_empty()
+                }) {
+                    out.push(cell(r, c));
+                    phase1_row[c as usize] = Some(r);
+                    rem -= 1;
+                }
+            }
+        }
+        // Phase 2: topmost remaining empty cell (r, c) with r < max_h.
+        for c in 0..cols {
+            if rem == 0 {
+                break;
+            }
+            if let Some(r) = (0..max_h).find(|&r| {
+                phase1_row[c as usize] != Some(r) && s.piles[cell(r, c) as usize].is_empty()
+            }) {
+                out.push(cell(r, c));
+                rem -= 1;
+            }
+        }
+        out
     }
 
     /// Would the bottom cards of `g`'s other piles and a card of `rank` still form one run of
@@ -1075,8 +1188,24 @@ impl Game {
         {
             return false;
         }
-        if !self.pile_map_allows(tg, from, to) {
+        if !self.pile_map_allows(s, tg, from, to) {
             return false;
+        }
+        if tg.from_requires_left_empty {
+            let fg = &self.groups[fgi as usize];
+            if let Some(cols) = fg.columns {
+                let local_p = from - fg.start;
+                if local_p % cols == 0 || !s.piles[from as usize - 1].is_empty() {
+                    return false;
+                }
+            }
+        }
+        if tg.grid_bottom_open {
+            let cols = tg.columns.unwrap_or(tg.count);
+            let i = to - tg.start;
+            if dst.is_empty() || (i >= cols && !s.piles[(to - cols) as usize].is_empty()) {
+                return false;
+            }
         }
         if let Some(k) = tg.one_way_split {
             if self.pile_group[from as usize] == self.pile_group[to as usize]
@@ -1114,8 +1243,11 @@ impl Game {
             || n > tr.max_accept as usize
             || (dst.is_empty() && n > tr.empty_max_accept as usize)
             || (!dst.is_empty() && n > tr.non_empty_max_accept as usize)
+            || (!dst.is_empty() && !tg.push_off_to.is_empty() && n != 1)
             || (if tg.replace_on_drop.is_some() {
                 0
+            } else if !dst.is_empty() && !tg.push_off_to.is_empty() {
+                dst.len().saturating_sub(1)
             } else {
                 dst.len()
             }) + n
@@ -1143,6 +1275,10 @@ impl Game {
             || (tg.accept_on_face_down && dst.last().is_some_and(|c| !c.is_face_up()))
         {
             true
+        } else if !tg.push_off_to.is_empty() && !dst.is_empty() {
+            n == 1
+                && (tr.admits >> card.face() & 1 != 0)
+                && self.find_push_off_target(s, to).is_some()
         } else if let Some(n) = tg.repeat_rank {
             match dst.last() {
                 None => self.empty_accepts(to, card, s),
@@ -1465,8 +1601,16 @@ impl Game {
                         continue;
                     }
                 } else {
+                    if tg.grid_bottom_open {
+                        let cols = tg.columns.unwrap_or(tg.count);
+                        let i = to - tg.start;
+                        if i >= cols && !s.piles[(to - cols) as usize].is_empty() {
+                            continue;
+                        }
+                    }
                     if tg.replace_on_drop.is_none()
                         && tg.swap_bases.is_none()
+                        && tg.push_off_to.is_empty()
                         && dst.len() >= tr.max_cards as usize
                     {
                         continue;
@@ -1479,10 +1623,14 @@ impl Game {
                         && tg.rank_sequence.is_empty()
                         && tr.build.by == BuildBy::None
                         && tg.swap_bases.is_none()
+                        && tg.push_off_to.is_empty()
                         && tg.final_from_same_index.is_none()
                     {
                         continue;
                     }
+                }
+                if tg.grid_bottom_open && dst_empty {
+                    continue;
                 }
                 if !self.available(s, to) && !tg.dropdown {
                     continue;
@@ -1517,7 +1665,12 @@ impl Game {
                 if from_mask == 0 {
                     continue;
                 }
-                let accept_mask = if self.jokers > 0
+                let accept_mask = if !dst_empty && !tg.push_off_to.is_empty() {
+                    if self.find_push_off_target(s, to).is_none() {
+                        continue;
+                    }
+                    tr.admits
+                } else if self.jokers > 0
                     || tr.complete_runs
                     || tg.unrestricted_from != 0
                     || !tg.rank_sequence.is_empty()
@@ -1622,8 +1775,16 @@ impl Game {
                 let tr = self.rule(to);
                 let unrestricted = tg.unrestricted_from & (1 << fg) != 0;
                 if no_hooks && !use_active {
+                    if tg.grid_bottom_open {
+                        let cols = tg.columns.unwrap_or(tg.count);
+                        let i = to - tg.start;
+                        if dst_empty || (i >= cols && !s.piles[(to - cols) as usize].is_empty()) {
+                            continue;
+                        }
+                    }
                     if tg.replace_on_drop.is_none()
                         && tg.swap_bases.is_none()
+                        && tg.push_off_to.is_empty()
                         && dst.len() >= tr.max_cards as usize
                     {
                         continue;
@@ -1633,7 +1794,10 @@ impl Game {
                             if tr.empty == EmptyRule::None {
                                 continue;
                             }
-                        } else if tr.build.by == BuildBy::None && tg.swap_bases.is_none() {
+                        } else if tr.build.by == BuildBy::None
+                            && tg.swap_bases.is_none()
+                            && tg.push_off_to.is_empty()
+                        {
                             continue;
                         }
                     }
@@ -1646,6 +1810,8 @@ impl Game {
                     (n, n)
                 } else if from_moves == MoveUnit::Whole {
                     (unit, unit)
+                } else if !dst_empty && !tg.push_off_to.is_empty() {
+                    (1, 1)
                 } else {
                     let max_n = if no_hooks {
                         let room = if tg.replace_on_drop.is_some() || tg.swap_bases.is_some() {
@@ -1679,6 +1845,7 @@ impl Game {
                     && !unrestricted
                     && tg.rank_sequence.is_empty()
                     && tg.swap_bases.is_none()
+                    && tg.push_off_to.is_empty()
                 {
                     let top = *dst.last().unwrap();
                     if !top.is_face_up() {
@@ -2071,6 +2238,42 @@ impl Game {
                     });
                 return can_shift || can_refill;
             }
+            if matches!(rd.how, RedealHow::CompactColumns { .. }) {
+                let g = &self.groups[rd.group as usize];
+                let cols = g.columns.unwrap_or(g.count);
+                let rows = g.count / cols;
+                let mut saw_empty = false;
+                let mut can_shift = false;
+                for col in 0..cols {
+                    let mut saw_empty_col = false;
+                    for row in 0..rows {
+                        let p = g.start + row * cols + col;
+                        if s.piles[p as usize].is_empty() {
+                            saw_empty = true;
+                            saw_empty_col = true;
+                        } else if saw_empty_col {
+                            can_shift = true;
+                        }
+                    }
+                }
+                let can_refill = saw_empty
+                    && rd.refill.is_some_and(|rf| {
+                        self.groups[rf as usize]
+                            .piles()
+                            .any(|p| !s.piles[p as usize].is_empty())
+                    });
+                return can_shift || can_refill;
+            }
+            if matches!(rd.how, RedealHow::FillEmpty { .. }) {
+                let g = &self.groups[rd.group as usize];
+                let has_empty = g.piles().any(|p| s.piles[p as usize].is_empty());
+                let has_src = rd.refill.is_some_and(|rf| {
+                    self.groups[rf as usize]
+                        .piles()
+                        .any(|p| !s.piles[p as usize].is_empty())
+                });
+                return has_empty && has_src;
+            }
             if rd.how == RedealHow::RotateBottom {
                 let g = &self.groups[rd.group as usize];
                 return g.piles().any(|p| s.piles[p as usize].len() > 1);
@@ -2160,6 +2363,9 @@ impl Game {
                 if s.piles[dest as usize].len() + n as usize > self.rule(dest).max_cards as usize {
                     return false;
                 }
+            }
+            if st.fill_grid_holes_then_row && self.grid_hole_fill_targets(s, st).is_empty() {
+                return false;
             }
             return true;
         }

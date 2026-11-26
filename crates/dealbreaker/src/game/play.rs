@@ -283,6 +283,12 @@ impl Game {
 
     /// Deal one regular (or final) round from a non-empty stock.
     fn deal_stock_round(&self, s: &mut State, j: &mut Vec<Op>, st: &super::Stock, stock_len: u16) {
+        if st.fill_grid_holes_then_row {
+            for p in self.grid_hole_fill_targets(s, st) {
+                self.deal_from_stock(s, j, st.pile, p, 1);
+            }
+            return;
+        }
         let count = st.deal_count(s.redeals_used);
         let round_targets = st.round_targets(s.redeals_used);
         if let Some(ft) = st
@@ -604,6 +610,64 @@ impl Game {
                     );
                 }
             }
+        }
+    }
+
+    fn fill_empty_cells_row_major(
+        &self,
+        s: &mut State,
+        j: &mut Vec<Op>,
+        g: &super::Group,
+        src: u16,
+    ) {
+        for p in g.piles() {
+            if !s.piles[p as usize].is_empty() {
+                continue;
+            }
+            let Some(from) = self.groups[src as usize]
+                .piles()
+                .find(|&q| !s.piles[q as usize].is_empty())
+            else {
+                break;
+            };
+            self.deal_from_stock(s, j, from, p, 1);
+        }
+    }
+
+    fn redeal_compact_columns(
+        &self,
+        s: &mut State,
+        j: &mut Vec<Op>,
+        g: &super::Group,
+        refill: Option<u16>,
+    ) {
+        let cols = g.columns.expect("compact_columns validated grid layout");
+        let rows = g.count / cols;
+        for col in 0..cols {
+            let mut write_row = 0u16;
+            for row in 0..rows {
+                let p = g.start + row * cols + col;
+                let n = s.piles[p as usize].len() as u16;
+                if n == 0 {
+                    continue;
+                }
+                let write_p = g.start + write_row * cols + col;
+                if write_p != p {
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: p,
+                            to: write_p,
+                            count: n,
+                        },
+                    );
+                }
+                write_row += 1;
+            }
+        }
+        if let Some(src) = refill {
+            self.fill_empty_cells_row_major(s, j, g, src);
         }
     }
 
@@ -932,6 +996,14 @@ impl Game {
             | RedealHow::GridShuffleRandomGaps
             | RedealHow::GridShuffleEndGaps => {
                 self.redeal_grid_shuffle(s, j, rd, g, gp);
+            }
+            RedealHow::CompactColumns { .. } => {
+                self.redeal_compact_columns(s, j, g, rd.refill);
+            }
+            RedealHow::FillEmpty { .. } => {
+                if let Some(src) = rd.refill {
+                    self.fill_empty_cells_row_major(s, j, g, src);
+                }
             }
         }
         if rd.times != u32::MAX {
@@ -1380,6 +1452,38 @@ impl Game {
             if self.settle_compact(s, j) {
                 changed = true;
             }
+            for &p in emptied.iter().rev() {
+                let g = self.group_of(p);
+                if !g.fission_shift || !s.piles[p as usize].is_empty() {
+                    continue;
+                }
+                let cols = g.columns.expect("fission_shift validated grid layout");
+                let mut k = 0usize;
+                let mut cur = p;
+                while cur - g.start >= cols {
+                    cur -= cols;
+                    if s.piles[cur as usize].is_empty() {
+                        break;
+                    }
+                    k += 1;
+                }
+                let shift = k / 2;
+                for step in 0..shift {
+                    let dst = p - (step as u16) * cols;
+                    let src = dst - cols;
+                    let n = s.piles[src as usize].len() as u16;
+                    self.push(
+                        s,
+                        j,
+                        Op::Shift {
+                            from: src,
+                            to: dst,
+                            count: n,
+                        },
+                    );
+                    changed = true;
+                }
+            }
             let mut next_emptied: Vec<u16> = Vec::new();
             if self.settle_refills(s, j, &emptied, &mut next_emptied) {
                 changed = true;
@@ -1507,6 +1611,21 @@ impl Game {
                                 },
                             );
                         }
+                    }
+                    if !self.group_of(to).push_off_to.is_empty() && !s.piles[to as usize].is_empty()
+                    {
+                        let push_dest = self
+                            .find_push_off_target(s, to)
+                            .expect("legal push_off_to target");
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: to,
+                                to: push_dest,
+                                count: 1,
+                            },
+                        );
                     }
                     if self.group_of(from).move_face_down_top
                         && s.piles[from as usize]
@@ -1765,6 +1884,29 @@ impl Game {
                     }
                 }
                 !*non_empty || any
+            }
+            Win::AllIsolated { group, empty } => {
+                if !empty.iter().all(|&g| {
+                    self.groups[g as usize]
+                        .piles()
+                        .all(|p| s.piles[p as usize].is_empty())
+                }) {
+                    return false;
+                }
+                let g = &self.groups[*group as usize];
+                let cols = g.columns.unwrap();
+                for p in g.piles() {
+                    if s.piles[p as usize].is_empty() {
+                        continue;
+                    }
+                    let i = p - g.start;
+                    if (i >= cols && !s.piles[(p - cols) as usize].is_empty())
+                        || (i + cols < g.count && !s.piles[(p + cols) as usize].is_empty())
+                    {
+                        return false;
+                    }
+                }
+                true
             }
         }
     }

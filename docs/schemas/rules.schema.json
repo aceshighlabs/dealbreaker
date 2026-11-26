@@ -920,7 +920,7 @@
           "additionalProperties": false
         },
         {
-          "description": "In a grid: like [`EmptyRule::AfterLeft`], or a card that the top card of the pile to the right (if any) could be built on.",
+          "description": "In a grid: like [`EmptyRule::AfterLeft`], or a card that the top card of the pile to the right (if any) could be built on. When `first == 0`, column 0 has no fixed base rank and only accepts a card matching its right neighbour.",
           "type": "object",
           "required": [
             "after_neighbor"
@@ -1057,6 +1057,14 @@
         "group": {
           "description": "Group the cards come from.",
           "type": "string"
+        },
+        "only_non_empty_dest": {
+          "description": "Apply this restriction only when the destination pile is non-empty.",
+          "type": "boolean"
+        },
+        "only_when_stock_non_empty": {
+          "description": "Apply this restriction only while the stock pile is non-empty.",
+          "type": "boolean"
         },
         "to": {
           "description": "For each pile of that group, the only pile of this group it may send cards to, or -1 for any.",
@@ -1308,6 +1316,10 @@
             "$ref": "#/definitions/FirstRoundBan"
           }
         },
+        "fission_shift": {
+          "description": "When a move empties pile `i` in this grid group, count contiguous non-empty piles directly above `i` (`k` piles) and shift the bottom `k / 2` of them down by one row.",
+          "type": "boolean"
+        },
         "flip_after_prev_empty": {
           "description": "A face-down top card turns up only once the previous pile of this group is empty (the first pile always qualifies).",
           "type": "boolean"
@@ -1357,6 +1369,10 @@
               "type": "null"
             }
           ]
+        },
+        "from_requires_left_empty": {
+          "description": "Only accept a card from a pile `p` in a grid group (with `cols` columns) when `p % cols > 0` and pile `p - 1` in that same source group is empty.",
+          "type": "boolean"
         },
         "kind": {
           "$ref": "#/definitions/PileKind"
@@ -1499,6 +1515,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/PileOverride"
+          }
+        },
+        "push_off_to": {
+          "description": "Moving a single card onto a non-empty pile `to` of this group pushes `to`'s top card to the first accepting pile among these groups (tried in order) before placing the moved card.",
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
         "rank_sequence": {
@@ -1789,6 +1812,52 @@
           ],
           "properties": {
             "grid": {
+              "type": "object",
+              "required": [
+                "columns"
+              ],
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Grid of `columns` piles per row where pile `i` is blocked iff both its vertical neighbours (`i - columns` and `i + columns`) are non-empty.",
+          "type": "object",
+          "required": [
+            "grid_vertical"
+          ],
+          "properties": {
+            "grid_vertical": {
+              "type": "object",
+              "required": [
+                "columns"
+              ],
+              "properties": {
+                "columns": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Grid of `columns` piles per row where pile `i` is movable iff `i + columns` is out of bounds or empty, and accepts a card iff `i` is non-empty and vertically isolated.",
+          "type": "object",
+          "required": [
+            "grid_bottom_open"
+          ],
+          "properties": {
+            "grid_bottom_open": {
               "type": "object",
               "required": [
                 "columns"
@@ -2334,6 +2403,48 @@
           "enum": [
             "deal_staircase"
           ]
+        },
+        {
+          "description": "Grid games: slide cards in each column upward to the topmost empty cells (preserving relative order), then fill remaining empty cells in row-major order (one face-up card each) from `refill_from`.",
+          "type": "object",
+          "required": [
+            "compact_columns"
+          ],
+          "properties": {
+            "compact_columns": {
+              "type": "object",
+              "properties": {
+                "refill_from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Fill empty cells in row-major order (one face-up card each) from `refill_from` without shifting existing cards.",
+          "type": "object",
+          "required": [
+            "fill_empty"
+          ],
+          "properties": {
+            "fill_empty": {
+              "type": "object",
+              "required": [
+                "refill_from"
+              ],
+              "properties": {
+                "refill_from": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },
@@ -2806,6 +2917,10 @@
         },
         "face_up": {
           "description": "Keep the top card of the stock turned face up so it may be played or removed directly.",
+          "type": "boolean"
+        },
+        "fill_grid_holes_then_row": {
+          "description": "For a grid target group: deal either into a new row below when the grid is empty or all columns are full to the same height with a full top row, or run a two-phase hole fill within the occupied rows.",
           "type": "boolean"
         },
         "final_also_to": {
@@ -3427,6 +3542,33 @@
                   "type": "integer",
                   "format": "uint16",
                   "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Every group in `empty` is empty and every non-empty pile in `group` (a grid group) is vertically isolated (no non-empty pile directly above or below it in the grid).",
+          "type": "object",
+          "required": [
+            "all_isolated"
+          ],
+          "properties": {
+            "all_isolated": {
+              "type": "object",
+              "required": [
+                "group"
+              ],
+              "properties": {
+                "empty": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "group": {
+                  "type": "string"
                 }
               }
             }

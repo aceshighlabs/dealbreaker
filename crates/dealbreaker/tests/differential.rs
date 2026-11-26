@@ -4052,3 +4052,244 @@ fn ring_neighbours_and_ring_runs() {
     };
     check(rules, 0..60);
 }
+
+#[test]
+fn compact_columns_and_fill_empty() {
+    // 1) CompactColumns: 3x2 vertical grid with pair removal and stock refill.
+    let mut r_col = Rules::new(
+        "mini compact columns",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("discard", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Up)
+                .empty(EmptyRule::None),
+            GroupRules::new("tableau", PileKind::Tableau, 6)
+                .build(BuildBy::None, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::None)
+                .max_cards(1)
+                .layout(Layout::GridVertical { columns: 2 }),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r_col.removal = vec![RemovalRules::new(
+        RemovalKind::PairsSum {
+            total: 6,
+            alone: vec![],
+        },
+        &["tableau"],
+        "discard",
+    )];
+    let mut rd_col = RedealRules::new(
+        "tableau",
+        RedealHow::CompactColumns {
+            refill_from: Some("stock".into()),
+        },
+    );
+    rd_col.times = 4;
+    r_col.redeal = Some(rd_col);
+    r_col.win = WinRule::Empty(vec!["tableau".into(), "stock".into()]);
+    check(r_col, 0..40);
+
+    // 2) FillEmpty: 3x2 grid refilled in row-major order without shifting existing cards.
+    let mut r_fill = Rules::new(
+        "mini fill empty",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(5),
+            GroupRules::new("tableau", PileKind::Tableau, 6)
+                .build(BuildBy::None, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_cards(1)
+                .layout(Layout::Grid { columns: 2 }),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut rd_fill = RedealRules::new(
+        "tableau",
+        RedealHow::FillEmpty {
+            refill_from: "stock".into(),
+        },
+    );
+    rd_fill.times = 6;
+    r_fill.redeal = Some(rd_fill);
+    check(r_fill, 0..40);
+}
+
+#[test]
+fn after_neighbor_and_left_empty() {
+    // 2x5 grid with AfterNeighbor { first: 0 } (no fixed base on column 0), wrapping build,
+    // non-consecutive pack ranks [1, 3, 5, 7], and foundations with from_requires_left_empty.
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 10)
+        .build_rule(Build::new(BuildBy::Suit, Dir::Up).wrap())
+        .empty(EmptyRule::AfterNeighbor { first: 0 })
+        .moves(MoveUnit::Top)
+        .max_cards(1)
+        .layout(Layout::Grid { columns: 5 });
+    tab.row_start = Some(1);
+    let mut found = GroupRules::new("foundation", PileKind::Foundation, 2)
+        .build(BuildBy::Suit, Dir::Up)
+        .empty(EmptyRule::Rank(1))
+        .max_cards(4);
+    found.from_requires_left_empty = true;
+    let rules = Rules::new(
+        "mini after neighbor left empty",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 3, 5, 7]),
+        vec![found, tab],
+        vec![DealStep::to("tableau")
+            .piles(&[0, 1, 2, 3, 5, 6, 7, 8])
+            .each(1)],
+    );
+    check(rules, 0..40);
+}
+
+#[test]
+fn grid_vertical_hole_fill() {
+    let mut rules = Rules::new(
+        "mini grid vertical hole fill",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("discard", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Up)
+                .empty(EmptyRule::None),
+            GroupRules::new("tableau", PileKind::Tableau, 9)
+                .build(BuildBy::None, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::None)
+                .max_cards(1)
+                .layout(Layout::GridVertical { columns: 3 }),
+        ],
+        vec![
+            DealStep::to("tableau").piles(&[0, 1, 2, 3, 4, 5]).each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau");
+    st.fill_grid_holes_then_row = true;
+    rules.stock = Some(st);
+    rules.removal = vec![RemovalRules::new(
+        RemovalKind::PairsSumOtherSuit { total: 7 },
+        &["tableau"],
+        "discard",
+    )];
+    rules.win = WinRule::Empty(vec!["tableau".into(), "stock".into()]);
+    check(rules, 0..40);
+}
+
+#[test]
+fn push_off_grid() {
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 6)
+        .moves(MoveUnit::Top)
+        .empty(EmptyRule::None)
+        .max_cards(2)
+        .layout(Layout::Grid { columns: 3 });
+    tab.reach = Some(vec![1, 3]);
+    tab.reach_both_ways = true;
+    tab.reach_grid = true;
+    tab.push_off_to = vec!["foundation".into()];
+    let rules = Rules::new(
+        "mini push off grid",
+        Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(4),
+            tab,
+        ],
+        vec![
+            DealStep::to("tableau").each(1).down(),
+            DealStep::to("tableau").each(1),
+        ],
+    );
+    check(rules, 0..40);
+}
+
+#[test]
+fn fission_grid() {
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 8)
+        .build(BuildBy::Any, Dir::Down)
+        .moves(MoveUnit::Run)
+        .empty(EmptyRule::None)
+        .layout(Layout::GridBottomOpen { columns: 2 });
+    tab.fission_shift = true;
+    let mut rules = Rules::new(
+        "mini fission grid",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("cell", PileKind::Cell, 1)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top)
+                .max_cards(1),
+            tab,
+        ],
+        vec![DealStep::to("tableau").each(1)],
+    );
+    rules.win = WinRule::AllIsolated {
+        group: "tableau".into(),
+        empty: vec!["cell".into()],
+    };
+    check(rules, 0..40);
+}
+
+#[test]
+fn from_pile_map_gated() {
+    // 1) only_when_stock_non_empty: pile map restriction lifts once stock is empty.
+    let mut f1 = GroupRules::new("foundation", PileKind::Foundation, 2)
+        .build(BuildBy::Suit, Dir::Up)
+        .empty(EmptyRule::Rank(1))
+        .max_cards(4);
+    f1.from_pile_map = Some(FromPileMap::new("tableau", &[0, 1]).only_when_stock_non_empty());
+    let mut r1 = Rules::new(
+        "mini from_pile_map stock gated",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            f1,
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::Alternate, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any),
+        ],
+        vec![
+            DealStep::to("tableau").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r1.stock = Some(StockRules::to("waste"));
+    check(r1, 0..40);
+
+    // 2) only_non_empty_dest: pile map restriction applies only when destination is non-empty.
+    let mut f2 = GroupRules::new("foundation", PileKind::Foundation, 2)
+        .build(BuildBy::Suit, Dir::Up)
+        .empty(EmptyRule::Rank(1))
+        .max_cards(4);
+    f2.from_pile_map = Some(FromPileMap::new("tableau", &[0, 1, -1]).only_non_empty_dest());
+    let r2 = Rules::new(
+        "mini from_pile_map dest gated",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]),
+        vec![
+            f2,
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::Any),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 2])],
+    );
+    check(r2, 0..40);
+}

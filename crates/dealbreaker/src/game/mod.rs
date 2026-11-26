@@ -107,6 +107,15 @@ pub(crate) struct CompiledChooseBase {
     pub lock_mask: u64,
 }
 
+/// Compiled `from_pile_map` restriction.
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledFromPileMap {
+    pub group: u16,
+    pub to: Vec<i16>,
+    pub only_when_stock_non_empty: bool,
+    pub only_non_empty_dest: bool,
+}
+
 /// A compiled group.
 #[derive(Clone, Debug)]
 pub(crate) struct Group {
@@ -144,8 +153,8 @@ pub(crate) struct Group {
     pub accept_whole_from_group: bool,
     pub repeat_rank: Option<u16>,
     pub dropdown: bool,
-    /// (source group, for each source pile the target index in this group or -1).
-    pub from_pile_map: Option<(u16, Vec<i16>)>,
+    /// (source group, for each source pile the target index in this group or -1, plus gating flags).
+    pub from_pile_map: Option<CompiledFromPileMap>,
     pub clear_tops: Option<(u16, u16)>,
     /// (target pile index in this group, source group, source pile index in that group) banned in the first round.
     pub first_round_bans: Vec<(u16, u16, u16)>,
@@ -247,6 +256,16 @@ pub(crate) struct Group {
     pub flip_when_all_at_most: Option<u16>,
     /// A face-down top turns up only while some pile of this group is empty.
     pub flip_when_any_empty: Option<u16>,
+    /// Only accept cards from a source pile `p` in a grid group when `p % cols > 0` and `p - 1` is empty.
+    pub from_requires_left_empty: bool,
+    /// `Layout::GridVertical`: pile `i` is blocked iff both vertical neighbours are non-empty.
+    pub grid_vertical: bool,
+    /// `Layout::GridBottomOpen`: movable iff `i + cols` is out of bounds or empty; accepts iff non-empty and vertically isolated.
+    pub grid_bottom_open: bool,
+    /// Groups tried in order when pushing `to`'s top card off before placing onto a non-empty pile.
+    pub push_off_to: Vec<u16>,
+    /// Shift bottom `k / 2` contiguous piles above an emptied pile down by one row.
+    pub fission_shift: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -366,6 +385,9 @@ impl Group {
             || self.refill_same_index
             || self.refill_nearest
             || self.one_way_split.is_some()
+            || self.from_requires_left_empty
+            || self.from_pile_map.is_some()
+            || self.fission_shift
     }
 
     /// True if moves to or from this group are gated on the stock being empty.
@@ -374,6 +396,10 @@ impl Group {
             || self.accept_when_waste_empty
             || self.moves_when_stock_empty
             || self.no_build_single_while_stock
+            || self
+                .from_pile_map
+                .as_ref()
+                .is_some_and(|m| m.only_when_stock_non_empty)
     }
 
     /// True if this group participates in automatic post-move compaction or refilling.
@@ -389,6 +415,7 @@ impl Group {
             || self.flip_when_all_at_most.is_some()
             || self.flip_when_any_empty.is_some()
             || self.flip_when_dealt_out
+            || self.fission_shift
     }
 
     /// Internal single-pile scratch group (used for redeal gathering).
@@ -475,6 +502,11 @@ impl Group {
             flip_after_prev_empty: false,
             flip_when_all_at_most: None,
             flip_when_any_empty: None,
+            from_requires_left_empty: false,
+            grid_vertical: false,
+            grid_bottom_open: false,
+            push_off_to: Vec::new(),
+            fission_shift: false,
         }
     }
 }
@@ -514,6 +546,7 @@ pub(crate) struct Stock {
     pub skip_built_from: Option<u8>,
     pub max_deals: Option<u32>,
     pub skip_run_with_rank: Option<u8>,
+    pub fill_grid_holes_then_row: bool,
 }
 
 impl Stock {
@@ -549,6 +582,7 @@ impl Stock {
             || self.skip_empty
             || self.first_empty
             || self.deal_empty_first
+            || self.fill_grid_holes_then_row
     }
 }
 
@@ -597,6 +631,11 @@ pub(crate) enum Win {
         non_empty: bool,
         pile: Option<u16>,
         bottom: Option<u8>,
+    },
+    /// Every group in `empty` is empty and every non-empty pile in `group` is vertically isolated.
+    AllIsolated {
+        group: u16,
+        empty: Vec<u16>,
     },
 }
 
@@ -1016,5 +1055,173 @@ mod tests {
             .find(|st| matches!(st, Step::Remove { .. }))
             .expect("pyramid seed 1 has a removal");
         assert!(g_pyr.step_to_move(&s_pyr, &remove).is_some());
+    }
+
+    #[test]
+    fn grid_hole_fill_phases_and_can_deal() {
+        use crate::card::Suit;
+        let mut r = Rules::new(
+            "hole_fill_unit",
+            Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]),
+            vec![
+                GroupRules::new("stock", PileKind::Stock, 1),
+                GroupRules::new("tableau", PileKind::Tableau, 9)
+                    .layout(Layout::GridVertical { columns: 3 })
+                    .max_cards(1),
+            ],
+            vec![DealStep::to("stock").rest().down()],
+        );
+        let mut st = StockRules::to("tableau");
+        st.fill_grid_holes_then_row = true;
+        r.stock = Some(st);
+        r.win = WinRule::Empty(vec!["tableau".into(), "stock".into()]);
+        let g = Game::new(r).unwrap();
+        let tab = g.groups[1].start as usize;
+        let stk = g.groups[0].start as usize;
+
+        // 1) max_h == 0 -> deals row 0 (0, 1, 2).
+        let mut s = g.deal(1);
+        assert!(g.can_deal(&s));
+        let mut j = Vec::new();
+        assert!(g.talon_step(&mut s, &mut j));
+        assert_eq!(s.piles[tab].len(), 1);
+        assert_eq!(s.piles[tab + 1].len(), 1);
+        assert_eq!(s.piles[tab + 2].len(), 1);
+        assert!(s.piles[tab + 3].is_empty());
+
+        // 2) All columns height 1 and top row full and max_h < 3 -> deals row 1 (3, 4, 5).
+        assert!(g.talon_step(&mut s, &mut j));
+        assert_eq!(s.piles[tab + 3].len(), 1);
+        assert_eq!(s.piles[tab + 4].len(), 1);
+        assert_eq!(s.piles[tab + 5].len(), 1);
+
+        // 3) Deal row 2 (6, 7, 8), now max_h = 3.
+        assert!(g.talon_step(&mut s, &mut j));
+        for i in 0..9 {
+            assert_eq!(s.piles[tab + i].len(), 1);
+        }
+        // Full grid -> can_deal must be false even with stock non-empty.
+        assert!(!s.piles[stk].is_empty());
+        assert!(!g.can_deal(&s));
+
+        // 4) Create two holes in col 0 (rows 0 and 1, with row 2 occupied) and one hole in col 1 (row 0, with row 1 occupied and row 2 empty).
+        // Put removed cards back into stock so card count is conserved.
+        let c0 = s.piles[tab].pop().unwrap().down();
+        let c3 = s.piles[tab + 3].pop().unwrap().down();
+        let c1 = s.piles[tab + 1].pop().unwrap().down();
+        let c7 = s.piles[tab + 7].pop().unwrap().down();
+        s.piles[stk].extend([c0, c3, c1, c7]);
+        s.piles[stk].truncate(3);
+        // max_h = 3 (col 0 has row 2, col 1 has row 1, col 2 has rows 0..=2).
+        // Phase 1: col 0 lowest empty r < 2 with (r+1, 0) non-empty -> (1, 0) = tab + 3; col 1 -> (0, 1) = tab + 1.
+        // Phase 2 (1 card left): col 0 topmost remaining empty r < 3 -> (0, 0) = tab + 0, leaving tab + 7 empty.
+        assert!(g.can_deal(&s));
+        let mark = j.len();
+        assert!(g.talon_step(&mut s, &mut j));
+        assert_eq!(s.piles[tab + 3].len(), 1);
+        assert_eq!(s.piles[tab + 1].len(), 1);
+        assert_eq!(s.piles[tab].len(), 1);
+        assert!(s.piles[tab + 7].is_empty());
+        // Undo restores exact state.
+        g.undo_to(&mut s, &mut j, mark);
+        assert!(s.piles[tab + 3].is_empty());
+        assert!(s.piles[tab + 1].is_empty());
+        assert!(s.piles[tab].is_empty());
+    }
+
+    #[test]
+    fn fission_shift_bottom_up_and_undo() {
+        use crate::card::Suit;
+        let mut tab = GroupRules::new("tableau", PileKind::Tableau, 5)
+            .build(BuildBy::Any, Dir::Down)
+            .moves(MoveUnit::Top)
+            .empty(EmptyRule::None)
+            .layout(Layout::GridBottomOpen { columns: 1 });
+        tab.fission_shift = true;
+        let mut r = Rules::new(
+            "fission_unit",
+            Pack::new(&[Suit::Spades], &[1, 2, 3, 4, 5]),
+            vec![
+                GroupRules::new("cell", PileKind::Cell, 1)
+                    .empty(EmptyRule::Any)
+                    .moves(MoveUnit::Top)
+                    .max_cards(1),
+                tab,
+            ],
+            vec![DealStep::to("tableau").each(1)],
+        );
+        r.win = WinRule::AllIsolated {
+            group: "tableau".into(),
+            empty: vec!["cell".into()],
+        };
+        let g = Game::new(r).unwrap();
+        let mut s = g.deal(1);
+        let orig = s.clone();
+        let cell = g.groups[0].start;
+        let t = g.groups[1].start;
+        // Move bottom pile (row 4) to cell: k = 4 contiguous piles above -> shift = 2 (row 3 -> 4, row 2 -> 3).
+        let expect_r2 = s.piles[(t + 2) as usize][0];
+        let expect_r3 = s.piles[(t + 3) as usize][0];
+        let mut j = Vec::new();
+        g.apply(
+            &mut s,
+            Move::new(Action::Transfer {
+                from: t + 4,
+                to: cell,
+                count: 1,
+            }),
+            &mut j,
+        );
+        assert!(s.piles[(t + 2) as usize].is_empty());
+        assert_eq!(s.piles[(t + 3) as usize], vec![expect_r2]);
+        assert_eq!(s.piles[(t + 4) as usize], vec![expect_r3]);
+        assert!(!g.is_won(&s));
+        g.undo_to(&mut s, &mut j, 0);
+        assert_eq!(s, orig);
+    }
+
+    #[test]
+    fn compact_columns_noop_and_after_neighbor_wrap() {
+        use crate::card::Suit;
+        let mut r = Rules::new(
+            "cc_unit",
+            Pack::new(&[Suit::Spades], &[1, 3, 5, 7]),
+            vec![
+                GroupRules::new("stock", PileKind::Stock, 1),
+                GroupRules::new("tableau", PileKind::Tableau, 4)
+                    .build_rule(Build::new(BuildBy::Suit, Dir::Up).wrap())
+                    .empty(EmptyRule::AfterNeighbor { first: 0 })
+                    .moves(MoveUnit::Top)
+                    .max_cards(1)
+                    .layout(Layout::Grid { columns: 2 }),
+            ],
+            vec![DealStep::to("tableau").each(1)],
+        );
+        r.redeal = Some(RedealRules::new(
+            "tableau",
+            RedealHow::CompactColumns {
+                refill_from: Some("stock".into()),
+            },
+        ));
+        r.win = WinRule::Empty(vec!["tableau".into(), "stock".into()]);
+        let g = Game::new(r).unwrap();
+        let mut s = g.deal(1);
+        // Grid full and stock empty -> CompactColumns is a no-op, so can_deal is false.
+        assert!(!g.can_deal(&s));
+
+        // Put col 0 row 0 empty, col 0 row 1 has 1S: AfterNeighbor{first:0} with wrap on [1,3,5,7]
+        // accepts 7S on col 0 row 0, and must NOT match col 0 row 1's neighbor across row boundary.
+        let t = g.groups[1].start as usize;
+        s.piles[t].clear();
+        s.piles[t + 1] = vec![Card::new(Suit::Spades, 1).up()];
+        s.piles[t + 2] = vec![Card::new(Suit::Spades, 3).up()];
+        s.piles[t + 3] = vec![Card::new(Suit::Spades, 5).up()];
+        let mask = g.empty_set(t as u16, &s);
+        assert_eq!(mask, 1u64 << Card::new(Suit::Spades, 7).face());
+        // Row 0 col 1 (t+1) empty: left is t (empty), right is t+2 (next row! must NOT be checked).
+        s.piles[t + 1].clear();
+        assert_eq!(g.empty_set(t as u16 + 1, &s), 0);
+        // Now col 0 row 0 has empty above col 0 row 1 (non-empty) -> CompactColumns can_deal is true.
+        assert!(g.can_deal(&s));
     }
 }
