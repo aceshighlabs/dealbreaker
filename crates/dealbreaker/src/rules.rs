@@ -2023,6 +2023,11 @@ pub struct StockRules {
     /// `grp` from `to[0]` then stock, and deals 1 to `to[0]` if stock remains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sweep_group_on_waste: Option<String>,
+    /// For a waste-dealing stock: after a card goes from the waste onto a pile of this group,
+    /// the stock acts by itself, as if the player had dealt (or turned the waste back, if that
+    /// is all it can do). Does nothing if the stock can't act.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deal_after_play_to: Option<String>,
 }
 
 impl StockRules {
@@ -2071,7 +2076,13 @@ impl StockRules {
             redeal_switch_to_auto_refill: None,
             sweep_to_discard_round1: None,
             sweep_group_on_waste: None,
+            deal_after_play_to: None,
         }
+    }
+
+    pub fn deal_after_play_to(mut self, group: &str) -> Self {
+        self.deal_after_play_to = Some(group.to_string());
+        self
     }
 
     pub fn open_next_on_rank(mut self, rank: u8) -> Self {

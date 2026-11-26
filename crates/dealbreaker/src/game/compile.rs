@@ -1278,6 +1278,15 @@ fn compile_stock(
                 sweep_to_discard_round1,
                 sweep_group_on_waste,
                 sweep_scratch,
+                deal_after_play_to: match &sr.deal_after_play_to {
+                    None => None,
+                    Some(n) => {
+                        if tk != PileKind::Waste {
+                            return err("stock deal_after_play_to requires a waste target");
+                        }
+                        Some(find_group(rules, n)?)
+                    }
+                },
             };
             if s.redeals > 0 && s.target_kind == PileKind::Foundation {
                 return err("redeals can't gather from a foundation group");

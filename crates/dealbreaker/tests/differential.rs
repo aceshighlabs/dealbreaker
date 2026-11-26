@@ -5027,3 +5027,94 @@ fn aux_state_round_trip() {
         .unwrap()
         .contains("aux"));
 }
+
+// ----- Declared-rank matching ------------------------------------------------------------------
+
+/// A one-foundation game: each card dealt to the waste advances a declared rank round the pack,
+/// the waste's top card may go to the foundation only if it matches the declared rank, a hit is
+/// followed by a deal, and (when `capped`) running through the stock with no hit twice in a row
+/// ends the game.
+fn mini_declared_rank(capped: bool) -> Rules {
+    let ranks = 4i16;
+    let mut r = Rules::new(
+        if capped {
+            "mini declared rank"
+        } else {
+            "mini declared rank, unlimited"
+        },
+        small(1..=4, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .accepts_from(&["waste"]),
+        ],
+        vec![
+            DealStep::to("waste").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let stock_empty = || {
+        AuxCond::Not(Box::new(AuxCond::AnyNonEmpty {
+            group: "stock".into(),
+        }))
+    };
+    let hit = || AuxEvent::Transfer {
+        from: Some("waste".into()),
+        to: Some("foundation".into()),
+    };
+    let mut aux = AuxRules::new([0, 1])
+        .update(
+            AuxEvent::Deal,
+            Some(AuxCond::Not(Box::new(stock_empty()))),
+            0,
+            AuxOp::Add {
+                by: 1,
+                modulo: Some(ranks),
+                floor: None,
+            },
+        )
+        .gate(hit(), AuxCond::RankIsCounter { slot: 0, offset: 1 });
+    if capped {
+        aux = aux
+            .update(
+                AuxEvent::Deal,
+                Some(stock_empty()),
+                1,
+                AuxOp::Add {
+                    by: 1,
+                    modulo: None,
+                    floor: None,
+                },
+            )
+            .update(hit(), None, 1, AuxOp::Set(0));
+        aux = aux.gate(
+            AuxEvent::Deal,
+            AuxCond::Not(Box::new(AuxCond::All(vec![
+                stock_empty(),
+                AuxCond::Counter {
+                    slot: 1,
+                    cmp: AuxCmp::Ge,
+                    value: 2,
+                },
+            ]))),
+        );
+    }
+    r.aux = Some(aux);
+    let mut st = StockRules::to("waste").deal_after_play_to("foundation");
+    st.unlimited_redeals = true;
+    r.stock = Some(st);
+    r
+}
+
+#[test]
+fn declared_rank_capped() {
+    check(mini_declared_rank(true), 0..40);
+}
+
+#[test]
+fn declared_rank_unlimited() {
+    check(mini_declared_rank(false), 0..40);
+}

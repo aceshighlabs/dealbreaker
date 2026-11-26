@@ -3624,6 +3624,13 @@
             "minimum": 0.0
           }
         },
+        "deal_after_play_to": {
+          "description": "For a waste-dealing stock: after a card goes from the waste onto a pile of this group, the stock acts by itself, as if the player had dealt (or turned the waste back, if that is all it can do). Does nothing if the stock can't act.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "deal_empty_first": {
           "description": "For a multi-pile target: if any target piles are empty, deal only to the empty piles; otherwise deal to every target pile.",
           "type": "boolean"

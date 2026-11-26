@@ -2051,6 +2051,13 @@ impl Game {
                         }
                     }
                     self.settle_with(s, j, &[from]);
+                    if let Some(st) = &self.stock {
+                        if st.deal_after_play_to == Some(self.pile_group[to as usize])
+                            && self.pile_group[from as usize] == st.target
+                        {
+                            self.talon_step(s, j);
+                        }
+                    }
                 }
             }
             Action::Deal => {
