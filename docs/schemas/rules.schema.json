@@ -2168,6 +2168,10 @@
           "description": "Never automatically turn face-down cards in this group face up (cards may still be drawn face up by `refill_from`).",
           "type": "boolean"
         },
+        "no_jokers": {
+          "description": "This group rejects jokers (even on empty piles).",
+          "type": "boolean"
+        },
         "non_empty_max_accept": {
           "description": "Maximum cards accepted in a single move onto a non-empty pile of this group. Defaults to `max_accept`.",
           "type": [

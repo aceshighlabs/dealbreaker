@@ -796,6 +796,9 @@ pub struct GroupRules {
     /// This group takes jokers only; no real card is ever admitted.
     #[serde(default, skip_serializing_if = "is_false")]
     pub joker_only: bool,
+    /// This group rejects jokers (even on empty piles).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_jokers: bool,
     /// Cards are accepted only while the listed piles of another group are all full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accept_when_piles_full: Option<PilesFull>,
@@ -1442,6 +1445,7 @@ impl GroupRules {
             wild_permissive: false,
             joker_anywhere: false,
             joker_only: false,
+            no_jokers: false,
             accept_when_piles_full: None,
             joker_bomb: false,
             sum_limit: None,
@@ -1738,6 +1742,11 @@ impl GroupRules {
 
     pub fn joker_only(mut self) -> Self {
         self.joker_only = true;
+        self
+    }
+
+    pub fn no_jokers(mut self) -> Self {
+        self.no_jokers = true;
         self
     }
 

@@ -5908,3 +5908,37 @@ fn stock_deal_down_then_up() {
     }
     check(r, 0..40);
 }
+
+#[test]
+fn group_no_jokers() {
+    let mut pack = Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3]);
+    pack.jokers = 1;
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 3)
+        .build(BuildBy::Alternate, Dir::Down)
+        .empty(EmptyRule::Any)
+        .moves(MoveUnit::Top)
+        .no_jokers();
+    tab.wild = Some(false);
+    let jf = GroupRules::new("foundation2", PileKind::Foundation, 1)
+        .empty(EmptyRule::Any)
+        .joker_only()
+        .joker_anywhere()
+        .accept_when_piles_full("foundation", &[0]);
+    let mut r = Rules::new(
+        "mini-no-jokers",
+        pack,
+        vec![
+            GroupRules::new("cell", PileKind::Cell, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2).max_cards(3),
+            jf,
+            tab,
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 2, 2])],
+    );
+    r.win = WinRule::CountAndEmpty {
+        group: "foundation2".into(),
+        cards: 1,
+        empty: vec!["tableau".into(), "cell".into()],
+    };
+    check(r, 0..40);
+}

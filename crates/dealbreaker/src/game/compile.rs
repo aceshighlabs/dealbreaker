@@ -232,6 +232,9 @@ fn compile_pile_rules(
     if g.joker_only {
         admits = 1 << JOKER;
     }
+    if g.no_jokers {
+        admits &= !(1 << JOKER);
+    }
     let after_pile = match &empty {
         EmptyRule::AfterPile { group, offset } => {
             let ref_gi = find_group(rules, group)?;
