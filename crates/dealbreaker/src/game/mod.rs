@@ -648,6 +648,7 @@ pub(crate) struct Stock {
     pub sweep_group_on_waste: Option<u16>,
     pub sweep_scratch: Option<u16>,
     pub deal_after_play_to: Option<u16>,
+    pub fill_empty_or_reshuffle: bool,
 }
 
 impl Stock {

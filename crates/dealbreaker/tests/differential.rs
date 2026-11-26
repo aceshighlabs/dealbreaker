@@ -5475,3 +5475,51 @@ fn extract_second_leaves_top_and_is_once() {
     }
     assert!(seen);
 }
+
+// ----- A stock that fills gaps, or reshuffles the whole table ---------------------------------
+
+/// Rows build down in suit, kings only into gaps; the stock deals two cards to every gap, and
+/// with no gap (or no stock left) gathers, reshuffles and redeals the table, twice at most.
+fn mini_gap_fill_reshuffle() -> Rules {
+    let mut r = Rules::new(
+        "mini gap fill reshuffle",
+        small(1..=5, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 2),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::Rank(5)),
+        ],
+        vec![
+            DealStep::to("tableau").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau").fill_empty_or_reshuffle();
+    st.count = 2;
+    st.redeals = 2;
+    r.stock = Some(st);
+    r
+}
+
+#[test]
+fn gap_fill_or_reshuffle() {
+    check(mini_gap_fill_reshuffle(), 0..40);
+}
+
+#[test]
+fn gap_fill_or_reshuffle_counts_redeals() {
+    let g = Game::new(mini_gap_fill_reshuffle()).unwrap();
+    let mut s = g.deal(1);
+    let t0 = g.pile_index("tableau", 0).unwrap();
+    // No gap yet: a deal reshuffles the table (and the stock), and uses a redeal.
+    for used in 1..=2 {
+        assert!(g.can_deal(&s));
+        g.play(&mut s, Move::new(Action::Deal)).unwrap();
+        assert_eq!(s.redeals_used, used);
+        assert!((0..3).all(|i| s.piles[t0 as usize + i].len() == 2));
+        g.validate(&s).unwrap();
+    }
+    assert!(!g.can_deal(&s));
+}

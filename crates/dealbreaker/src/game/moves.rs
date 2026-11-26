@@ -2685,6 +2685,13 @@ impl Game {
                     .piles()
                     .any(|p| !s.piles[p as usize].is_empty());
         }
+        if st.fill_empty_or_reshuffle {
+            let stock_has = !s.piles[st.pile as usize].is_empty();
+            let any_empty = st.targets.iter().any(|&p| s.piles[p as usize].is_empty());
+            let any_cards = st.targets.iter().any(|&p| !s.piles[p as usize].is_empty());
+            return (stock_has && any_empty)
+                || (s.redeals_used < st.redeals && (stock_has || any_cards));
+        }
         if !s.piles[st.pile as usize].is_empty() {
             if st.redeal_gather_only {
                 return false;

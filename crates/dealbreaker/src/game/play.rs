@@ -691,6 +691,33 @@ impl Game {
             self.settle(s, j);
             return true;
         }
+        if st.fill_empty_or_reshuffle {
+            let gaps: Vec<u16> = st
+                .targets
+                .iter()
+                .copied()
+                .filter(|&p| s.piles[p as usize].is_empty())
+                .collect();
+            let reshuffle = gaps.is_empty() || s.piles[st.pile as usize].is_empty();
+            if reshuffle {
+                for &p in &st.targets {
+                    self.gather_pile_face_down(s, j, p, st.pile);
+                }
+                self.shuffle_pile(s, j, st.pile);
+            }
+            let rows = if reshuffle { st.targets.clone() } else { gaps };
+            for &p in &rows {
+                let n = st.count.min(s.piles[st.pile as usize].len() as u16);
+                if n > 0 {
+                    self.deal_from_stock(s, j, st.pile, p, n);
+                }
+            }
+            if reshuffle {
+                self.push(s, j, Op::Redeal);
+            }
+            self.settle(s, j);
+            return true;
+        }
         if s.piles[st.pile as usize].is_empty() && self.redeal_empty_stock(s, j, st) {
             return true;
         }

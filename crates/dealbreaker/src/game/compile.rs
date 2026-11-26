@@ -374,6 +374,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.redeal_switch_to_auto_refill.is_some()
             || sr.sweep_to_discard_round1.is_some()
             || sr.sweep_group_on_waste.is_some()
+            || sr.fill_empty_or_reshuffle
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
     // dealt, so no foundation play is free of consequences. A joker can stand on any card, so
@@ -1236,6 +1237,16 @@ fn compile_stock(
                 }
                 groups[ft as usize].symmetric = false;
             }
+            if sr.fill_empty_or_reshuffle {
+                if matches!(tk, PileKind::Waste | PileKind::Foundation) {
+                    return err("fill_empty_or_reshuffle needs a multi-pile target");
+                }
+                let g = &mut groups[target as usize];
+                if g.symmetric && g.count > 1 {
+                    g.symmetric_when_no_stock = true;
+                }
+                g.symmetric = false;
+            }
             let s = Stock {
                 pile: groups[sg].start,
                 target,
@@ -1288,6 +1299,7 @@ fn compile_stock(
                 sweep_to_discard_round1,
                 sweep_group_on_waste,
                 sweep_scratch,
+                fill_empty_or_reshuffle: sr.fill_empty_or_reshuffle,
                 deal_after_play_to: match &sr.deal_after_play_to {
                     None => None,
                     Some(n) => {

@@ -2075,6 +2075,13 @@ pub struct StockRules {
     /// is all it can do). Does nothing if the stock can't act.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deal_after_play_to: Option<String>,
+    /// For a multi-pile target: if the stock has cards and some target pile is empty, deal
+    /// `count` cards face up to each empty pile in turn (the stock deals only to gaps);
+    /// otherwise (no gap, or the stock is out) use up one of the `redeals`: gather every target
+    /// pile back into the stock, face down, shuffle it, and deal `count` cards to each pile in
+    /// turn (Forest Glade).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fill_empty_or_reshuffle: bool,
 }
 
 impl StockRules {
@@ -2124,7 +2131,13 @@ impl StockRules {
             sweep_to_discard_round1: None,
             sweep_group_on_waste: None,
             deal_after_play_to: None,
+            fill_empty_or_reshuffle: false,
         }
+    }
+
+    pub fn fill_empty_or_reshuffle(mut self) -> Self {
+        self.fill_empty_or_reshuffle = true;
+        self
     }
 
     pub fn deal_after_play_to(mut self, group: &str) -> Self {

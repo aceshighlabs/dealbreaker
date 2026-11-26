@@ -3701,6 +3701,10 @@
           "description": "Keep the top card of the stock turned face up so it may be played or removed directly.",
           "type": "boolean"
         },
+        "fill_empty_or_reshuffle": {
+          "description": "For a multi-pile target: if the stock has cards and some target pile is empty, deal `count` cards face up to each empty pile in turn (the stock deals only to gaps); otherwise (no gap, or the stock is out) use up one of the `redeals`: gather every target pile back into the stock, face down, shuffle it, and deal `count` cards to each pile in turn (Forest Glade).",
+          "type": "boolean"
+        },
         "fill_grid_holes_repeat": {
           "description": "With `fill_grid_holes_then_row`: phase 1 repeats. Each pass fills, for every non-empty column in index order, the empty cell directly above that column's topmost card (one cell per column per pass), and passes continue until every non-empty column's topmost card is in row 0 or the stock runs out. Only then does phase 2 (the next row) run. Without this flag phase 1 is a single pass over the lowest gap in each column.",
           "type": "boolean"
