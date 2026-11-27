@@ -2967,6 +2967,15 @@ impl Game {
                         .piles()
                         .any(|p| !s.piles[p as usize].is_empty()));
         }
+        if let Some(gi) = st.redeal_bottom_count_from {
+            let k: usize = self.groups[gi as usize]
+                .piles()
+                .map(|p| s.piles[p as usize].len())
+                .sum();
+            return s.redeals_used < st.redeals
+                && k > 0
+                && s.piles[st.targets[0] as usize].len() >= k;
+        }
         s.redeals_used < st.redeals
             && (self.groups[st.target as usize]
                 .piles()

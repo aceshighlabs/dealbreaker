@@ -4259,6 +4259,13 @@
             }
           }
         },
+        "redeal_bottom_count_from": {
+          "description": "For a waste-dealing stock with redeals: an empty stock can only be redealt while the named group holds cards (and the waste holds at least as many). A redeal then moves that many of the waste's bottom-most cards back to the stock, face down, the waste's bottom card first (so the stock's top card is the one just above the bottom run), leaves the rest of the waste as it was, and deals one card as usual.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "redeal_deal_all_alternating": {
           "description": "On a multi-pile stock redeal, deal all gathered cards back out in rows alternating face-up and face-down (ending face-up), honoring `divert_ranks`.",
           "type": "boolean"

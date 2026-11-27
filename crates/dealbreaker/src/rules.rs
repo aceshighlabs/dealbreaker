@@ -2370,6 +2370,13 @@ pub struct StockRules {
     /// is all it can do). Does nothing if the stock can't act.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deal_after_play_to: Option<String>,
+    /// For a waste-dealing stock with redeals: an empty stock can only be redealt while the
+    /// named group holds cards (and the waste holds at least as many). A redeal then moves that
+    /// many of the waste's bottom-most cards back to the stock, face down, the waste's bottom
+    /// card first (so the stock's top card is the one just above the bottom run), leaves the
+    /// rest of the waste as it was, and deals one card as usual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redeal_bottom_count_from: Option<String>,
     /// For a multi-pile target: if the stock has cards and some target pile is empty, deal
     /// `count` cards face up to each empty pile in turn (the stock deals only to gaps);
     /// otherwise (no gap, or the stock is out) use up one of the `redeals`: gather every target
@@ -2450,6 +2457,7 @@ impl StockRules {
             sweep_to_discard_round1: None,
             sweep_group_on_waste: None,
             deal_after_play_to: None,
+            redeal_bottom_count_from: None,
             fill_empty_or_reshuffle: false,
             reshuffle_at_counter: None,
             fan_rows: None,
@@ -2468,6 +2476,11 @@ impl StockRules {
 
     pub fn fan_rows(mut self, group: &str) -> Self {
         self.fan_rows = Some(group.to_string());
+        self
+    }
+
+    pub fn redeal_bottom_count_from(mut self, group: &str) -> Self {
+        self.redeal_bottom_count_from = Some(group.to_string());
         self
     }
 

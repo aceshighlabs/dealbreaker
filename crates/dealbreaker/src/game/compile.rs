@@ -1376,6 +1376,19 @@ fn compile_stock(
                     "stock redeal_waste_onto_group needs a waste target and redeal_from_groups",
                 );
             }
+            let redeal_bottom_count_from = match &sr.redeal_bottom_count_from {
+                None => None,
+                Some(name) => {
+                    if tk != PileKind::Waste {
+                        return err("stock redeal_bottom_count_from needs a waste target");
+                    }
+                    let gi = find_group(rules, name)?;
+                    if matches!(groups[gi as usize].kind, PileKind::Stock | PileKind::Waste) {
+                        return err("stock redeal_bottom_count_from can't be a stock or waste");
+                    }
+                    Some(gi)
+                }
+            };
             let bookend = match &sr.bookend {
                 None => None,
                 Some(name) => {
@@ -1631,6 +1644,7 @@ fn compile_stock(
                 fill_empty_or_reshuffle: sr.fill_empty_or_reshuffle,
                 reshuffle_at_counter: sr.reshuffle_at_counter,
                 fan_rows,
+                redeal_bottom_count_from,
                 deal_after_play_to: match &sr.deal_after_play_to {
                     None => None,
                     Some(n) => {
@@ -2010,6 +2024,7 @@ fn can_compress_talon(
                 && s.redeal_switch_to_auto_refill.is_none()
                 && s.sweep_to_discard_round1.is_none()
                 && s.sweep_group_on_waste.is_none()
+                && s.redeal_bottom_count_from.is_none()
                 && s.fan_rows.is_none()
                 && !groups.iter().any(|g| {
                     g.depends_on_stock_empty()

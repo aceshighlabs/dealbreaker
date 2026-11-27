@@ -276,6 +276,44 @@ impl Game {
             self.settle(s, j);
             return true;
         }
+        if let Some(gi) = st.redeal_bottom_count_from {
+            let k: usize = self.groups[gi as usize]
+                .piles()
+                .map(|p| s.piles[p as usize].len())
+                .sum();
+            let w = tg.start;
+            let reverse = |this: &Self, s: &mut State, j: &mut Vec<Op>| {
+                let n = s.piles[w as usize].len();
+                for i in 0..n / 2 {
+                    this.push(
+                        s,
+                        j,
+                        Op::Swap {
+                            pile: w,
+                            i: i as u16,
+                            j: (n - 1 - i) as u16,
+                        },
+                    );
+                }
+            };
+            // Reversed, the bottom card is on top; peel the bottom `k` off one by one.
+            reverse(self, s, j);
+            for _ in 0..k {
+                self.push(
+                    s,
+                    j,
+                    Op::Turn {
+                        from: w,
+                        to: st.pile,
+                        count: 1,
+                        up: false,
+                    },
+                );
+            }
+            reverse(self, s, j);
+            self.push(s, j, Op::Redeal);
+            return false;
+        }
         if st.target_kind == PileKind::Waste {
             let n = s.piles[tg.start as usize].len() as u16;
             if st.redeal_waste_onto_group {

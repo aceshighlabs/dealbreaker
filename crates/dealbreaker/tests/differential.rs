@@ -6543,3 +6543,87 @@ fn fan_rows_layout() {
     assert!(s.piles[4].is_empty());
     assert_eq!(s.aux[0], 1);
 }
+
+// ----- A waste that plays aces to a reserve, and recycles its bottom cards ---------------------
+
+/// Two suits, rows empty one card at a time onto a waste that builds up or down in alternating
+/// colours (never on the top rank). Aces from the waste go to a reserve, and each such play
+/// deals the next stock card. Once, with the stock empty and the reserve not, a deal moves as many
+/// of the waste's bottom cards back to the stock as the reserve holds. The win has every row down
+/// to one card.
+fn mini_bottom_redeal() -> Rules {
+    let mut r = Rules::new(
+        "mini bottom redeal",
+        small(1..=6, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1)
+                .build_rule(Build::new(BuildBy::Alternate, Dir::Either).blocked_ranks(&[6]))
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .accepts_from(&["tableau"]),
+            GroupRules::new("reserve", PileKind::Reserve, 1)
+                .build(BuildBy::Any, Dir::Same)
+                .empty(EmptyRule::Rank(1))
+                .moves(MoveUnit::None)
+                .accepts_from(&["waste"]),
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .build(BuildBy::None, Dir::Any)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_accept(0),
+        ],
+        vec![
+            DealStep::to("tableau").each(3),
+            DealStep::to("waste").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste")
+        .deal_after_play_to("reserve")
+        .redeal_bottom_count_from("reserve");
+    st.redeals = 1;
+    r.stock = Some(st);
+    r.win = WinRule::PilesBuilt {
+        group: "tableau".into(),
+        length: Some(1),
+        build: None,
+        empty: Vec::new(),
+        non_empty: false,
+        pile: None,
+        bottom: None,
+    };
+    r
+}
+
+#[test]
+fn bottom_redeal() {
+    check(mini_bottom_redeal(), 0..60);
+}
+
+#[test]
+fn bottom_redeal_recycles_waste_bottom() {
+    let g = Game::new(mini_bottom_redeal()).unwrap();
+    let mut seen = false;
+    'seeds: for seed in 0..200u64 {
+        let mut stack = vec![(g.deal(seed), 0u32)];
+        let mut budget = 200000;
+        while let Some((s, depth)) = stack.pop() {
+            budget -= 1;
+            if budget == 0 || depth > 24 {
+                continue;
+            }
+            for mv in g.legal_moves(&s) {
+                let mut n = s.clone();
+                g.play(&mut n, mv).unwrap();
+                g.validate(&n).unwrap();
+                if n.redeals_used == 1 && s.redeals_used == 0 {
+                    seen = true;
+                    break 'seeds;
+                }
+                stack.push((n, depth + 1));
+            }
+        }
+    }
+    assert!(seen, "no redeal reached");
+}
