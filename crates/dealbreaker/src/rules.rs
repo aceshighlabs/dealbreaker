@@ -880,6 +880,10 @@ pub struct GroupRules {
     /// group is refilled from the stock. See [`LeaveRefill`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refill_group_on_leave: Option<LeaveRefill>,
+    /// Whenever cards leave a pile of this group, the pile is topped up at once with the stock's
+    /// top card, face up (if the stock has any), even when cards are left in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub refill_self_on_leave: bool,
     /// A holding pile whose cards are cleared as a set once their total comes right (the
     /// reserve in games that discard card combinations). See [`Staging`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1497,6 +1501,7 @@ impl GroupRules {
             accept_first_round_only: false,
             min_accept_len: None,
             refill_group_on_leave: None,
+            refill_self_on_leave: false,
             staging: None,
             pair_flush: Vec::new(),
         }
@@ -2367,6 +2372,13 @@ pub struct StockRules {
     /// turn (Forest Glade).
     #[serde(default, skip_serializing_if = "is_false")]
     pub fill_empty_or_reshuffle: bool,
+    /// For a multi-pile target: when counter 0 of [`Rules::aux`] (required) has reached this
+    /// value, the next deal first uses up one of the `redeals`: every target pile is gathered
+    /// back into the stock, face down, and the stock is shuffled. Then it deals as usual. Once
+    /// the redeals are gone no deal is possible at that point. The aux updates are expected to
+    /// count deals, and to reset the counter on that deal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reshuffle_at_counter: Option<i16>,
     /// Fan deal: `to` is a group of fan slots and this names a group of piles (one per rank,
     /// the ace's first). Counter 0 of [`Rules::aux`] (required, start it at -1) holds the open
     /// pile, or -1 for none. A deal first puts every fan card back on the open pile (slot by
@@ -2434,8 +2446,14 @@ impl StockRules {
             sweep_group_on_waste: None,
             deal_after_play_to: None,
             fill_empty_or_reshuffle: false,
+            reshuffle_at_counter: None,
             fan_rows: None,
         }
+    }
+
+    pub fn reshuffle_at_counter(mut self, value: i16) -> Self {
+        self.reshuffle_at_counter = Some(value);
+        self
     }
 
     pub fn fill_empty_or_reshuffle(mut self) -> Self {

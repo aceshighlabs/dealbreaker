@@ -2812,6 +2812,9 @@ impl Game {
                         .any(|p| !s.piles[p as usize].is_empty())
                 });
         }
+        if st.reshuffle_at_counter.is_some_and(|n| s.aux[0] >= n) {
+            return s.redeals_used < st.redeals;
+        }
         if st.fill_empty_or_reshuffle {
             let stock_has = !s.piles[st.pile as usize].is_empty();
             let any_empty = st.targets.iter().any(|&p| s.piles[p as usize].is_empty());

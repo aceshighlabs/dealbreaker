@@ -329,6 +329,7 @@ pub(crate) struct Group {
     pub sum_limit: Option<crate::rules::SumLimit>,
     pub refill_divert_ranks: Vec<u8>,
     pub refill_group_on_leave: Option<CompiledLeaveRefill>,
+    pub refill_self_on_leave: bool,
     pub staging: Option<CompiledStaging>,
     pub pair_flush: Vec<CompiledPairFlush>,
 }
@@ -713,6 +714,7 @@ impl Group {
             refill_divert_ranks: Vec::new(),
             min_accept_len: None,
             refill_group_on_leave: None,
+            refill_self_on_leave: false,
             staging: None,
             pair_flush: Vec::new(),
         }
@@ -772,6 +774,7 @@ pub(crate) struct Stock {
     pub sweep_scratch: Option<u16>,
     pub deal_after_play_to: Option<u16>,
     pub fill_empty_or_reshuffle: bool,
+    pub reshuffle_at_counter: Option<i16>,
     /// Fan deal: the group of piles whose cards the target group fans out.
     pub fan_rows: Option<u16>,
 }
@@ -820,6 +823,7 @@ impl Stock {
             || self.sweep_group_on_waste.is_some()
             || self.bookend.is_some()
             || self.fill_empty_or_reshuffle
+            || self.reshuffle_at_counter.is_some()
             || self.fan_rows.is_some()
     }
 }

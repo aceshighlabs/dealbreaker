@@ -822,6 +822,7 @@ impl Game {
         if !self.can_deal(s) {
             return false;
         }
+        let counter_before = s.aux[0];
         self.aux_update(s, j, AuxCtx::Deal);
         if self.redeal.is_some() {
             self.tableau_redeal(s, j);
@@ -829,6 +830,13 @@ impl Game {
             return true;
         }
         let st = self.stock.as_ref().expect("can_deal verified stock exists");
+        if st.reshuffle_at_counter.is_some_and(|n| counter_before >= n) {
+            for &p in &st.targets {
+                self.gather_pile_face_down(s, j, p, st.pile);
+            }
+            self.shuffle_pile(s, j, st.pile);
+            self.push(s, j, Op::Redeal);
+        }
         if let Some(grp_gi) = st.sweep_group_on_waste {
             let to0 = self.groups[st.target as usize].start;
             if s.piles[to0 as usize].is_empty() && !s.piles[st.pile as usize].is_empty() {
@@ -2432,6 +2440,13 @@ impl Game {
                     let bomb = self.group_of(from).joker_bomb
                         && s.piles[from as usize].last().is_some_and(|c| c.is_joker());
                     self.push(s, j, Op::Shift { from, to, count });
+                    if self.group_of(from).refill_self_on_leave {
+                        if let Some(sp) = self.stock_pile {
+                            if !s.piles[sp as usize].is_empty() {
+                                self.deal_from_stock(s, j, sp, from, 1);
+                            }
+                        }
+                    }
                     if let Some(lr) = self.group_of(from).refill_group_on_leave {
                         if s.piles[from as usize].is_empty() {
                             self.refill_on_leave(s, j, lr);

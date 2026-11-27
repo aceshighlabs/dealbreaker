@@ -5957,6 +5957,89 @@ fn gap_fill_or_reshuffle_counts_redeals() {
     assert!(!g.can_deal(&s));
 }
 
+// ----- Rows that refill themselves, a stock that reshuffles after a few deals -----------------
+
+/// Two suits; spades (and only spades) go to the foundation in any order. Each row is topped up
+/// from the stock whenever a card leaves it. The stock deals a card to each row, and the deal
+/// after `limit` of them first gathers the rows into the stock and reshuffles it, once.
+fn mini_leave_refill(refill: bool, limit: i16) -> Rules {
+    let mut rows = GroupRules::new("tableau", PileKind::Tableau, 2)
+        .build(BuildBy::Any, Dir::Any)
+        .empty(EmptyRule::None)
+        .moves(MoveUnit::Top)
+        .max_accept(0);
+    rows.refill_self_on_leave = refill;
+    let mut r = Rules::new(
+        "mini leave refill",
+        small(1..=4, &[Suit::Spades, Suit::Hearts, Suit::Clubs], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .suit(Suit::Spades)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::None),
+            rows,
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau").reshuffle_at_counter(limit);
+    st.redeals = 1;
+    r.stock = Some(st);
+    r.win = WinRule::Count {
+        group: "foundation".into(),
+        cards: 4,
+    };
+    let at = |cmp| AuxCond::Counter {
+        slot: 0,
+        cmp,
+        value: limit,
+    };
+    r.aux = Some(
+        AuxRules::new([1, 0])
+            .update(
+                AuxEvent::Deal,
+                Some(at(AuxCmp::Lt)),
+                0,
+                AuxOp::Add {
+                    by: 1,
+                    modulo: None,
+                    floor: None,
+                },
+            )
+            .update(AuxEvent::Deal, Some(at(AuxCmp::Ge)), 0, AuxOp::Set(1)),
+    );
+    r
+}
+
+#[test]
+fn leave_refill_reshuffle() {
+    check(mini_leave_refill(true, 2), 0..40);
+}
+
+#[test]
+fn reshuffle_without_leave_refill() {
+    check(mini_leave_refill(false, 2), 0..40);
+}
+
+#[test]
+fn reshuffle_at_counter_uses_redeals() {
+    let g = Game::new(mini_leave_refill(false, 1)).unwrap();
+    let mut s = g.deal(1);
+    // The first deal is allowed (counter 1 has been reached, so it reshuffles), once only.
+    for used in 1..=1 {
+        assert!(g.can_deal(&s));
+        g.play(&mut s, Move::new(Action::Deal)).unwrap();
+        assert_eq!(s.redeals_used, used);
+        assert_eq!(s.aux[0], 1);
+        g.validate(&s).unwrap();
+    }
+    assert!(!g.can_deal(&s));
+}
+
 // ----- Rows refilled from a reserve, aces set aside, reshuffling redeals ----------------------
 
 /// Two packs, rows build up or down in suit, the cards left over after the deal sit face down in

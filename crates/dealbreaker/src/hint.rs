@@ -129,11 +129,9 @@ fn hint_inner(
                 | crate::rules::RedealHow::GridShuffleRandomGaps
                 | crate::rules::RedealHow::GridShuffleEndGaps
         )
-    }) || game
-        .rules()
-        .stock
-        .as_ref()
-        .is_some_and(|st| st.redeal_shuffle || st.fill_empty_or_reshuffle);
+    }) || game.rules().stock.as_ref().is_some_and(|st| {
+        st.redeal_shuffle || st.fill_empty_or_reshuffle || st.reshuffle_at_counter.is_some()
+    });
     let samples = if hidden.is_empty() && !random_future {
         1
     } else {

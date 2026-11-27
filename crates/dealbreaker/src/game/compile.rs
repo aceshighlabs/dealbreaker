@@ -396,6 +396,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.sweep_to_discard_round1.is_some()
             || sr.sweep_group_on_waste.is_some()
             || sr.fill_empty_or_reshuffle
+            || sr.reshuffle_at_counter.is_some()
             || sr.fan_rows.is_some()
             || sr.bookend.is_some()
     });
@@ -429,6 +430,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.flush_at_len.is_some()
                 || !gr.pair_flush.is_empty()
                 || gr.refill_group_on_leave.is_some()
+                || gr.refill_self_on_leave
                 || gr.spill_when_hollow
                 || gr.staging.is_some()
                 || gr.match_depth_suit
@@ -971,6 +973,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             refill_divert_ranks: g.refill_divert_ranks.clone(),
             min_accept_len: g.min_accept_len,
             refill_group_on_leave,
+            refill_self_on_leave: g.refill_self_on_leave,
             staging,
             pair_flush,
         };
@@ -1442,6 +1445,19 @@ fn compile_stock(
                 }
                 g.symmetric = false;
             }
+            if sr.reshuffle_at_counter.is_some() {
+                if matches!(tk, PileKind::Waste | PileKind::Foundation) {
+                    return err("reshuffle_at_counter needs a multi-pile target");
+                }
+                if rules.aux.is_none() {
+                    return err("reshuffle_at_counter needs aux counters");
+                }
+                let g = &mut groups[target as usize];
+                if g.symmetric && g.count > 1 {
+                    g.symmetric_when_no_stock = true;
+                }
+                g.symmetric = false;
+            }
             let fan_rows = match &sr.fan_rows {
                 None => None,
                 Some(name) => {
@@ -1536,6 +1552,7 @@ fn compile_stock(
                 sweep_group_on_waste,
                 sweep_scratch,
                 fill_empty_or_reshuffle: sr.fill_empty_or_reshuffle,
+                reshuffle_at_counter: sr.reshuffle_at_counter,
                 fan_rows,
                 deal_after_play_to: match &sr.deal_after_play_to {
                     None => None,
@@ -1925,6 +1942,7 @@ fn can_compress_talon(
                 g.refill_from.contains(&s.target)
                     || g.refill_from.contains(&sg)
                     || g.refill_group_on_leave.is_some()
+                    || g.refill_self_on_leave
                     || g.spill_when_hollow
             });
             let feeds_flush = wg.flush_at_len.is_some()

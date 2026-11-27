@@ -2418,6 +2418,10 @@
           "description": "When refilling an emptied pile from `refill_from`, take from the pile at the same index within the source group rather than the first non-empty pile.",
           "type": "boolean"
         },
+        "refill_self_on_leave": {
+          "description": "Whenever cards leave a pile of this group, the pile is topped up at once with the stock's top card, face up (if the stock has any), even when cards are left in it.",
+          "type": "boolean"
+        },
         "refill_when_empty": {
           "description": "Refill emptied piles only while every pile of the named group is empty (Elevens Too: rows are refilled only when the reserves are empty).",
           "type": [
@@ -4250,6 +4254,14 @@
             "string",
             "null"
           ]
+        },
+        "reshuffle_at_counter": {
+          "description": "For a multi-pile target: when counter 0 of [`Rules::aux`] (required) has reached this value, the next deal first uses up one of the `redeals`: every target pile is gathered back into the stock, face down, and the stock is shuffled. Then it deals as usual. Once the redeals are gone no deal is possible at that point. The aux updates are expected to count deals, and to reset the counter on that deal.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int16"
         },
         "skip_built_from": {
           "description": "A deal passes over every target pile that is a whole built run from this rank (1 = ace) down to its last card, face up (Churchill: finished king piles). Nothing deals when every pile is passed over.",
