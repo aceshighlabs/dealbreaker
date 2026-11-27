@@ -339,6 +339,11 @@ pub(crate) struct Group {
     pub staged_empty: Option<(u16, u16)>,
     pub even_segments: Option<u8>,
     pub refill_when_stock_at_most: Option<u16>,
+    /// Precomputed fast-path flag: `movable()` can skip all rare move-gating checks.
+    pub simple_movable: bool,
+    /// Precomputed fast-path flag: `gen_actions_with_empty` can bypass `can_place_impl` once
+    /// `fit_mask`, `accepts_from`, and supermove limits are verified.
+    pub simple_accept: bool,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -768,6 +773,8 @@ impl Group {
             staged_empty: None,
             even_segments: None,
             refill_when_stock_at_most: None,
+            simple_movable: false,
+            simple_accept: false,
         }
     }
 }

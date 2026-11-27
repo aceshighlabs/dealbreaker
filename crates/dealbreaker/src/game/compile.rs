@@ -1110,6 +1110,8 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             even_segments: g.even_segments,
             refill_when_stock_at_most: g.refill_when_stock_at_most,
             pair_flush,
+            simple_movable: false,
+            simple_accept: false,
         };
         grp.symmetric = g.layout.is_none()
             && g.piles.is_empty()
@@ -2796,6 +2798,74 @@ impl Game {
                     .collect()
             })
             .collect();
+        let any_swap = self
+            .groups
+            .iter()
+            .any(|g| g.swap_bases.is_some() || g.swap_on_waste_match.is_some());
+        let game_simple_movable = self.choose_base.is_none() && self.hooks.is_none();
+        let game_simple_accept = self.hooks.is_none()
+            && self.jokers == 0
+            && self.aux.is_none()
+            && self.choose_base.is_none()
+            && self.rounds.is_none()
+            && !self.has_covers
+            && !any_swap;
+        for g in &mut self.groups {
+            g.simple_movable = game_simple_movable
+                && g.moves_when_group_cards_at_least.is_none()
+                && !g.move_face_down_top
+                && !g.moves_when_stock_empty
+                && g.moves_when_any_empty.is_none()
+                && g.move_from_frontier.is_none()
+                && g.moves_when_same_index_empty.is_none()
+                && g.moves_when_slice_empty.is_none()
+                && !g.freeze_when_built;
+            g.simple_accept = game_simple_accept
+                && g.kind != PileKind::Stock
+                && !g.accept_first_round_only
+                && g.accept_when_piles_full.is_none()
+                && g.min_accept_len.is_none()
+                && g.sum_limit.is_none()
+                && g.unrestricted_from == 0
+                && g.final_from_same_index.is_none()
+                && g.reach.is_none()
+                && !g.accept_only_when_empty
+                && g.first_round_bans.is_empty()
+                && g.empty_needs_group_empty.is_none()
+                && !g.run_must_fit_build
+                && !g.accept_whole_from_group
+                && !g.from_requires_left_empty
+                && !g.grid_bottom_open
+                && g.one_way_split.is_none()
+                && g.staging.is_none()
+                && !g.require_valid_base
+                && !g.accept_when_waste_empty
+                && !g.accept_when_stock_empty
+                && !g.no_build_single_while_stock
+                && g.replace_on_drop.is_none()
+                && g.push_off_to.is_empty()
+                && g.from_pile_map.is_none()
+                && g.from_pile_sets.is_none()
+                && g.tiered_set.is_none()
+                && !g.accept_on_face_down
+                && !g.accept_any_on_single
+                && g.repeat_rank.is_none()
+                && g.rank_sequence.is_empty()
+                && !g.lock_build_dir
+                && !g.lock_pile_dir
+                && g.requires_same_index_non_empty.is_none()
+                && g.requires_same_index_groups_non_empty.is_empty()
+                && g.accept_when_same_index_empty.is_none()
+                && g.empty_requires_same_index_non_empty.is_none()
+                && g.empty_match_suit_of.is_none()
+                && !g.requires_prev_non_empty
+                && g.staged_empty.is_none()
+                && g.even_segments.is_none()
+                && g.max_same_rank.is_none()
+                && !g.requires_rank_on_prev
+                && !g.match_longest_rank
+                && !g.match_depth_suit;
+        }
     }
 
     /// Compile rules with [`crate::hooks::Hooks`] for the parts data can't say.
@@ -2826,6 +2896,10 @@ impl Game {
         }
         g.hooks = Some(hooks);
         g.simple_settle = false;
+        for gr in &mut g.groups {
+            gr.simple_movable = false;
+            gr.simple_accept = false;
+        }
         // Re-validate: hooks may change what the opening position does.
         g.try_deal(0)?;
         Ok(g)

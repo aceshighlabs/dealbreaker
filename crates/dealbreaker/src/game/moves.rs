@@ -564,75 +564,81 @@ impl Game {
     pub(crate) fn movable(&self, s: &State, pile: u16) -> usize {
         let cards = &s.piles[pile as usize];
         let Some(&top) = cards.last() else { return 0 };
-        if s.base_rank.is_none()
-            && self
-                .choose_base
-                .as_ref()
-                .is_some_and(|cb| cb.lock_mask >> self.pile_group[pile as usize] & 1 != 0)
-        {
-            return 0;
-        }
         let grp = self.group_of(pile);
-        if let Some((ref_gi, min_cards)) = grp.moves_when_group_cards_at_least {
-            let total: usize = self.groups[ref_gi as usize]
-                .piles()
-                .map(|p| s.piles[p as usize].len())
-                .sum();
-            if total < min_cards as usize {
+        let g = self.rule(pile);
+        if grp.simple_movable {
+            if !top.is_face_up() {
                 return 0;
             }
-        }
-        if !top.is_face_up() {
-            return usize::from(grp.move_face_down_top && self.rule(pile).moves != MoveUnit::None);
-        }
-        if let Some(n) = self.hooks.as_ref().and_then(|h| h.movable(self, s, pile)) {
-            return n.min(cards.len());
-        }
-        if grp.moves_when_stock_empty
-            && self
-                .stock_pile
-                .is_some_and(|sp| !s.piles[sp as usize].is_empty())
-        {
-            return 0;
-        }
-        if let Some(ref_gi) = grp.moves_when_any_empty {
-            if !self.groups[ref_gi as usize]
-                .piles()
-                .any(|p| s.piles[p as usize].is_empty())
+        } else {
+            if s.base_rank.is_none()
+                && self
+                    .choose_base
+                    .as_ref()
+                    .is_some_and(|cb| cb.lock_mask >> self.pile_group[pile as usize] & 1 != 0)
             {
                 return 0;
             }
-        }
-        if let Some(fr) = grp.move_from_frontier {
-            let mut rest = grp.piles().filter(|&q| !s.piles[q as usize].is_empty());
-            let edge = match fr {
-                crate::rules::Frontier::Last => rest.next_back(),
-                crate::rules::Frontier::First => rest.next(),
-            };
-            if edge != Some(pile) {
+            if let Some((ref_gi, min_cards)) = grp.moves_when_group_cards_at_least {
+                let total: usize = self.groups[ref_gi as usize]
+                    .piles()
+                    .map(|p| s.piles[p as usize].len())
+                    .sum();
+                if total < min_cards as usize {
+                    return 0;
+                }
+            }
+            if !top.is_face_up() {
+                return usize::from(grp.move_face_down_top && g.moves != MoveUnit::None);
+            }
+            if let Some(n) = self.hooks.as_ref().and_then(|h| h.movable(self, s, pile)) {
+                return n.min(cards.len());
+            }
+            if grp.moves_when_stock_empty
+                && self
+                    .stock_pile
+                    .is_some_and(|sp| !s.piles[sp as usize].is_empty())
+            {
                 return 0;
             }
-        }
-        if let Some(ref_gi) = grp.moves_when_same_index_empty {
-            let ref_pile = self.groups[ref_gi as usize].start + (pile - grp.start);
-            if !s.piles[ref_pile as usize].is_empty() {
+            if let Some(ref_gi) = grp.moves_when_any_empty {
+                if !self.groups[ref_gi as usize]
+                    .piles()
+                    .any(|p| s.piles[p as usize].is_empty())
+                {
+                    return 0;
+                }
+            }
+            if let Some(fr) = grp.move_from_frontier {
+                let mut rest = grp.piles().filter(|&q| !s.piles[q as usize].is_empty());
+                let edge = match fr {
+                    crate::rules::Frontier::Last => rest.next_back(),
+                    crate::rules::Frontier::First => rest.next(),
+                };
+                if edge != Some(pile) {
+                    return 0;
+                }
+            }
+            if let Some(ref_gi) = grp.moves_when_same_index_empty {
+                let ref_pile = self.groups[ref_gi as usize].start + (pile - grp.start);
+                if !s.piles[ref_pile as usize].is_empty() {
+                    return 0;
+                }
+            }
+            if let Some(ref_gi) = grp.moves_when_slice_empty {
+                let rg = &self.groups[ref_gi as usize];
+                let k = rg.count / grp.count;
+                let lo = rg.start + (pile - grp.start) * k;
+                if (lo..lo + k).any(|p| !s.piles[p as usize].is_empty()) {
+                    return 0;
+                }
+            }
+            if grp.freeze_when_built
+                && cards.len() >= g.max_cards as usize
+                && cards.windows(2).all(|w| self.fits(&g.build, w[0], w[1]))
+            {
                 return 0;
             }
-        }
-        if let Some(ref_gi) = grp.moves_when_slice_empty {
-            let rg = &self.groups[ref_gi as usize];
-            let k = rg.count / grp.count;
-            let lo = rg.start + (pile - grp.start) * k;
-            if (lo..lo + k).any(|p| !s.piles[p as usize].is_empty()) {
-                return 0;
-            }
-        }
-        let g = self.rule(pile);
-        if grp.freeze_when_built
-            && cards.len() >= g.max_cards as usize
-            && cards.windows(2).all(|w| self.fits(&g.build, w[0], w[1]))
-        {
-            return 0;
         }
         let n = match g.moves {
             MoveUnit::None => 0,
@@ -2087,10 +2093,14 @@ impl Game {
         // O(npiles) so full single-card piles, dead gaps, and non-first empty symmetric piles
         // are never visited in the inner loop. Each entry is `(to, accept_mask, from_mask)`.
         let use_active = only.is_none() && no_hooks && self.movable_piles.len() >= 8;
-        let mut active_targets: Vec<(u16, u64, u64)> = Vec::new();
+        let mut active_stack = [(0u16, 0u64, 0u64); 64];
+        let mut active_len = 0usize;
+        let mut active_heap: Vec<(u16, u64, u64)> = Vec::new();
         let mut union_accept_mask = 0u64;
         if use_active {
-            active_targets.reserve((npiles as usize).min(32));
+            if npiles as usize > active_stack.len() {
+                active_heap.reserve(npiles as usize);
+            }
             for to in 0..npiles {
                 let tgi = self.pile_group[to as usize] as usize;
                 let tg = &self.groups[tgi];
@@ -2232,9 +2242,17 @@ impl Game {
                     m
                 };
                 union_accept_mask |= if swap_possible { u64::MAX } else { accept_mask };
-                active_targets.push((to, accept_mask, from_mask));
+                if active_len < active_stack.len() && active_heap.is_empty() {
+                    active_stack[active_len] = (to, accept_mask, from_mask);
+                    active_len += 1;
+                } else {
+                    if active_heap.is_empty() {
+                        active_heap.extend_from_slice(&active_stack[..active_len]);
+                    }
+                    active_heap.push((to, accept_mask, from_mask));
+                }
             }
-            if active_targets.is_empty() {
+            if active_len == 0 && active_heap.is_empty() {
                 if !self.removal.is_empty() {
                     self.gen_removals(s, only, out);
                 }
@@ -2249,6 +2267,11 @@ impl Game {
                 return;
             }
         }
+        let active_targets: &[(u16, u64, u64)] = if active_heap.is_empty() {
+            &active_stack[..active_len]
+        } else {
+            &active_heap
+        };
 
         let mut emit_from = |from: u16| {
             if !self.available(s, from) {
@@ -2447,17 +2470,75 @@ impl Game {
                         if mask >> src[src_len - n].face() & 1 == 0 {
                             if n == 1
                                 && tgi == fg as usize
-                                && tg.swap_bases.is_some()
                                 && from < to
+                                && match tg.swap_bases {
+                                    Some(SwapBases::BothSingle | SwapBases::Crossing) => {
+                                        src_len == 1 && dst.len() == 1
+                                    }
+                                    Some(SwapBases::EitherPile) => !dst_empty,
+                                    None => false,
+                                }
                                 && self.can_swap(s, from, to)
                             {
                                 out.push(Move::new(Action::Transfer { from, to, count: 1 }));
                             }
                             continue;
                         }
+                        if tg.simple_accept
+                            && (use_active
+                                || (if dst_empty {
+                                    tg.empty_accepts_from
+                                } else {
+                                    tg.accepts_from
+                                }) & (1u64 << fg)
+                                    != 0)
+                        {
+                            let supermove_ok = from_moves != MoveUnit::Supermove
+                                || n <= 1
+                                || (self.groups[fg as usize].supermove_complete_run
+                                    && n == self.nranks as usize)
+                                || n <= supermove_cap.unwrap();
+                            if supermove_ok {
+                                out.push(Move::new(Action::Transfer {
+                                    from,
+                                    to,
+                                    count: n as u16,
+                                }));
+                            }
+                            continue;
+                        }
+                    } else if tg.simple_accept
+                        && !tr.complete_runs
+                        && dst_empty
+                        && (tg.empty_accepts_from & (1u64 << fg) != 0)
+                    {
+                        if self.empty_accepts(to, src[src_len - n], s) {
+                            let supermove_ok = from_moves != MoveUnit::Supermove
+                                || n <= 1
+                                || (self.groups[fg as usize].supermove_complete_run
+                                    && n == self.nranks as usize)
+                                || n <= supermove_cap.unwrap();
+                            if supermove_ok {
+                                out.push(Move::new(Action::Transfer {
+                                    from,
+                                    to,
+                                    count: n as u16,
+                                }));
+                            }
+                        }
+                        continue;
                     }
                     // Swapping two piles is symmetric (`from <-> to`); emit each pair once.
-                    if n == 1 && from > to && tg.swap_bases.is_some() && self.can_swap(s, from, to)
+                    if n == 1
+                        && from > to
+                        && match tg.swap_bases {
+                            Some(SwapBases::BothSingle | SwapBases::Crossing) => {
+                                src_len == 1 && dst.len() == 1
+                            }
+                            Some(SwapBases::EitherPile) => !dst_empty,
+                            None => false,
+                        }
+                        && self.can_swap(s, from, to)
                     {
                         continue;
                     }
