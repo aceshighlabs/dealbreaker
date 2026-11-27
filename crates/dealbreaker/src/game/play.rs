@@ -2397,6 +2397,30 @@ impl Game {
                     }
                 }
             }
+            for g in self.groups.iter().filter(|g| g.tiered_set.is_some()) {
+                let to = self.groups[g.tiered_set.unwrap().to as usize].start;
+                for p in g.piles() {
+                    let up = s.piles[p as usize]
+                        .iter()
+                        .filter(|c| c.is_face_up())
+                        .count();
+                    if up >= super::TIERED_SET_LEN {
+                        self.push(
+                            s,
+                            j,
+                            Op::Shift {
+                                from: p,
+                                to,
+                                count: up as u16,
+                            },
+                        );
+                        if !next_emptied.contains(&p) {
+                            next_emptied.push(p);
+                        }
+                        changed = true;
+                    }
+                }
+            }
             for g in self.groups.iter().filter(|g| !g.pair_flush.is_empty()) {
                 for p in g.piles() {
                     let pile = &s.piles[p as usize];

@@ -332,6 +332,7 @@ pub(crate) struct Group {
     pub refill_self_on_leave: bool,
     pub staging: Option<CompiledStaging>,
     pub pair_flush: Vec<CompiledPairFlush>,
+    pub tiered_set: Option<CompiledTieredSet>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -403,6 +404,40 @@ impl CompiledStaging {
             .count();
         let sum: u16 = pile.iter().filter_map(|c| self.pips(c.rank())).sum();
         courts == self.pip_courts as usize && sum == self.pip_sum
+    }
+}
+
+/// Cards face up on a tiered-set pile make up the set.
+pub(crate) const TIERED_SET_LEN: usize = 4;
+
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct CompiledTieredSet {
+    pub to: u16,
+    pub bonus: u16,
+    pub joker_value: u16,
+}
+
+impl CompiledTieredSet {
+    fn value(&self, c: Card) -> u16 {
+        if c.is_joker() {
+            self.joker_value
+        } else {
+            u16::from(c.rank())
+        }
+    }
+
+    /// May `card` go onto a tiered-set pile holding `pile`?
+    pub(crate) fn accepts(&self, pile: &[Card], card: Card) -> bool {
+        let up: Vec<Card> = pile.iter().copied().filter(|c| c.is_face_up()).collect();
+        let Some(&base) = up.first() else {
+            return false;
+        };
+        match up.len() {
+            1 => self.value(card) + self.bonus >= self.value(base),
+            2 => self.value(card) + self.value(up[1]) >= self.value(base),
+            3 => card.is_joker() || (!base.is_joker() && card.suit() == base.suit()),
+            _ => false,
+        }
     }
 }
 
@@ -600,6 +635,7 @@ impl Group {
             || self.flush_at_len.is_some()
             || !self.pair_flush.is_empty()
             || self.staging.is_some()
+            || self.tiered_set.is_some()
     }
 
     /// Internal single-pile scratch group (used for redeal gathering).
@@ -717,6 +753,7 @@ impl Group {
             refill_self_on_leave: false,
             staging: None,
             pair_flush: Vec::new(),
+            tiered_set: None,
         }
     }
 }

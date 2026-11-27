@@ -1535,7 +1535,9 @@ impl Game {
             return (dst.is_empty() || tg.run_len.is_some())
                 && self.is_complete_run(src, n, want, &tr.build);
         }
-        let ok = if unrestricted
+        let ok = if let Some(ts) = &tg.tiered_set {
+            n == 1 && ts.accepts(dst, card)
+        } else if unrestricted
             || (tg.accept_on_face_down && dst.last().is_some_and(|c| !c.is_face_up()))
             || (tg.accept_any_on_single
                 && dst.len() == 1

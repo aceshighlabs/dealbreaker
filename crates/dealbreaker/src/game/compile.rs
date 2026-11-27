@@ -5,8 +5,8 @@ use crate::rules::*;
 
 use super::{
     err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledLeaveRefill,
-    CompiledPairFlush, CompiledSecondaryStock, CompiledStaging, Game, Group, PileRules, Redeal,
-    Removal, Rounds, RulesError, Stock, Win,
+    CompiledPairFlush, CompiledSecondaryStock, CompiledStaging, CompiledTieredSet, Game, Group,
+    PileRules, Redeal, Removal, Rounds, RulesError, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -417,6 +417,7 @@ fn compile_pile_rules(
             && g.flush_at_len.is_none()
             && g.pair_flush.is_empty()
             && g.staging.is_none()
+            && g.tiered_set.is_none()
             && !g.lock_build_dir
             && !g.lock_pile_dir
             && g.rank_sequence.is_empty()
@@ -510,6 +511,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.refill_self_on_leave
                 || gr.spill_when_hollow
                 || gr.staging.is_some()
+                || gr.tiered_set.is_some()
                 || gr.match_depth_suit
                 || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
                 || gr
@@ -776,6 +778,28 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                     .map(|n| find_group(rules, n))
                     .transpose()?,
             }),
+        };
+        let tiered_set = match &g.tiered_set {
+            None => None,
+            Some(t) => {
+                if g.build.as_ref().is_none_or(|b| b.by == BuildBy::None) {
+                    return err(format!(
+                        "{:?}: tiered_set needs a build rule other than none",
+                        g.name
+                    ));
+                }
+                if t.joker_value == 0 || t.joker_value > 13 {
+                    return err(format!(
+                        "{:?}: tiered_set joker_value must be 1..=13",
+                        g.name
+                    ));
+                }
+                Some(CompiledTieredSet {
+                    to: find_group(rules, &t.to)?,
+                    bonus: t.bonus,
+                    joker_value: t.joker_value,
+                })
+            }
         };
         let staging = match &g.staging {
             None => None,
@@ -1052,6 +1076,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             refill_group_on_leave,
             refill_self_on_leave: g.refill_self_on_leave,
             staging,
+            tiered_set,
             pair_flush,
         };
         grp.symmetric = g.layout.is_none()
@@ -1741,6 +1766,9 @@ fn mark_positional_sources(groups: &mut [Group], pile_rules: &[PileRules]) -> Ve
         }
         for pf in groups[i].pair_flush.clone() {
             mark(groups, pf.to as usize, true);
+        }
+        if let Some(t) = groups[i].tiered_set {
+            mark(groups, t.to as usize, true);
         }
         for p in groups[i].piles() {
             if let Some((r, _)) = pile_rules[p as usize].after_pile {

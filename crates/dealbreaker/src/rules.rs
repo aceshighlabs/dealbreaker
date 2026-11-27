@@ -898,6 +898,41 @@ pub struct GroupRules {
     /// suit. See [`PairFlush`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pair_flush: Vec<PairFlush>,
+    /// Piles built in tiers on their first face-up card, one card at a time, and cleared once
+    /// four cards are face up. See [`TieredSet`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tiered_set: Option<TieredSet>,
+}
+
+/// Part of [`GroupRules::tiered_set`]. A card is worth its rank (ace 1 to king 13), a joker
+/// `joker_value`. The first face-up card of a pile is its base, and what a card needs depends on
+/// how many cards are face up on the pile:
+///
+/// - one: its value plus `bonus` must reach the base's value;
+/// - two: its value plus the value of the second card must reach the base's value;
+/// - three: it must be of the base's suit, or a joker.
+///
+/// Nothing goes onto an empty pile. As soon as four cards are face up, those four move to `to`
+/// and the card below them (if any) is turned up by the usual flipping. The group needs a build
+/// rule other than `none` (`any` is the natural choice); the tiers replace its other tests.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct TieredSet {
+    pub to: String,
+    pub bonus: u16,
+    pub joker_value: u16,
+}
+
+impl TieredSet {
+    pub fn new(to: &str, bonus: u16, joker_value: u16) -> TieredSet {
+        TieredSet {
+            to: to.to_string(),
+            bonus,
+            joker_value,
+        }
+    }
 }
 
 /// Secondary stock rule for a single-pile source group that deals one card face up onto `to[0]`.
@@ -1509,6 +1544,7 @@ impl GroupRules {
             refill_self_on_leave: false,
             staging: None,
             pair_flush: Vec::new(),
+            tiered_set: None,
         }
     }
 
@@ -1865,6 +1901,11 @@ impl GroupRules {
 
     pub fn pair_flush(mut self, flush: PairFlush) -> Self {
         self.pair_flush.push(flush);
+        self
+    }
+
+    pub fn tiered_set(mut self, t: TieredSet) -> Self {
+        self.tiered_set = Some(t);
         self
     }
 

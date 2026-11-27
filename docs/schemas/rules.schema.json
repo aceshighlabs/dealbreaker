@@ -2575,6 +2575,17 @@
             }
           ]
         },
+        "tiered_set": {
+          "description": "Piles built in tiers on their first face-up card, one card at a time, and cleared once four cards are face up. See [`TieredSet`].",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TieredSet"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "unique_ranks": {
           "description": "No two non-empty piles in this group may share the same rank on their bottom card (Elevens' reserves).",
           "type": "boolean"
@@ -4482,6 +4493,31 @@
           ]
         }
       ]
+    },
+    "TieredSet": {
+      "description": "Part of [`GroupRules::tiered_set`]. A card is worth its rank (ace 1 to king 13), a joker `joker_value`. The first face-up card of a pile is its base, and what a card needs depends on how many cards are face up on the pile:\n\n- one: its value plus `bonus` must reach the base's value; - two: its value plus the value of the second card must reach the base's value; - three: it must be of the base's suit, or a joker.\n\nNothing goes onto an empty pile. As soon as four cards are face up, those four move to `to` and the card below them (if any) is turned up by the usual flipping. The group needs a build rule other than `none` (`any` is the natural choice); the tiers replace its other tests.",
+      "type": "object",
+      "required": [
+        "bonus",
+        "joker_value",
+        "to"
+      ],
+      "properties": {
+        "bonus": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "joker_value": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     },
     "WinRule": {
       "description": "When the game is won.",

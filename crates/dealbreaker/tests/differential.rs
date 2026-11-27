@@ -6627,3 +6627,52 @@ fn bottom_redeal_recycles_waste_bottom() {
     }
     assert!(seen, "no redeal reached");
 }
+
+/// Rows built in tiers on their first face-up card and cleared four cards at a time, with a
+/// joker in the pack, hands refilled from the stock only once all are empty, and a holding pile.
+#[test]
+fn tiered_set_rows() {
+    let mut r = Rules::new(
+        "mini tiered set",
+        Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]).with_jokers(1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("discard", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Down)
+                .empty(EmptyRule::None)
+                .max_accept(0),
+            GroupRules::new("hand", PileKind::Cell, 2)
+                .moves(MoveUnit::Top)
+                .max_accept(0)
+                .refill_from(&["stock"]),
+            GroupRules::new("hold", PileKind::Cell, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Top)
+                .max_accept(1)
+                .max_cards(1)
+                .accepts_from(&["hand"]),
+            GroupRules::new("tableau", PileKind::Tableau, 1)
+                .build(BuildBy::Any, Dir::Any)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::None)
+                .max_accept(1)
+                .accepts_from(&["hand", "hold"])
+                .tiered_set(TieredSet::new("discard", 2, 3)),
+        ],
+        vec![
+            DealStep::to("tableau").each(1).down().ranks(&[4]),
+            DealStep::to("tableau").each(1).ranks(&[4]),
+            DealStep::to("hand").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.groups[2].refill_when_empty = Some("hand".into());
+    r.win = WinRule::Empty(vec!["tableau".into()]);
+    {
+        let g = Game::new(r.clone()).unwrap();
+        let s = g.deal(1);
+        println!("DBG {}\n{:?}", g.render(&s), g.legal_moves(&s));
+    }
+    check(r, 0..40);
+}
