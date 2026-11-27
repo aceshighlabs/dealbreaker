@@ -5,8 +5,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use dealbreaker::{
-    hint, maximize, microsoft_deal, presets, solve, Card, Game, HintOptions, Outcome, Rules,
-    SearchHints, SolveOptions, State, StateData, Step, Strategy,
+    finalize_batch, grade, hint, maximize, microsoft_deal, presets, solve, Card, DealGrade,
+    DifficultyCutoffs, Game, GradeOptions, HintOptions, Outcome, Rules, SearchHints, SolveOptions,
+    State, StateData, Step, Strategy,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -23,6 +24,7 @@ USAGE:
     dealbreaker hint  <GAME> [DEAL] [SEARCH] [--samples N] [--json]
     dealbreaker replay <GAME> [DEAL] --steps FILE [--legal] [--json]
     dealbreaker best  <GAME> [DEAL] [SEARCH] [--json]
+    dealbreaker grade <GAME> [DEAL | --seeds A..B [--microsoft]] [--playouts N] [--cutoffs E,M] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker bench <GAME> --seeds A..B [--microsoft] [--best] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker serve <GAME> [--search JSON]
     dealbreaker --version
@@ -76,6 +78,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--seeds",
     "--jobs",
     "--samples",
+    "--playouts",
+    "--cutoffs",
     "--search",
     "--steps",
 ];
@@ -532,6 +536,191 @@ fn run(argv: &[String]) -> Result<(), String> {
                     },
                     r.states
                 );
+            }
+        }
+        "grade" => {
+            a.check_allowed(
+                "grade",
+                &[
+                    "--seed",
+                    "--ms",
+                    "--state",
+                    "--seeds",
+                    "--microsoft",
+                    "--playouts",
+                    "--cutoffs",
+                    "--jobs",
+                    "--max-states",
+                    "--timeout-ms",
+                    "--strategy",
+                    "--no-autoplay",
+                    "--no-shorten",
+                    "--search",
+                    "--json",
+                    "--verbose",
+                ],
+            )?;
+            let spec = game_arg()?;
+            if spec == "-" && a.get("--state") == Some("-") {
+                return Err("cannot read both game rules and --state from stdin".into());
+            }
+            let g = load_game(spec, &a)?;
+            let mut solve_o = search_opts(&a)?;
+            if !a.has("--no-shorten") {
+                solve_o.shorten = false;
+            }
+            let mut go = GradeOptions::default().solve(solve_o);
+            if let Some(n) = a.num::<u32>("--playouts")? {
+                go.playouts = n;
+            }
+            if let Some(raw_cut) = a.get("--cutoffs") {
+                let (e, m) = raw_cut
+                    .split_once(',')
+                    .and_then(|(a, b)| {
+                        Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
+                    })
+                    .ok_or_else(|| {
+                        format!("--cutoffs wants E,M (e.g. 0.35,0.65), got {raw_cut}")
+                    })?;
+                go.cutoffs = Some(DifficultyCutoffs::new(e, m));
+            }
+
+            if let Some(range) = a.get("--seeds") {
+                let (lo, hi) = parse_seed_range(range)?;
+                let jobs = a.num::<usize>("--jobs")?;
+                let ms = a.has("--microsoft");
+                let t = Instant::now();
+                let run_one = |seed: u64| -> Result<(u64, DealGrade), String> {
+                    let s = if ms {
+                        g.deal_ordered(&microsoft_deal(seed as u32))
+                            .map_err(|e| e.to_string())?
+                    } else {
+                        g.deal(seed)
+                    };
+                    let mut per = go.clone();
+                    per.seed = seed;
+                    Ok((seed, grade(&g, &s, &per)))
+                };
+                let raw: Vec<Result<(u64, DealGrade), String>> = run_bench(lo..=hi, jobs, run_one)?;
+                let mut seeds = Vec::with_capacity(raw.len());
+                let mut raw_grades = Vec::with_capacity(raw.len());
+                for item in raw {
+                    let (seed, gr) = item?;
+                    seeds.push(seed);
+                    raw_grades.push(gr);
+                }
+                let batch = finalize_batch(raw_grades);
+                let secs = t.elapsed().as_secs_f64();
+                if a.has("--json") {
+                    let deals_json: Vec<serde_json::Value> = seeds
+                        .iter()
+                        .zip(&batch.deals)
+                        .map(|(&seed, gr)| {
+                            let mut v = serde_json::to_value(gr).unwrap();
+                            if let Some(obj) = v.as_object_mut() {
+                                obj.insert("seed".into(), serde_json::json!(seed));
+                            }
+                            v
+                        })
+                        .collect();
+                    let out = serde_json::json!({
+                        "game": g.name(),
+                        "seconds": secs,
+                        "summary": batch.summary,
+                        "deals": deals_json,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                } else {
+                    if a.has("--verbose") {
+                        for (&seed, gr) in seeds.iter().zip(&batch.deals) {
+                            match gr {
+                                DealGrade::Solvable {
+                                    difficulty,
+                                    metrics,
+                                } => {
+                                    let wr = metrics
+                                        .playout_win_rate
+                                        .map(|r| format!(", playout {:.0}%", r * 100.0))
+                                        .unwrap_or_default();
+                                    println!(
+                                        "{seed}: {difficulty} (score {:.2}{wr}, {} states, {} steps)",
+                                        metrics.score, metrics.states, metrics.steps
+                                    );
+                                }
+                                DealGrade::Unsolvable { states } => {
+                                    println!("{seed}: unsolvable ({states} states)");
+                                }
+                                DealGrade::Unknown { states } => {
+                                    println!("{seed}: unknown ({states} states)");
+                                }
+                                _ => {
+                                    println!("{seed}: {}", gr.label());
+                                }
+                            }
+                        }
+                    }
+                    let sm = &batch.summary;
+                    let gd = sm.game_difficulty.map(|d| d.label()).unwrap_or("unknown");
+                    let wr_str = sm
+                        .overall_win_rate
+                        .map(|r| format!(", est win {:.0}%", r * 100.0))
+                        .unwrap_or_default();
+                    let cut_str = sm
+                        .cutoffs
+                        .map(|c| format!(", cutoffs {:.2}/{:.2}", c.easy_max, c.medium_max))
+                        .unwrap_or_default();
+                    println!(
+                        "{}: game={gd} (score {:.2}{wr_str}) | {} deals: {} solved ({} easy, {} medium, {} hard), {} unsolvable, {} unknown | median {} states{cut_str} ({secs:.2}s)",
+                        g.name(),
+                        sm.game_score,
+                        sm.deals,
+                        sm.solved,
+                        sm.easy,
+                        sm.medium,
+                        sm.hard,
+                        sm.unsolvable,
+                        sm.unknown,
+                        sm.median_states,
+                    );
+                }
+            } else {
+                let s = load_deal(&g, &a)?;
+                let t = Instant::now();
+                let res = grade(&g, &s, &go);
+                let secs = t.elapsed().as_secs_f64();
+                if a.has("--json") {
+                    let mut v = serde_json::to_value(&res).unwrap();
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.insert("game".into(), serde_json::json!(g.name()));
+                        obj.insert("seconds".into(), serde_json::json!(secs));
+                    }
+                    println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                } else {
+                    match &res {
+                        DealGrade::Solvable {
+                            difficulty,
+                            metrics,
+                        } => {
+                            let wr = metrics
+                                .playout_win_rate
+                                .map(|r| format!(", playout {:.0}%", r * 100.0))
+                                .unwrap_or_default();
+                            println!(
+                                "{difficulty} (score {:.2}{wr}, {} states, {} steps, {secs:.3}s)",
+                                metrics.score, metrics.states, metrics.steps
+                            );
+                        }
+                        DealGrade::Unsolvable { states } => {
+                            println!("unsolvable ({states} states, {secs:.3}s)");
+                        }
+                        DealGrade::Unknown { states } => {
+                            println!("unknown ({states} states, {secs:.3}s)");
+                        }
+                        _ => {
+                            println!("{} ({secs:.3}s)", res.label());
+                        }
+                    }
+                }
             }
         }
         "bench" if a.has("--best") => {

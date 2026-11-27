@@ -34,6 +34,7 @@
 
 pub mod card;
 pub mod game;
+pub mod grade;
 pub mod hint;
 pub mod hooks;
 pub mod io;
@@ -47,6 +48,10 @@ pub mod solver;
 
 pub use card::{Card, Color, Suit};
 pub use game::{Action, Game, IllegalMove, IllegalStep, Move, PileRef, RulesError, State, Step};
+pub use grade::{
+    finalize_batch, grade, grade_batch, grade_batch_with_cancel, grade_with_cancel, BatchGrade,
+    DealGrade, DealMetrics, Difficulty, DifficultyCutoffs, GameDifficultySummary, GradeOptions,
+};
 pub use hint::{hint, hint_with_cancel, Hint, HintOptions};
 pub use hooks::Hooks;
 pub use io::{microsoft_deal, StateData, StateError};

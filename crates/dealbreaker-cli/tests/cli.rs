@@ -180,6 +180,54 @@ fn binary_json_subcommands_and_error_exit_codes() {
     let bench_val: serde_json::Value = serde_json::from_slice(&bench_out.stdout).unwrap();
     assert_eq!(bench_val["solved"], 2);
 
+    // grade single unsolvable deal has no difficulty field.
+    let grade_unsolv = Command::new(bin)
+        .args([
+            "grade",
+            "freecell",
+            "--ms",
+            "11982",
+            "--max-states",
+            "500000",
+            "--playouts",
+            "4",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(grade_unsolv.status.success(), "{grade_unsolv:?}");
+    let gu_val: serde_json::Value = serde_json::from_slice(&grade_unsolv.stdout).unwrap();
+    assert_eq!(gu_val["status"], "unsolvable");
+    assert!(gu_val.get("difficulty").is_none(), "{gu_val}");
+
+    // grade batch --seeds outputs summary and per-deal grades.
+    let grade_batch_out = Command::new(bin)
+        .args([
+            "grade",
+            "golf",
+            "--seeds",
+            "1..6",
+            "--max-states",
+            "100000",
+            "--playouts",
+            "8",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(grade_batch_out.status.success(), "{grade_batch_out:?}");
+    let gb_val: serde_json::Value = serde_json::from_slice(&grade_batch_out.stdout).unwrap();
+    assert_eq!(gb_val["summary"]["deals"], 6);
+    assert_eq!(gb_val["deals"].as_array().unwrap().len(), 6);
+    for d in gb_val["deals"].as_array().unwrap() {
+        if d["status"] == "unsolvable" || d["status"] == "unknown" {
+            assert!(d.get("difficulty").is_none(), "{d}");
+        } else {
+            assert_eq!(d["status"], "solvable");
+            assert!(d["difficulty"].is_string(), "{d}");
+        }
+    }
+
     // Unknown game exits with code 2.
     let bad_game = Command::new(bin)
         .args(["solve", "no-such-game"])

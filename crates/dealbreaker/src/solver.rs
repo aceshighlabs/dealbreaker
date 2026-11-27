@@ -579,6 +579,8 @@ struct Ctx<'g, 'c> {
     fast: bool,
     /// Eagerly autoplay any non-competing foundation play without waiting for dependents (unsound).
     eager_autoplay: bool,
+    /// When true, heuristic terms ignore face-down cards (used by non-peeking playouts).
+    visible_only: bool,
 }
 
 #[derive(Copy, Clone)]
@@ -718,6 +720,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             search,
             fast: false,
             eager_autoplay: false,
+            visible_only: false,
         }
     }
 
@@ -1639,9 +1642,14 @@ impl<'g, 'c> Ctx<'g, 'c> {
             // A card resting on a card that its foundation needs sooner is in the way.
             if let Some(need) = &need {
                 let mut soonest = u8::MAX;
+                let cards = if self.visible_only {
+                    &pile[down..]
+                } else {
+                    pile.as_slice()
+                };
                 if ph.is_dump {
                     let mut prev_n = u8::MAX;
-                    for c in pile {
+                    for c in cards {
                         let n = need[c.face() as usize];
                         if n > soonest {
                             h += wt.blocker_weight + (n - soonest) as u32;
@@ -1653,7 +1661,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         prev_n = n;
                     }
                 } else {
-                    for c in pile {
+                    for c in cards {
                         let n = need[c.face() as usize];
                         if n > soonest {
                             h += wt.blocker_weight;
@@ -2582,6 +2590,112 @@ impl std::hash::Hasher for PassThrough {
     fn write_u128(&mut self, v: u128) {
         self.0 = (v as u64) ^ ((v >> 64) as u64);
     }
+}
+
+/// Run `count` fast, bounded noisy best-first playouts from `start` without peeking at
+/// face-down cards. Each playout models a human player with modest tactical lookahead (a
+/// small state budget) and slight move-ordering variation. Returns how many playouts won.
+pub(crate) fn run_playouts(
+    game: &Game,
+    start: &State,
+    count: u32,
+    seed: u64,
+    cancel: Option<&AtomicBool>,
+) -> u32 {
+    if count == 0 {
+        return 0;
+    }
+    const PLAYOUT_BUDGET: u64 = 400;
+    let opts = SolveOptions {
+        autoplay: true,
+        shorten: false,
+        ..SolveOptions::default()
+    };
+    let stop = Stop::new(&opts, cancel);
+    let mut ctx = Ctx::new(game, &opts, stop);
+    ctx.fast = true;
+    ctx.eager_autoplay = true;
+    ctx.visible_only = true;
+    ctx.use_prefix = false;
+    let mut rng = crate::rng::Rng::new(seed);
+    let mut wins = 0u32;
+    let random_future = game.rules().redeal.as_ref().is_some_and(|r| {
+        matches!(
+            r.how,
+            crate::rules::RedealHow::Shuffle { .. }
+                | crate::rules::RedealHow::ShuffleTopUp { .. }
+                | crate::rules::RedealHow::ShuffleRedeal
+                | crate::rules::RedealHow::ShuffleFill { .. }
+                | crate::rules::RedealHow::GridShuffle
+                | crate::rules::RedealHow::GridShuffleRandomGaps
+                | crate::rules::RedealHow::GridShuffleEndGaps
+        )
+    }) || game.rules().stock.as_ref().is_some_and(|st| {
+        st.redeal_shuffle || st.fill_empty_or_reshuffle || st.reshuffle_at_counter.is_some()
+    });
+
+    let mut nodes: Vec<Box<[u8]>> = Vec::with_capacity(PLAYOUT_BUDGET as usize);
+    let mut heap: BinaryHeap<Reverse<(u32, u32)>> =
+        BinaryHeap::with_capacity(PLAYOUT_BUDGET as usize);
+    let mut work = start.clone();
+
+    for _ in 0..count {
+        if stop.is_stopped_now() {
+            break;
+        }
+        let mut s = start.clone();
+        if random_future {
+            s.seed = rng.next_u64();
+        }
+        if game.is_won(&s) {
+            wins += 1;
+            continue;
+        }
+        ctx.seen.clear();
+        ctx.journal.clear();
+        ctx.forget_all();
+        nodes.clear();
+        heap.clear();
+
+        let root = ctx.hash(&s);
+        ctx.seen.insert(root);
+        nodes.push(encode(&s));
+        heap.push(Reverse((0, 0)));
+
+        let mut expanded = 0u64;
+        let mut won_this = false;
+        while let Some(Reverse((_, id))) = heap.pop() {
+            if expanded >= PLAYOUT_BUDGET || stop.is_stopped_now() {
+                break;
+            }
+            expanded += 1;
+            decode_into(&nodes[id as usize], &mut work);
+            ctx.forget_all();
+            ctx.visit_children(&mut work, |c, st, _mv, need| {
+                if c.g.is_won(st) {
+                    won_this = true;
+                    return true;
+                }
+                let h_hash = c.hash(st);
+                if !c.seen.insert(h_hash) {
+                    return false;
+                }
+                let h = c.heuristic_with_need(st, need);
+                let jitter = (rng.next_u64() & 3) as u32;
+                let nid = nodes.len() as u32;
+                nodes.push(encode(st));
+                heap.push(Reverse((h.saturating_add(jitter), nid)));
+                false
+            });
+            if won_this {
+                break;
+            }
+        }
+        if won_this {
+            wins += 1;
+        }
+    }
+    wins
 }
 
 #[cfg(test)]
