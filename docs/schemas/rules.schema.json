@@ -639,6 +639,36 @@
       },
       "additionalProperties": false
     },
+    "BonusRedeals": {
+      "description": "Extra redeals earned dynamically from card counts in paired piles across `groups`.\n\nEach group in `groups` must have the same even pile count `n`. For each index `i`, the pile counts across `groups` are summed, and consecutive sums `(a, b)` are paired: if `a + b >= 2 * threshold`, add 2 extra redeals; else if `a >= threshold || b >= threshold`, add 1. The total redeals (`stock.redeals + bonus`) is capped at `max_redeals` if set.",
+      "type": "object",
+      "required": [
+        "groups",
+        "threshold"
+      ],
+      "properties": {
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_redeals": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "threshold": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        }
+      },
+      "additionalProperties": false
+    },
     "Build": {
       "description": "How cards are built on one another.",
       "type": "object",
@@ -4114,6 +4144,17 @@
             "null"
           ]
         },
+        "bonus_redeals": {
+          "description": "Extra redeals earned dynamically from card counts in paired piles across groups.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/BonusRedeals"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "bookend": {
           "description": "For a multi-pile target: bracket each deal with this group's first and last piles. A deal puts one card on the first pile, then one on each pile of `to`, then one on the last pile (cards permitting), except in the final round (after every redeal has been used), which deals to `to` alone. On redeal this group's piles are gathered (each from its top, in pile order) after the target's.",
           "type": [
@@ -4430,6 +4471,10 @@
         },
         "unlimited_redeals": {
           "description": "The waste may be turned back any number of times (overrides `redeals`).",
+          "type": "boolean"
+        },
+        "wrap_mid_deal": {
+          "description": "For a waste target: every deal moves `count` (or `count_per_round`) cards to the waste, turning the waste face down onto the stock whenever the stock runs out mid-deal and counting at most one redeal per deal. Dealing is legal while the stock holds at least that many cards or a redeal remains.",
           "type": "boolean"
         }
       },

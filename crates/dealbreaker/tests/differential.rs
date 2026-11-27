@@ -6769,3 +6769,51 @@ fn target_card_collapse() {
     };
     check(r, 0..40);
 }
+
+#[test]
+fn wrap_mid_deal_and_bonus_redeals() {
+    // 2-copy 1-suit mini-game with up (4->1->2) and down (3->2->1) paired rows, variable deal
+    // counts that wrap mid-deal through the waste, and dynamic bonus redeals from row pairs.
+    let mut up = GroupRules::new("up", PileKind::Tableau, 2)
+        .build(BuildBy::Suit, Dir::Up)
+        .empty(EmptyRule::Rank(4))
+        .moves(MoveUnit::Run)
+        .min_cards(1)
+        .max_cards(3);
+    up.build.as_mut().unwrap().wrap = true;
+    up.suit = Some(Suit::Clubs);
+    let mut down = GroupRules::new("down", PileKind::Tableau, 2)
+        .build(BuildBy::Suit, Dir::Down)
+        .empty(EmptyRule::Rank(3))
+        .moves(MoveUnit::Run)
+        .min_cards(1)
+        .max_cards(3);
+    down.build.as_mut().unwrap().wrap = true;
+    down.suit = Some(Suit::Clubs);
+    let mut r = Rules::new(
+        "mini wrap mid deal",
+        small(1..=4, &[Suit::Clubs], 2),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None)
+                .max_accept(0),
+            up,
+            down,
+        ],
+        vec![
+            DealStep::to("down").ranks(&[3]).each(1),
+            DealStep::to("waste").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste")
+        .wrap_mid_deal()
+        .bonus_redeals(BonusRedeals::new(&["up", "down"], 4).max_redeals(3));
+    st.redeals = 1;
+    st.count_per_round = vec![2, 3, 2, 1];
+    r.stock = Some(st);
+    r.win = WinRule::Empty(vec!["stock".into(), "waste".into()]);
+    check(r, 0..40);
+}

@@ -1059,6 +1059,43 @@ impl Game {
             self.settle(s, j);
             return true;
         }
+        if st.wrap_mid_deal {
+            let waste = self.groups[st.target as usize].start;
+            let ncards = st.deal_count(s.redeals_used) as usize;
+            let mut dealt = 0usize;
+            let mut counted_redeal = false;
+            while dealt < ncards {
+                let avail = s.piles[st.pile as usize].len();
+                let take = avail.min(ncards - dealt);
+                if take > 0 {
+                    self.deal_from_stock(s, j, st.pile, waste, take as u16);
+                    dealt += take;
+                }
+                if dealt < ncards && !s.piles[waste as usize].is_empty() {
+                    let wlen = s.piles[waste as usize].len() as u16;
+                    self.push(
+                        s,
+                        j,
+                        Op::Turn {
+                            from: waste,
+                            to: st.pile,
+                            count: wlen,
+                            up: false,
+                        },
+                    );
+                    if !counted_redeal {
+                        if self.needs_redeal_count(s, st) {
+                            self.push(s, j, Op::Redeal);
+                        }
+                        counted_redeal = true;
+                    }
+                } else if take == 0 {
+                    break;
+                }
+            }
+            self.settle(s, j);
+            return true;
+        }
         if st.fill_empty_or_reshuffle {
             let gaps: Vec<u16> = st
                 .targets

@@ -475,6 +475,8 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             || sr.fill_empty_or_reshuffle
             || sr.reshuffle_at_counter.is_some()
             || sr.fan_rows.is_some()
+            || sr.wrap_mid_deal
+            || sr.bonus_redeals.is_some()
             || sr.bookend.is_some()
     });
     // With a tableau redeal, which cards are still out decides how the rest are regathered and
@@ -1612,6 +1614,49 @@ fn compile_stock(
                     Some(gi)
                 }
             };
+            if sr.wrap_mid_deal && tk != PileKind::Waste {
+                return err("stock wrap_mid_deal requires a waste target");
+            }
+            let bonus_redeals = match &sr.bonus_redeals {
+                None => None,
+                Some(br) => {
+                    if br.groups.is_empty() {
+                        return err("stock bonus_redeals needs at least one group");
+                    }
+                    if br.threshold == 0 {
+                        return err("stock bonus_redeals threshold must be at least 1");
+                    }
+                    let mut gs = Vec::with_capacity(br.groups.len());
+                    let mut count = None;
+                    for name in &br.groups {
+                        let gi = find_group(rules, name)?;
+                        let c = groups[gi as usize].count;
+                        if c == 0 || c % 2 != 0 {
+                            return err(format!(
+                                "stock bonus_redeals group {name:?} must have an even non-zero pile count"
+                            ));
+                        }
+                        if let Some(prev) = count {
+                            if c != prev {
+                                return err(
+                                    "stock bonus_redeals groups must have the same pile count",
+                                );
+                            }
+                        } else {
+                            count = Some(c);
+                        }
+                        groups[gi as usize].symmetric = false;
+                        groups[gi as usize].symmetric_when_no_stock = false;
+                        groups[gi as usize].symmetric_when_no_redeal = false;
+                        gs.push(gi);
+                    }
+                    Some(super::CompiledBonusRedeals {
+                        groups: gs,
+                        threshold: br.threshold,
+                        max_redeals: br.max_redeals,
+                    })
+                }
+            };
             let s = Stock {
                 pile: groups[sg].start,
                 target,
@@ -1671,6 +1716,8 @@ fn compile_stock(
                 fill_empty_or_reshuffle: sr.fill_empty_or_reshuffle,
                 reshuffle_at_counter: sr.reshuffle_at_counter,
                 fan_rows,
+                wrap_mid_deal: sr.wrap_mid_deal,
+                bonus_redeals,
                 redeal_bottom_count_from,
                 deal_after_play_to: match &sr.deal_after_play_to {
                     None => None,
@@ -2093,6 +2140,8 @@ fn can_compress_talon(
                 && s.sweep_group_on_waste.is_none()
                 && s.redeal_bottom_count_from.is_none()
                 && s.fan_rows.is_none()
+                && !s.wrap_mid_deal
+                && s.bonus_redeals.is_none()
                 && !groups.iter().any(|g| {
                     g.swap_on_waste_match.is_some()
                         || g.depends_on_stock_empty()
@@ -2605,6 +2654,10 @@ impl Game {
                         || st.sweep_to_discard_round1 == Some(gi as u16)
                         || st.sweep_group_on_waste == Some(gi as u16)
                         || st.fan_rows == Some(gi as u16)
+                        || st
+                            .bonus_redeals
+                            .as_ref()
+                            .is_some_and(|br| br.groups.contains(&(gi as u16)))
                 })
                 || gr.piles().any(|p| !self.covered_by[p as usize].is_empty())
             {

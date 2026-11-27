@@ -2773,6 +2773,37 @@ impl Game {
         }
     }
 
+    /// Total redeals allowed for `st` in position `s`, including any dynamic `bonus_redeals`.
+    pub(crate) fn effective_redeals(&self, s: &State, st: &super::Stock) -> u32 {
+        let Some(br) = &st.bonus_redeals else {
+            return st.redeals;
+        };
+        let n = self.groups[br.groups[0] as usize].count;
+        let thr = br.threshold as usize;
+        let mut bonus = 0u32;
+        let mut i = 0u16;
+        while i + 1 < n {
+            let l1: usize = br
+                .groups
+                .iter()
+                .map(|&gi| s.piles[(self.groups[gi as usize].start + i) as usize].len())
+                .sum();
+            let l2: usize = br
+                .groups
+                .iter()
+                .map(|&gi| s.piles[(self.groups[gi as usize].start + i + 1) as usize].len())
+                .sum();
+            if l1 + l2 >= 2 * thr {
+                bonus += 2;
+            } else if l1 >= thr || l2 >= thr {
+                bonus += 1;
+            }
+            i += 2;
+        }
+        let total = st.redeals.saturating_add(bonus);
+        br.max_redeals.map_or(total, |cap| total.min(cap))
+    }
+
     /// Can the stock deal (or the waste be turned back) now?
     pub fn can_deal(&self, s: &State) -> bool {
         if s.base_rank.is_none()
@@ -2897,6 +2928,15 @@ impl Game {
             let any_cards = st.targets.iter().any(|&p| !s.piles[p as usize].is_empty());
             return (stock_has && any_empty)
                 || (s.redeals_used < st.redeals && (stock_has || any_cards));
+        }
+        if st.wrap_mid_deal {
+            let stock_len = s.piles[st.pile as usize].len();
+            let waste_len = s.piles[self.groups[st.target as usize].start as usize].len();
+            if stock_len == 0 && waste_len == 0 {
+                return false;
+            }
+            let ncards = st.deal_count(s.redeals_used) as usize;
+            return stock_len >= ncards || s.redeals_used < self.effective_redeals(s, st);
         }
         if !s.piles[st.pile as usize].is_empty() {
             if st.redeal_gather_only {

@@ -819,6 +819,15 @@ pub(crate) struct Stock {
     pub reshuffle_at_counter: Option<i16>,
     /// Fan deal: the group of piles whose cards the target group fans out.
     pub fan_rows: Option<u16>,
+    pub wrap_mid_deal: bool,
+    pub bonus_redeals: Option<CompiledBonusRedeals>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompiledBonusRedeals {
+    pub groups: Vec<u16>,
+    pub threshold: u16,
+    pub max_redeals: Option<u32>,
 }
 
 impl Stock {
@@ -867,6 +876,8 @@ impl Stock {
             || self.fill_empty_or_reshuffle
             || self.reshuffle_at_counter.is_some()
             || self.fan_rows.is_some()
+            || self.wrap_mid_deal
+            || self.bonus_redeals.is_some()
     }
 }
 

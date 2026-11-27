@@ -2460,6 +2460,47 @@ pub struct StockRules {
     /// the named group and the fan are not symmetric.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fan_rows: Option<String>,
+    /// For a waste target: every deal moves `count` (or `count_per_round`) cards to the waste,
+    /// turning the waste face down onto the stock whenever the stock runs out mid-deal and
+    /// counting at most one redeal per deal. Dealing is legal while the stock holds at least that
+    /// many cards or a redeal remains.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wrap_mid_deal: bool,
+    /// Extra redeals earned dynamically from card counts in paired piles across groups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bonus_redeals: Option<BonusRedeals>,
+}
+
+/// Extra redeals earned dynamically from card counts in paired piles across `groups`.
+///
+/// Each group in `groups` must have the same even pile count `n`. For each index `i`, the pile
+/// counts across `groups` are summed, and consecutive sums `(a, b)` are paired: if
+/// `a + b >= 2 * threshold`, add 2 extra redeals; else if `a >= threshold || b >= threshold`, add
+/// 1. The total redeals (`stock.redeals + bonus`) is capped at `max_redeals` if set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct BonusRedeals {
+    pub groups: Vec<String>,
+    pub threshold: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_redeals: Option<u32>,
+}
+
+impl BonusRedeals {
+    pub fn new(groups: &[&str], threshold: u16) -> BonusRedeals {
+        BonusRedeals {
+            groups: groups.iter().map(|s| (*s).to_string()).collect(),
+            threshold,
+            max_redeals: None,
+        }
+    }
+
+    pub fn max_redeals(mut self, cap: u32) -> Self {
+        self.max_redeals = Some(cap);
+        self
+    }
 }
 
 impl StockRules {
@@ -2517,7 +2558,19 @@ impl StockRules {
             fill_empty_or_reshuffle: false,
             reshuffle_at_counter: None,
             fan_rows: None,
+            wrap_mid_deal: false,
+            bonus_redeals: None,
         }
+    }
+
+    pub fn wrap_mid_deal(mut self) -> Self {
+        self.wrap_mid_deal = true;
+        self
+    }
+
+    pub fn bonus_redeals(mut self, bonus: BonusRedeals) -> Self {
+        self.bonus_redeals = Some(bonus);
+        self
     }
 
     pub fn reshuffle_at_counter(mut self, value: i16) -> Self {
