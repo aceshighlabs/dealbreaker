@@ -1332,6 +1332,85 @@ impl Game {
         max_gap == n - k + 1
     }
 
+    /// Check `GroupRules::even_segments` for placing `card` onto empty grid cell `to`.
+    fn even_segments_ok(
+        &self,
+        s: &State,
+        tg: &crate::game::Group,
+        to: u16,
+        card: Card,
+        sep: u8,
+    ) -> bool {
+        if card.is_joker() {
+            return false;
+        }
+        let cols = tg.columns.expect("even_segments validated grid layout") as usize;
+        let rows = tg.count as usize / cols;
+        let base = tg.start as usize;
+        let idx = (to - tg.start) as usize;
+        let (r, c) = (idx / cols, idx % cols);
+
+        // Must touch at least one of the 8 surrounding cells.
+        let mut has_neighbor = false;
+        'nbr: for dr in -1isize..=1 {
+            let nr = r as isize + dr;
+            if nr < 0 || nr >= rows as isize {
+                continue;
+            }
+            for dc in -1isize..=1 {
+                if dr == 0 && dc == 0 {
+                    continue;
+                }
+                let nc = c as isize + dc;
+                if nc < 0 || nc >= cols as isize {
+                    continue;
+                }
+                if !s.piles[base + nr as usize * cols + nc as usize].is_empty() {
+                    has_neighbor = true;
+                    break 'nbr;
+                }
+            }
+        }
+        if !has_neighbor {
+            return false;
+        }
+
+        let check_line = |len: usize, at: usize, pile_at: &dyn Fn(usize) -> usize| -> bool {
+            let mut sum: u16 = 0;
+            let mut has_empty = false;
+            let mut last_sep = false;
+            for i in 0..len {
+                let rank = if i == at {
+                    Some(card.rank())
+                } else {
+                    s.piles[pile_at(i)].first().map(|x| x.rank())
+                };
+                match rank {
+                    None => {
+                        has_empty = true;
+                        last_sep = false;
+                    }
+                    Some(rk) if rk < sep => {
+                        sum += u16::from(rk);
+                        last_sep = false;
+                    }
+                    Some(_) => {
+                        if last_sep || (sum % 2 != 0 && !has_empty) {
+                            return false;
+                        }
+                        sum = 0;
+                        has_empty = false;
+                        last_sep = true;
+                    }
+                }
+            }
+            !(sum % 2 != 0 && !has_empty)
+        };
+
+        check_line(cols, c, &|j| base + r * cols + j)
+            && check_line(rows, r, &|i| base + i * cols + c)
+    }
+
     /// Could `n` cards from the top of `from` go to `to`? Doesn't check the unit is movable.
     pub(crate) fn can_place(&self, s: &State, from: u16, to: u16, n: usize) -> bool {
         self.can_place_impl(s, from, to, n, None, false)
@@ -1807,6 +1886,11 @@ impl Game {
                         }
                     }
                 }
+            }
+        }
+        if let Some(sep) = tg.even_segments {
+            if dst.is_empty() && !self.even_segments_ok(s, tg, to, card, sep) {
+                return false;
             }
         }
         if let Some(limit) = tg.max_same_rank {

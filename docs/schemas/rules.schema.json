@@ -2023,6 +2023,15 @@
             }
           ]
         },
+        "even_segments": {
+          "description": "In a grid of single-card piles, an empty cell accepts a card only if at least one of its eight neighbours is occupied, no two cards of rank `>= separator_from` are orthogonally adjacent, and every completed orthogonal run of cards with rank `< separator_from` (bounded by separators or grid edges, with no empty cells inside) has an even rank sum.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
         "exclude_suit": {
           "description": "Piles accept no card of this suit, and nothing may be built on one.",
           "anyOf": [
@@ -2469,6 +2478,15 @@
             "string",
             "null"
           ]
+        },
+        "refill_when_stock_at_most": {
+          "description": "Refill empty piles of this group only while the stock pile holds at most this many cards.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0.0
         },
         "repeat_rank": {
           "description": "A pile takes this many cards of one rank in a row, then goes on to the next rank of the pack, wrapping round (Four by Four). Use with `build: any/any` so nothing is ruled out before the pile itself is looked at.",

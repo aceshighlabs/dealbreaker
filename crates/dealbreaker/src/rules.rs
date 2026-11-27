@@ -915,6 +915,15 @@ pub struct GroupRules {
     /// no-existing-build guards. See [`StagedEmpty`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged_empty: Option<StagedEmpty>,
+    /// In a grid of single-card piles, an empty cell accepts a card only if at least one of its
+    /// eight neighbours is occupied, no two cards of rank `>= separator_from` are orthogonally
+    /// adjacent, and every completed orthogonal run of cards with rank `< separator_from`
+    /// (bounded by separators or grid edges, with no empty cells inside) has an even rank sum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub even_segments: Option<u8>,
+    /// Refill empty piles of this group only while the stock pile holds at most this many cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refill_when_stock_at_most: Option<u16>,
 }
 
 /// Part of [`GroupRules::staged_empty`]. Empty piles of the group open strictly in index order
@@ -1585,6 +1594,8 @@ impl GroupRules {
             pair_flush: Vec::new(),
             tiered_set: None,
             staged_empty: None,
+            even_segments: None,
+            refill_when_stock_at_most: None,
         }
     }
 
@@ -1956,6 +1967,16 @@ impl GroupRules {
 
     pub fn staged_empty(mut self, s: StagedEmpty) -> Self {
         self.staged_empty = Some(s);
+        self
+    }
+
+    pub fn even_segments(mut self, separator_from: u8) -> Self {
+        self.even_segments = Some(separator_from);
+        self
+    }
+
+    pub fn refill_when_stock_at_most(mut self, n: u16) -> Self {
+        self.refill_when_stock_at_most = Some(n);
         self
     }
 

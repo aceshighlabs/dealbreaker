@@ -2156,6 +2156,14 @@ impl Game {
                     continue;
                 }
             }
+            if let Some(max_stock) = g.refill_when_stock_at_most {
+                if self
+                    .stock_pile
+                    .is_none_or(|sp| s.piles[sp as usize].len() > max_stock as usize)
+                {
+                    continue;
+                }
+            }
             for p in g.piles() {
                 if !s.piles[p as usize].is_empty()
                     || !self.available(s, p)

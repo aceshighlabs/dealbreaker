@@ -337,6 +337,8 @@ pub(crate) struct Group {
     pub tiered_set: Option<CompiledTieredSet>,
     /// `(stride, source_group_index)` for [`GroupRules::staged_empty`].
     pub staged_empty: Option<(u16, u16)>,
+    pub even_segments: Option<u8>,
+    pub refill_when_stock_at_most: Option<u16>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -606,6 +608,7 @@ impl Group {
             || self.fission_shift
             || !self.requires_same_index_groups_non_empty.is_empty()
             || self.from_pile_sets.is_some()
+            || self.even_segments.is_some()
     }
 
     /// True if moves to or from this group are gated on the stock being empty.
@@ -614,6 +617,7 @@ impl Group {
             || self.accept_when_waste_empty
             || self.moves_when_stock_empty
             || self.no_build_single_while_stock
+            || self.refill_when_stock_at_most.is_some()
             || self
                 .from_pile_map
                 .as_ref()
@@ -762,6 +766,8 @@ impl Group {
             pair_flush: Vec::new(),
             tiered_set: None,
             staged_empty: None,
+            even_segments: None,
+            refill_when_stock_at_most: None,
         }
     }
 }

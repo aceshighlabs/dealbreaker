@@ -420,6 +420,7 @@ fn compile_pile_rules(
             && g.staging.is_none()
             && g.tiered_set.is_none()
             && g.staged_empty.is_none()
+            && g.even_segments.is_none()
             && !g.lock_build_dir
             && !g.lock_pile_dir
             && g.rank_sequence.is_empty()
@@ -518,6 +519,8 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.staging.is_some()
                 || gr.tiered_set.is_some()
                 || gr.staged_empty.is_some()
+                || gr.even_segments.is_some()
+                || gr.refill_when_stock_at_most.is_some()
                 || gr.match_depth_suit
                 || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
                 || gr
@@ -742,6 +745,12 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         };
         if g.fission_shift && columns.is_none() {
             return err(format!("{:?}: fission_shift needs a grid layout", g.name));
+        }
+        if let Some(sep) = g.even_segments {
+            validate_rank(&g.name, sep)?;
+            if columns.is_none() {
+                return err(format!("{:?}: even_segments needs a grid layout", g.name));
+            }
         }
         if g.push_off_bypasses_accept && g.push_off_to.is_empty() {
             return err(format!(
@@ -1098,6 +1107,8 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             staging,
             tiered_set,
             staged_empty,
+            even_segments: g.even_segments,
+            refill_when_stock_at_most: g.refill_when_stock_at_most,
             pair_flush,
         };
         grp.symmetric = g.layout.is_none()
@@ -2236,6 +2247,9 @@ impl Game {
         }
         let (covered_by, has_covers) = compile_covers(&rules, &groups, npiles)?;
         let (stock, stock_pile) = compile_stock(&rules, &mut groups, sweep_scratch)?;
+        if groups.iter().any(|g| g.refill_when_stock_at_most.is_some()) && stock_pile.is_none() {
+            return err("refill_when_stock_at_most needs a stock group");
+        }
         let mut is_refill_source = mark_positional_sources(&mut groups, &pile_rules);
         // Any pile whose bottom card is read by `AfterPileBottom` cannot use sink hashing.
         for p in 0..pile_rules.len() {
@@ -2598,6 +2612,7 @@ impl Game {
                     && !gr.requires_rank_on_prev
                     && !gr.requires_prev_non_empty
                     && gr.staged_empty.is_none()
+                    && gr.even_segments.is_none()
                     && gr.requires_same_index_non_empty.is_none()
                     && gr.accept_when_same_index_empty.is_none()
                     && !gr.accept_any_on_single

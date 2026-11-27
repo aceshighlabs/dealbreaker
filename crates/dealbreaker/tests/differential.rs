@@ -6851,3 +6851,41 @@ fn staged_empty_foundations() {
     r.win = WinRule::AllOnFoundations;
     check(r, 0..40);
 }
+
+#[test]
+fn even_segments_and_stock_threshold_refill() {
+    // 3x3 grid with 12-card pack (ranks 1..=4 numeric, 5..=6 separators).
+    // 1 card dealt to center (index 4); 11 cards in open stock.
+    // Once stock drops to 4 cards, the 4 reserves auto-refill from stock.
+    let mut r = Rules::new(
+        "mini even segments",
+        small(1..=6, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None)
+                .max_accept(0),
+            GroupRules::new("reserve", PileKind::Reserve, 4)
+                .moves(MoveUnit::Top)
+                .empty(EmptyRule::None)
+                .max_accept(0)
+                .max_cards(1)
+                .refill_from(&["stock"])
+                .refill_when_stock_at_most(4),
+            GroupRules::new("tableau", PileKind::Tableau, 9)
+                .moves(MoveUnit::None)
+                .empty(EmptyRule::Any)
+                .max_cards(1)
+                .layout(Layout::Grid { columns: 3 })
+                .even_segments(5),
+        ],
+        vec![
+            DealStep::to("tableau").piles(&[4]).each(1),
+            DealStep::to("stock").rest(),
+        ],
+    );
+    r.win = WinRule::AllFull {
+        group: "tableau".into(),
+    };
+    check(r, 0..40);
+}
