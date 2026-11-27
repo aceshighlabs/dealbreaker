@@ -588,15 +588,13 @@ fn effective_search(g: &Game, ordered_foundations: &[u16]) -> crate::rules::Sear
         .is_some_and(|st| st.target_kind == PileKind::Tableau);
     if has_complete_runs && deals_to_tableau {
         // Spider-like games: spend most of the budget in the fast best-first phase. With four
-        // suits, disorder and face-down cards matter more; on multi-pack tableaux, keep stock
-        // weight at least equal to disorder weight so dealing a row isn't avoided indefinitely.
+        // suits, disorder and face-down cards matter more; keep stock weight at least equal to
+        // disorder weight so dealing a row isn't avoided indefinitely.
         s.fast_share = 90;
         if g.rules().pack.suits.len() >= 4 {
             s.disorder_weight = 3;
             s.down_weight = 5;
-            if g.total_cards > 60 {
-                s.stock_weight = 3;
-            }
+            s.stock_weight = 3;
         }
     } else if g.force_lower_of_suit {
         s.fast_share = 90;
@@ -629,9 +627,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 let gi = g.pile_group[p as usize] as usize;
                 g.pile_kind(p) == PileKind::Foundation
                     && !r.complete_runs
-                    && g.groups[gi].rank_sequence.is_empty()
-                    && r.build.by != BuildBy::None
-                    && matches!(r.build.dir, crate::rules::Dir::Up | crate::rules::Dir::Down)
+                    && (!g.groups[gi].rank_sequence.is_empty()
+                        || (r.build.by != BuildBy::None
+                            && matches!(
+                                r.build.dir,
+                                crate::rules::Dir::Up | crate::rules::Dir::Down
+                            )))
             })
             .collect();
         let suit_complete_runs = g
@@ -833,7 +834,43 @@ impl<'g, 'c> Ctx<'g, 'c> {
         // Walk the talon once in place, evaluating each playable waste card at its current depth k.
         let waste = g.waste.expect("compression needs a waste");
         let st = g.stock.as_ref().unwrap();
+        let waste_accept_mask: Option<u64> = if g.simple_talon_filter {
+            let wgi = g.pile_group[waste as usize] as usize;
+            let mut mask = 0u64;
+            for &to in &g.targets_for_group[wgi] {
+                let tgi = g.pile_group[to as usize] as usize;
+                let tg = &g.groups[tgi];
+                let tr = g.rule(to);
+                if tr.min_accept > 1 || tr.max_accept < 1 {
+                    continue;
+                }
+                let dst = &s.piles[to as usize];
+                if dst.is_empty() {
+                    if tg.empty_accepts_from & (1u64 << wgi) != 0
+                        && tr.empty_max_accept >= 1
+                        && tr.max_cards >= 1
+                    {
+                        mask |= g.empty_set(to, s);
+                    }
+                } else if dst.len() < tr.max_cards as usize
+                    && tg.accepts_from & (1u64 << wgi) != 0
+                    && tr.non_empty_max_accept >= 1
+                {
+                    let top = *dst.last().unwrap();
+                    if top.is_face_up() {
+                        mask |= tr.fits[top.face() as usize];
+                    }
+                }
+            }
+            if mask == 0 {
+                return;
+            }
+            Some(mask)
+        } else {
+            None
+        };
         let talon_mark = self.journal.len();
+        let mut last_forget_mark = talon_mark;
         let mut k: u16 = 0;
         let mut redeals_seen = 0u32;
         let mut buf = std::mem::take(&mut self.talon_buf);
@@ -848,13 +885,18 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     break;
                 }
             }
-            let step_mark = self.journal.len();
             g.talon_step(s, &mut self.journal);
-            self.forget_range(s, step_mark);
             k += 1;
-            if s.piles[waste as usize].is_empty() {
+            let Some(&top_waste) = s.piles[waste as usize].last() else {
                 continue;
+            };
+            if let Some(mask) = waste_accept_mask {
+                if (mask >> top_waste.face()) & 1 == 0 {
+                    continue;
+                }
             }
+            self.forget_range(s, last_forget_mark);
+            last_forget_mark = self.journal.len();
             buf.clear();
             if g.simple_settle {
                 g.gen_actions_with_empty(s, Some(waste), &first_empty, &mut buf);
@@ -1600,6 +1642,36 @@ impl<'g, 'c> Ctx<'g, 'c> {
         let mut empty_group_done = 0u64;
         for &f in &self.ordered_foundations {
             let r = g.rule(f);
+            let gi = g.pile_group[f as usize] as usize;
+            let seq = &g.groups[gi].rank_sequence;
+            if !seq.is_empty() {
+                let len = s.piles[f as usize].len();
+                let suit = match s.piles[f as usize].last() {
+                    Some(top) if !top.is_joker() && r.build.by == BuildBy::Suit => Some(top.suit()),
+                    _ => r.empty_suit,
+                };
+                for (d, &rank) in seq[len.min(seq.len())..].iter().enumerate() {
+                    if len + d >= r.max_cards as usize || d >= 255 {
+                        break;
+                    }
+                    let d = d as u8;
+                    if let Some(su) = suit {
+                        let face = Card::new(su, rank).face() as usize;
+                        if g.in_pack[face] && r.admits >> face & 1 != 0 {
+                            need[face] = need[face].min(d);
+                        }
+                    } else {
+                        for suit_i in 0..4u8 {
+                            let su = crate::card::Suit::from_index(suit_i);
+                            let face = Card::new(su, rank).face() as usize;
+                            if g.in_pack[face] && r.admits >> face & 1 != 0 {
+                                need[face] = need[face].min(d);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             let b = &r.build;
             let step = if b.dir == crate::rules::Dir::Up {
                 b.step as i16

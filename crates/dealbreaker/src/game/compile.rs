@@ -2386,6 +2386,7 @@ impl Game {
             dependents: vec![Vec::new(); FACES],
             any_autoplay: false,
             compress_talon,
+            simple_talon_filter: false,
             simple_settle,
             movable_piles: Vec::new(),
             pick_piles: Vec::new(),
@@ -2866,6 +2867,42 @@ impl Game {
                 && !g.match_longest_rank
                 && !g.match_depth_suit;
         }
+        self.simple_talon_filter = self.compress_talon
+            && self.simple_settle
+            && self.hooks.is_none()
+            && self.jokers == 0
+            && self.removal.is_empty()
+            && !self.any_secondary_stock
+            && self.extract.is_none()
+            && self.pick_piles.is_empty()
+            && self.aux.is_none()
+            && self.choose_base.is_none()
+            && self.rounds.is_none()
+            && self.stock.as_ref().is_some_and(|st| {
+                st.drop_to_before_deal.is_none()
+                    && st.final_to.is_none()
+                    && st.final_split_to.is_none()
+                    && st.final_also_to.is_none()
+                    && st.redeal_from_groups.is_empty()
+                    && !st.redeal_waste_onto_group
+                    && st.bookend.is_none()
+                    && st.sweep_to_discard_round1.is_none()
+                    && st.sweep_group_on_waste.is_none()
+                    && st.deal_after_play_to.is_none()
+                    && st.redeal_bottom_count_from.is_none()
+                    && !st.fill_empty_or_reshuffle
+                    && st.fan_rows.is_none()
+                    && st.divert_ranks.is_empty()
+            })
+            && self.waste.is_some_and(|w| {
+                let wgi = self.pile_group[w as usize] as usize;
+                self.groups[wgi].simple_movable
+                    && self.targets_for_group[wgi].iter().all(|&to| {
+                        let tgi = self.pile_group[to as usize] as usize;
+                        self.groups[tgi].simple_accept
+                            && !self.pile_rules[to as usize].complete_runs
+                    })
+            });
     }
 
     /// Compile rules with [`crate::hooks::Hooks`] for the parts data can't say.
@@ -2896,6 +2933,7 @@ impl Game {
         }
         g.hooks = Some(hooks);
         g.simple_settle = false;
+        g.simple_talon_filter = false;
         for gr in &mut g.groups {
             gr.simple_movable = false;
             gr.simple_accept = false;

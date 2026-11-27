@@ -995,6 +995,8 @@ pub struct Game {
     pub(crate) any_autoplay: bool,
     /// The stock deals to a waste pile that cards can be played from.
     pub(crate) compress_talon: bool,
+    /// Talon walk can prefilter waste cards with a single 64-bit acceptance mask.
+    pub(crate) simple_talon_filter: bool,
     /// No compact, refill, auto-stock, or hooks: `settle` only needs `auto_flip`.
     pub(crate) simple_settle: bool,
     /// Piles that can ever be a move source (`moves != MoveUnit::None`).
