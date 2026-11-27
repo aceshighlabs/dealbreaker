@@ -1479,6 +1479,19 @@ impl Game {
         {
             return false;
         }
+        if let Some(r) = &self.rounds {
+            // A card leaves a hand for the crib only while no later hand has been dealt.
+            if self.pile_group[to as usize] == r.crib {
+                if let Some(i) = r.hands.iter().position(|&h| h == fgi) {
+                    if r.hands[i + 1..]
+                        .iter()
+                        .any(|&h| !s.piles[self.groups[h as usize].start as usize].is_empty())
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
         if tg.no_build_single_while_stock
             && !dst.is_empty()
             && self
@@ -2792,6 +2805,10 @@ impl Game {
         let Some(st) = &self.stock else { return false };
         if st.redeal_switch_to_auto_refill.is_some() && s.redeals_used >= 1 {
             return false;
+        }
+        if let Some(r) = &self.rounds {
+            return !s.piles[r.starter as usize].is_empty()
+                && s.piles[st.pile as usize].len() >= self.round_cards(r);
         }
         if let Some(grp_gi) = st.sweep_group_on_waste {
             let to0 = self.groups[st.target as usize].start;

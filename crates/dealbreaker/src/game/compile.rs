@@ -6,7 +6,7 @@ use crate::rules::*;
 use super::{
     err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledLeaveRefill,
     CompiledPairFlush, CompiledSecondaryStock, CompiledStaging, Game, Group, PileRules, Redeal,
-    Removal, RulesError, Stock, Win,
+    Removal, Rounds, RulesError, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
@@ -116,6 +116,82 @@ fn compile_pack(pack: &Pack) -> Result<CompiledPack, RulesError> {
         total_cards: total as u16,
         first_rank,
         last_rank,
+    })
+}
+
+fn compile_rounds(
+    rules: &Rules,
+    groups: &mut [Group],
+    rr: &RoundRules,
+    stock_pile: Option<u16>,
+) -> Result<Rounds, RulesError> {
+    if stock_pile.is_none() || rules.stock.is_none() {
+        return err("rounds need stock rules");
+    }
+    if rules.aux.is_some() || rules.redeal.is_some() {
+        return err("rounds can't be combined with aux or redeal rules");
+    }
+    if rr.hands.is_empty() || rr.hands.len() > 2 {
+        return err("rounds need one or two hands");
+    }
+    let crib = find_group(rules, &rr.crib)?;
+    let mut hands = Vec::new();
+    for n in &rr.hands {
+        hands.push(find_group(rules, n)?);
+    }
+    let starter_gi = find_group(rules, &rr.starter)?;
+    let discard_gi = find_group(rules, &rr.discard)?;
+    let single = |gi: u16| groups[gi as usize].count == 1;
+    if !single(starter_gi) || !single(discard_gi) || starter_gi == discard_gi {
+        return err("rounds: starter and discard need one pile each");
+    }
+    let mut all = vec![crib, starter_gi, discard_gi];
+    all.extend(&hands);
+    let mut seen = all.clone();
+    seen.sort_unstable();
+    seen.dedup();
+    if seen.len() != all.len() {
+        return err("rounds: crib, hands, starter and discard must be different groups");
+    }
+    if all
+        .iter()
+        .any(|&gi| groups[gi as usize].kind == PileKind::Stock)
+    {
+        return err("rounds: groups can't be the stock");
+    }
+    let crib_count = groups[crib as usize].count;
+    if rr.crib_down > crib_count {
+        return err("rounds: crib_down is more than the crib holds");
+    }
+    for &h in &hands {
+        let n = groups[h as usize].count;
+        if rr.hand_size == 0 || rr.hand_size > n || rr.keep == 0 || rr.keep > rr.hand_size {
+            return err("rounds: hand_size and keep must fit each hand");
+        }
+    }
+    if hands.len() == 2
+        && (rr.next_hand_after == 0 || rr.next_hand_after >= crib_count || rr.crib_down > 0)
+    {
+        return err(
+            "rounds: a second hand needs next_hand_after inside the crib, and no crib_down",
+        );
+    }
+    for gi in all {
+        let g = &mut groups[gi as usize];
+        g.symmetric = false;
+        g.symmetric_when_no_stock = false;
+        g.symmetric_when_no_redeal = false;
+    }
+    Ok(Rounds {
+        crib,
+        hands,
+        starter: groups[starter_gi as usize].start,
+        discard: groups[discard_gi as usize].start,
+        crib_down: rr.crib_down,
+        hand_size: rr.hand_size,
+        keep: rr.keep,
+        next_hand_after: rr.next_hand_after,
+        points: rr.points.clone(),
     })
 }
 
@@ -405,6 +481,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
     // with jokers about no card is ever done with.
     let autoplay_globally_allowed = rules.safe_autoplay
         && rules.aux.is_none()
+        && rules.rounds.is_none()
         && rules.extract_second.is_none()
         && rules.redeal.is_none()
         && !stock_redeals_non_waste
@@ -1839,6 +1916,12 @@ fn compile_win(
             }
             Ok(Win::Score(*at_least))
         }
+        WinRule::RoundScore { at_least } => {
+            if rules.rounds.is_none() {
+                return err("round_score needs rounds");
+            }
+            Ok(Win::RoundScore(*at_least))
+        }
         WinRule::AllFull { group } => Ok(Win::AllFull(find_group(rules, group)?)),
         WinRule::EachRowScore { at_least } => {
             if rules.score.is_none() {
@@ -2077,6 +2160,10 @@ impl Game {
                 Some((from, to))
             }
         };
+        let rounds = match &rules.rounds {
+            None => None,
+            Some(rr) => Some(compile_rounds(&rules, &mut groups, rr, stock_pile)?),
+        };
         let aux = super::counters::compile_aux(&rules)?;
         let aux_initial = rules.aux.as_ref().map_or([0, 0], |a| a.initial);
         if aux.as_ref().is_some_and(|a| a.positional) {
@@ -2086,7 +2173,8 @@ impl Game {
                 g.symmetric_when_no_redeal = false;
             }
         }
-        let compress_talon = compress_talon && aux.is_none() && extract.is_none();
+        let compress_talon =
+            compress_talon && aux.is_none() && extract.is_none() && rounds.is_none();
         let simple_settle = !groups.iter().any(|g| g.needs_settle())
             && !stock
                 .as_ref()
@@ -2135,6 +2223,7 @@ impl Game {
             aux,
             aux_initial,
             extract,
+            rounds,
         };
         game.score = game.compile_score()?;
         if let Some(sc) = &game.score {

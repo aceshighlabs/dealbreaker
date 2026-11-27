@@ -123,6 +123,10 @@ pub struct Rules {
     /// A move that takes the second card from the top of a pile (see [`ExtractSecond`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extract_second: Option<ExtractSecond>,
+    /// Rounds of cribbage play: hands discard to a crib, a starter is turned, and the points add
+    /// up across rounds (see [`RoundRules`]). Needs stock rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<RoundRules>,
 }
 
 /// A card named by suit and rank.
@@ -242,6 +246,7 @@ impl Rules {
             deck_last_rank: None,
             aux: None,
             extract_second: None,
+            rounds: None,
         }
     }
 }
@@ -3011,6 +3016,9 @@ pub enum WinRule {
     },
     /// The position scores at least this many points (see [`Rules::score`]).
     Score { at_least: u32 },
+    /// A round has been scored and the points of all rounds so far reach this many (see
+    /// [`Rules::rounds`]).
+    RoundScore { at_least: u32 },
     /// Every pile in `group` holds `max_cards` cards with a bottom card satisfying its `empty` rule.
     AllFull { group: String },
     /// The grid of the score rules is full and every row scores at least this many points, each
@@ -3063,6 +3071,92 @@ pub enum WinRule {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         empty: Vec<String>,
     },
+}
+
+/// Rounds of cribbage play, scored one round at a time.
+///
+/// A round starts when the stock deals: `crib_down` cards go face down on the first piles of
+/// the crib, then one card on each of the first `hand_size` piles of the first hand. The player
+/// moves cards from a hand into the crib (a card leaves the hand only while no later hand has
+/// been dealt). When the crib is full and the first `keep` piles of every hand hold cards, the
+/// round is scored by itself: the crib is turned face up, the top card of the stock becomes the
+/// starter (on the `starter` pile), and the crib and each hand are scored as cribbage hands
+/// with that starter. The points, and `heels` if the starter is a jack, are added to a running
+/// total kept in counter 0. The stock deals again only once a round has been scored and the
+/// stock holds enough for another; that deal first sweeps the previous round to the `discard`
+/// pile (the last hand's piles last to first, then the first hand's, then the crib's, then the
+/// starter) and starts the next. Counter 0 of [`Rules::aux`] is the running total, so the
+/// position hashes it; don't combine with `aux` rules. Piles of these groups aren't symmetric.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct RoundRules {
+    /// The crib: a group of single-card piles.
+    pub crib: String,
+    /// The hands (one or two groups of single-card piles), in the order they are dealt.
+    pub hands: Vec<String>,
+    /// A single-pile group for the starter.
+    pub starter: String,
+    /// A single-pile group the finished rounds are swept into.
+    pub discard: String,
+    /// Cards dealt face down to the crib at the start of a round (default 0).
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub crib_down: u16,
+    /// Cards dealt to each hand (default 6).
+    #[serde(default = "six", skip_serializing_if = "is_six")]
+    pub hand_size: u16,
+    /// Piles of each hand that must hold a card for a round to be scored (default 4).
+    #[serde(default = "four", skip_serializing_if = "is_four")]
+    pub keep: u16,
+    /// With two hands: the second is dealt as soon as exactly this many of the crib's first
+    /// piles hold cards and the others are empty.
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub next_hand_after: u16,
+    #[serde(default, skip_serializing_if = "CribbagePoints::is_standard")]
+    pub points: CribbagePoints,
+}
+
+fn six() -> u16 {
+    6
+}
+fn is_six(n: &u16) -> bool {
+    *n == 6
+}
+fn four() -> u16 {
+    4
+}
+fn is_four(n: &u16) -> bool {
+    *n == 4
+}
+
+impl RoundRules {
+    /// Rounds with one hand of six cards, four kept, and no cards dealt to the crib.
+    pub fn new(crib: &str, hand: &str, starter: &str, discard: &str) -> RoundRules {
+        RoundRules {
+            crib: crib.to_string(),
+            hands: vec![hand.to_string()],
+            starter: starter.to_string(),
+            discard: discard.to_string(),
+            crib_down: 0,
+            hand_size: 6,
+            keep: 4,
+            next_hand_after: 0,
+            points: CribbagePoints::default(),
+        }
+    }
+
+    /// Add a second hand, dealt once `after` cards have gone into the crib.
+    pub fn second_hand(mut self, hand: &str, after: u16) -> Self {
+        self.hands.push(hand.to_string());
+        self.next_hand_after = after;
+        self
+    }
+
+    pub fn crib_down(mut self, n: u16) -> Self {
+        self.crib_down = n;
+        self
+    }
 }
 
 /// How a position is scored.

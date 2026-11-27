@@ -124,6 +124,17 @@
         "$ref": "#/definitions/RemovalRules"
       }
     },
+    "rounds": {
+      "description": "Rounds of cribbage play: hands discard to a crib, a starter is turned, and the points add up across rounds (see [`RoundRules`]). Needs stock rules.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/RoundRules"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "safe_autoplay": {
       "description": "Let the solver play cards to foundations automatically when it can prove nothing could ever need to be built on them. Sound for in-suit foundations; default true.",
       "type": "boolean"
@@ -3808,6 +3819,65 @@
       },
       "additionalProperties": false
     },
+    "RoundRules": {
+      "description": "Rounds of cribbage play, scored one round at a time.\n\nA round starts when the stock deals: `crib_down` cards go face down on the first piles of the crib, then one card on each of the first `hand_size` piles of the first hand. The player moves cards from a hand into the crib (a card leaves the hand only while no later hand has been dealt). When the crib is full and the first `keep` piles of every hand hold cards, the round is scored by itself: the crib is turned face up, the top card of the stock becomes the starter (on the `starter` pile), and the crib and each hand are scored as cribbage hands with that starter. The points, and `heels` if the starter is a jack, are added to a running total kept in counter 0. The stock deals again only once a round has been scored and the stock holds enough for another; that deal first sweeps the previous round to the `discard` pile (the last hand's piles last to first, then the first hand's, then the crib's, then the starter) and starts the next. Counter 0 of [`Rules::aux`] is the running total, so the position hashes it; don't combine with `aux` rules. Piles of these groups aren't symmetric.",
+      "type": "object",
+      "required": [
+        "crib",
+        "discard",
+        "hands",
+        "starter"
+      ],
+      "properties": {
+        "crib": {
+          "description": "The crib: a group of single-card piles.",
+          "type": "string"
+        },
+        "crib_down": {
+          "description": "Cards dealt face down to the crib at the start of a round (default 0).",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "discard": {
+          "description": "A single-pile group the finished rounds are swept into.",
+          "type": "string"
+        },
+        "hand_size": {
+          "description": "Cards dealt to each hand (default 6).",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "hands": {
+          "description": "The hands (one or two groups of single-card piles), in the order they are dealt.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keep": {
+          "description": "Piles of each hand that must hold a card for a round to be scored (default 4).",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "next_hand_after": {
+          "description": "With two hands: the second is dealt as soon as exactly this many of the crib's first piles hold cards and the others are empty.",
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "points": {
+          "$ref": "#/definitions/CribbagePoints"
+        },
+        "starter": {
+          "description": "A single-pile group for the starter.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "SchemaUri": {
       "type": [
         "string",
@@ -4625,6 +4695,29 @@
           ],
           "properties": {
             "score": {
+              "type": "object",
+              "required": [
+                "at_least"
+              ],
+              "properties": {
+                "at_least": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "A round has been scored and the points of all rounds so far reach this many (see [`Rules::rounds`]).",
+          "type": "object",
+          "required": [
+            "round_score"
+          ],
+          "properties": {
+            "round_score": {
               "type": "object",
               "required": [
                 "at_least"

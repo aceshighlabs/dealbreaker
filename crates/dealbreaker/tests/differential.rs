@@ -6040,6 +6040,107 @@ fn reshuffle_at_counter_uses_redeals() {
     assert!(!g.can_deal(&s));
 }
 
+// ----- Rounds of cribbage: discard to a crib, score with a starter, deal again ----------------
+
+/// Hands of three cards (one or two of them) discard to a two-card crib. A round is scored as
+/// soon as the crib is full: its cards and each hand's kept cards with the stock's top card as
+/// starter. The stock deals the next round once one has been scored. Win by reaching `target`.
+fn mini_rounds(two_hands: bool, target: u32) -> Rules {
+    let hand = |name: &str| {
+        let mut g = GroupRules::new(name, PileKind::Tableau, 3)
+            .build(BuildBy::Any, Dir::Any)
+            .empty(EmptyRule::None)
+            .moves(MoveUnit::Top)
+            .max_accept(0)
+            .max_cards(1);
+        g.compact = true;
+        g
+    };
+    let mut groups = vec![
+        GroupRules::new("stock", PileKind::Stock, 1),
+        GroupRules::new("crib", PileKind::Cell, 2)
+            .max_cards(1)
+            .empty(EmptyRule::Any)
+            .moves(MoveUnit::None)
+            .accepts_from(if two_hands {
+                &["hand", "hand2"]
+            } else {
+                &["hand"]
+            }),
+        GroupRules::new("starter", PileKind::Cell, 1)
+            .max_cards(1)
+            .moves(MoveUnit::None),
+        GroupRules::new("discard", PileKind::Cell, 1)
+            .max_cards(14)
+            .moves(MoveUnit::None),
+        hand("hand"),
+    ];
+    let mut rounds = RoundRules::new("crib", "hand", "starter", "discard");
+    rounds.hand_size = 3;
+    if two_hands {
+        groups.push(hand("hand2"));
+        rounds = rounds.second_hand("hand2", 1);
+        rounds.keep = 2;
+    } else {
+        rounds.keep = 1;
+    }
+    let ranks: &[u8] = &[1, 5, 7, 8, 10, 11, 12];
+    let mut r = Rules::new(
+        "mini rounds",
+        Pack::new(&[Suit::Spades, Suit::Hearts], ranks),
+        groups,
+        vec![
+            DealStep::to("hand").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.stock = Some(StockRules::to("crib"));
+    r.rounds = Some(rounds);
+    r.auto_flip = false;
+    r.win = WinRule::RoundScore { at_least: target };
+    r
+}
+
+#[test]
+fn rounds_one_hand() {
+    check(mini_rounds(false, 11), 0..40);
+}
+
+#[test]
+fn rounds_two_hands() {
+    check(mini_rounds(true, 15), 0..40);
+}
+
+#[test]
+fn rounds_score_sweep_and_deal() {
+    let g = Game::new(mini_rounds(false, 1000)).unwrap();
+    let mut s = g.deal(3);
+    let pile = |s: &State, name: &str| s.piles[g.pile_index(name, 0).unwrap() as usize].len();
+    assert!(!g.can_deal(&s));
+    // Two cards into the crib scores the round and turns the starter.
+    for _ in 0..2 {
+        let m = g
+            .legal_moves(&s)
+            .into_iter()
+            .find(|m| matches!(m.action, Action::Transfer { .. }))
+            .unwrap();
+        g.play(&mut s, m).unwrap();
+    }
+    assert_eq!(pile(&s, "starter"), 1);
+    assert!(!g.is_won(&s));
+    let total = s.aux[0];
+    assert!(total >= 0);
+    g.validate(&s).unwrap();
+    // The next deal sweeps the round away, keeping the total.
+    assert!(g.can_deal(&s));
+    g.play(&mut s, Move::new(Action::Deal)).unwrap();
+    assert_eq!(pile(&s, "discard"), 4);
+    assert_eq!(pile(&s, "starter"), 0);
+    assert_eq!(pile(&s, "stock"), 14 - 3 - 1 - 3);
+    assert_eq!(s.aux[0], total);
+    g.validate(&s).unwrap();
+}
+
 // ----- Rows refilled from a reserve, aces set aside, reshuffling redeals ----------------------
 
 /// Two packs, rows build up or down in suit, the cards left over after the deal sit face down in

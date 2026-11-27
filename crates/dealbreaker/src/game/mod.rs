@@ -857,6 +857,8 @@ pub(crate) enum Win {
     AtMostPiles(u16, u16),
     /// At least this many points.
     Score(u32),
+    /// A round has been scored and the rounds so far total at least this many points.
+    RoundScore(u32),
     /// Every pile in `group` holds `max_cards` cards with a valid base card.
     AllFull(u16),
     /// Group, number of leading piles that must hold only red cards (the rest only black).
@@ -941,6 +943,22 @@ pub struct Game {
     pub(crate) aux_initial: [i16; 2],
     /// Source group and destination groups (in order) of the second-card draw.
     pub(crate) extract: Option<(u16, Vec<u16>)>,
+    pub(crate) rounds: Option<Rounds>,
+}
+
+/// Compiled [`RoundRules`].
+#[derive(Clone, Debug)]
+pub(crate) struct Rounds {
+    pub crib: u16,
+    pub hands: Vec<u16>,
+    /// The starter and discard piles.
+    pub starter: u16,
+    pub discard: u16,
+    pub crib_down: u16,
+    pub hand_size: u16,
+    pub keep: u16,
+    pub next_hand_after: u16,
+    pub points: CribbagePoints,
 }
 
 impl Game {

@@ -342,7 +342,12 @@ fn rank_points(p: &CribbagePoints, count: &[u8; 14]) -> u32 {
 
 /// A cribbage hand's points: the line's cards plus the starter, jokers standing for whatever
 /// scores best. A flush needs `full` (the line complete) and four or more cards in the line.
-fn cribbage_hand(p: &CribbagePoints, line: &[Card], starter: Option<Card>, full: bool) -> u32 {
+pub(crate) fn cribbage_hand(
+    p: &CribbagePoints,
+    line: &[Card],
+    starter: Option<Card>,
+    full: bool,
+) -> u32 {
     if let Some(i) = line.iter().position(|c| c.is_joker()) {
         let mut v = line.to_vec();
         return (0..52u8)
