@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use crate::card::{Card, FACES};
+use crate::card::Card;
 use crate::game::{Game, State};
 use crate::rules::{CribbagePoints, PokerPoints};
 
@@ -132,9 +132,8 @@ fn rank_bit(r: u8) -> u16 {
 }
 
 /// Card counts for one line (or a pool of cards). Jokers are only counted.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Counts {
-    face: [u16; FACES],
     rank: [u16; 14],
     suit: [u16; 4],
     total: u32,
@@ -144,20 +143,6 @@ struct Counts {
     suit_ranks: [u16; 4],
 }
 
-impl Default for Counts {
-    fn default() -> Self {
-        Counts {
-            face: [0; FACES],
-            rank: [0; 14],
-            suit: [0; 4],
-            total: 0,
-            jokers: 0,
-            ranks: 0,
-            suit_ranks: [0; 4],
-        }
-    }
-}
-
 impl Counts {
     fn add(&mut self, c: Card) {
         self.total += 1;
@@ -165,11 +150,11 @@ impl Counts {
             self.jokers += 1;
             return;
         }
-        self.face[c.face() as usize] += 1;
         self.rank[c.rank() as usize] += 1;
         self.suit[c.suit() as usize] += 1;
-        self.ranks |= rank_bit(c.rank());
-        self.suit_ranks[c.suit() as usize] |= rank_bit(c.rank());
+        let bit = rank_bit(c.rank());
+        self.ranks |= bit;
+        self.suit_ranks[c.suit() as usize] |= bit;
     }
 
     /// Real cards.
@@ -180,8 +165,74 @@ impl Counts {
 
 /// The best (highest-ranking) poker hand among these cards, each joker standing for any card.
 fn hand(c: &Counts) -> usize {
+    if c.jokers == 0 {
+        return hand_no_jokers(c);
+    }
     // With nothing to draw but the jokers, which can be anything, possible means present.
     15 - (possible(c, &Counts::default(), c.jokers, c.jokers) | 1).leading_zeros() as usize
+}
+
+/// Fast exact poker hand classifier when there are no jokers.
+#[inline]
+fn hand_no_jokers(c: &Counts) -> usize {
+    if c.total < 2 {
+        return 0;
+    }
+    let (mut pairs, mut three, mut four) = (0u8, 0u8, false);
+    for &cnt in &c.rank[1..14] {
+        match cnt {
+            0 | 1 => {}
+            2 => pairs += 1,
+            3 => three += 1,
+            _ => four = true,
+        }
+    }
+    let full_house = three >= 2 || (three >= 1 && pairs > 0);
+    let flush_suit = if c.total >= 5 {
+        c.suit.iter().position(|&s| s >= 5)
+    } else {
+        None
+    };
+    if let Some(s) = flush_suit {
+        let sr = c.suit_ranks[s];
+        if (sr & ROYAL) == ROYAL {
+            return ROYAL_FLUSH;
+        }
+        for w in STRAIGHTS {
+            if (sr & w) == w {
+                return STRAIGHT_FLUSH;
+            }
+        }
+        if four {
+            return FOUR;
+        }
+        if full_house {
+            return FULL_HOUSE;
+        }
+        return FLUSH;
+    }
+    if four {
+        return FOUR;
+    }
+    if full_house {
+        return FULL_HOUSE;
+    }
+    if c.total >= 5 {
+        for w in STRAIGHTS {
+            if (c.ranks & w) == w {
+                return STRAIGHT;
+            }
+        }
+    }
+    if three >= 1 {
+        THREE
+    } else if pairs >= 2 {
+        TWO_PAIR
+    } else if pairs == 1 {
+        PAIR
+    } else {
+        0
+    }
 }
 
 /// Points for a poker line. Each joker stands for the card that scores best: with points that
@@ -794,8 +845,8 @@ impl Score {
         if p.nobs > 0 && has_starter {
             let can_get_jack = |s: usize| {
                 have.jokers > 0
-                    || (slots > 0 && (pool.jokers > 0 || pool.face[s * 13 + 10] > 0))
-                    || have.face[s * 13 + 10] > 0
+                    || (slots > 0 && (pool.jokers > 0 || (pool.suit_ranks[s] >> 11) & 1 != 0))
+                    || (have.suit_ranks[s] >> 11) & 1 != 0
             };
             if (0..4).any(|s| (starter.suit[s] > 0 || starter.jokers > 0) && can_get_jack(s)) {
                 pts = pts.saturating_add(p.nobs);

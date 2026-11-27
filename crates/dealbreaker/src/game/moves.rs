@@ -2289,7 +2289,7 @@ impl Game {
         };
 
         let mut emit_from = |from: u16| {
-            if !self.available(s, from) {
+            if self.has_covers && !self.available(s, from) {
                 return;
             }
             let unit = self.movable(s, from);

@@ -626,7 +626,7 @@ fn effective_search(g: &Game, ordered_foundations: &[u16]) -> crate::rules::Sear
         // card needed sooner by a foundation is the main trap.
         s.blocker_weight = 4;
     }
-    if g.total_cards > 60 {
+    if g.total_cards > 60 || g.score.as_ref().is_some_and(|sc| sc.is_unbounded()) {
         s.fast_share = s.fast_share.max(98);
     }
     s
@@ -1639,20 +1639,28 @@ impl<'g, 'c> Ctx<'g, 'c> {
             // A card resting on a card that its foundation needs sooner is in the way.
             if let Some(need) = &need {
                 let mut soonest = u8::MAX;
-                let mut prev_n = u8::MAX;
-                for c in pile {
-                    let n = need[c.face() as usize];
-                    if n > soonest {
-                        h += wt.blocker_weight;
-                        if ph.is_dump {
-                            h += (n - soonest) as u32;
+                if ph.is_dump {
+                    let mut prev_n = u8::MAX;
+                    for c in pile {
+                        let n = need[c.face() as usize];
+                        if n > soonest {
+                            h += wt.blocker_weight + (n - soonest) as u32;
+                        }
+                        if n > prev_n {
+                            h += wt.blocker_weight;
+                        }
+                        soonest = soonest.min(n);
+                        prev_n = n;
+                    }
+                } else {
+                    for c in pile {
+                        let n = need[c.face() as usize];
+                        if n > soonest {
+                            h += wt.blocker_weight;
+                        } else {
+                            soonest = n;
                         }
                     }
-                    if ph.is_dump && n > prev_n {
-                        h += wt.blocker_weight;
-                    }
-                    soonest = soonest.min(n);
-                    prev_n = n;
                 }
             }
         }
