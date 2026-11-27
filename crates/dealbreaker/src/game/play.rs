@@ -2591,8 +2591,12 @@ impl Game {
                 if self.can_swap(s, from, to) {
                     self.push(s, j, Op::SwapPiles(from, to));
                     self.settle_with(s, j, &[]);
-                    if self.group_of(from).swap_on_waste_match.is_some() {
-                        self.talon_step(s, j);
+                    if self.group_of(from).swap_on_waste_match.is_some() && !self.talon_step(s, j) {
+                        // The stock can do nothing: the waste's top card is turned face down, so
+                        // it matches nothing and no card moves again.
+                        if let Some(w) = self.waste {
+                            self.push(s, j, Op::Flip(w));
+                        }
                     }
                 } else {
                     if let Some(discard) = self.group_of(to).replace_on_drop {

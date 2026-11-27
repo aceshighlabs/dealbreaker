@@ -1032,19 +1032,10 @@ impl Game {
         };
         let ((r0, k0), (r1, k1)) = (pos(from), pos(to));
         let (dr, dc) = ((r0 - r1).abs(), (k0 - k1).abs());
-        let near = match adj {
+        match adj {
             Adjacency::Eight => dr.max(dc) == 1,
             Adjacency::Four => dr + dc == 1,
             Adjacency::SameLine => dr == 0 || dc == 0,
-        };
-        if !near {
-            return false;
-        }
-        // A swap the stock cannot follow ends the game: it must win.
-        self.can_deal(s) || {
-            let mut t = s.clone();
-            t.piles.swap(from as usize, to as usize);
-            self.is_won(&t)
         }
     }
 

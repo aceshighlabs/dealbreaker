@@ -668,8 +668,8 @@ pub struct GroupRules {
     /// A card on a pile of this group may move only while it is the same card (suit and rank) as
     /// the face-up top card of the waste, and then it swaps places with another single-card pile
     /// of the group under this adjacency (a grid group). After a swap the stock acts as if the
-    /// player had dealt, or turned the waste back if that is all it can do. A swap that leaves
-    /// the stock unable to act ends the game, so it is legal only if it wins. Needs a
+    /// player had dealt, or turned the waste back if that is all it can do; if it can do nothing,
+    /// the waste's top card is turned face down and no card can move again. Needs a
     /// waste-dealing stock; give the group `moves: none` and `accepts_from: []` so the ordinary
     /// rules offer nothing. The piles are not interchangeable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
