@@ -85,6 +85,7 @@ export default defineConfig({
             { text: 'Overview', link: '/explanation/' },
             { text: 'Verdicts & Soundness', link: '/explanation/verdicts-and-soundness' },
             { text: 'Hidden Cards & Fair Hints', link: '/explanation/hidden-cards' },
+            { text: 'Difficulty Grading', link: '/explanation/difficulty-grading' },
             { text: 'Engine & Search Architecture', link: '/explanation/engine-and-search' },
             { text: 'Scoring & Branch-and-Bound', link: '/explanation/scoring-and-bounds' },
             { text: 'Benchmarks', link: '/explanation/benchmarks' },
