@@ -2091,13 +2091,13 @@ impl Game {
 
         // When scanning multiple source piles without hooks, pre-filter destination piles once in
         // O(npiles) so full single-card piles, dead gaps, and non-first empty symmetric piles
-        // are never visited in the inner loop. Each entry is `(to, accept_mask, from_mask)`.
+        // are never visited in the inner loop. Each entry is
+        // `(to, accept_mask, from_mask, filter_mask)`.
         let use_active = only.is_none() && no_hooks && self.movable_piles.len() >= 4;
-        let mut active_stack = [(0u16, 0u64, 0u64); 64];
+        let mut active_stack = [(0u16, 0u64, 0u64, 0u64); 64];
         let mut active_len = 0usize;
-        let mut active_heap: Vec<(u16, u64, u64)> = Vec::new();
+        let mut active_heap: Vec<(u16, u64, u64, u64)> = Vec::new();
         let mut union_accept_mask = 0u64;
-        let mut any_swap_target = false;
         if use_active {
             if npiles as usize > active_stack.len() {
                 active_heap.reserve(npiles as usize);
@@ -2242,20 +2242,29 @@ impl Game {
                     }
                     m
                 };
-                if swap_possible {
-                    any_swap_target = true;
-                    union_accept_mask = u64::MAX;
+                let filter_mask = if swap_possible {
+                    let swap_mask = match tg.swap_bases {
+                        Some(SwapBases::BothSingle) => self.empty_set(to, s),
+                        Some(SwapBases::Crossing) => tr.admits,
+                        Some(SwapBases::EitherPile) => u64::MAX,
+                        None => 0,
+                    };
+                    accept_mask | swap_mask
                 } else {
-                    union_accept_mask |= accept_mask;
+                    accept_mask
+                };
+                if filter_mask == 0 {
+                    continue;
                 }
+                union_accept_mask |= filter_mask;
                 if active_len < active_stack.len() && active_heap.is_empty() {
-                    active_stack[active_len] = (to, accept_mask, from_mask);
+                    active_stack[active_len] = (to, accept_mask, from_mask, filter_mask);
                     active_len += 1;
                 } else {
                     if active_heap.is_empty() {
                         active_heap.extend_from_slice(&active_stack[..active_len]);
                     }
-                    active_heap.push((to, accept_mask, from_mask));
+                    active_heap.push((to, accept_mask, from_mask, filter_mask));
                 }
             }
             if active_len == 0 && active_heap.is_empty() {
@@ -2273,7 +2282,7 @@ impl Game {
                 return;
             }
         }
-        let active_targets: &[(u16, u64, u64)] = if active_heap.is_empty() {
+        let active_targets: &[(u16, u64, u64, u64)] = if active_heap.is_empty() {
             &active_stack[..active_len]
         } else {
             &active_heap
@@ -2320,10 +2329,8 @@ impl Game {
             #[allow(clippy::needless_range_loop)]
             for ti in 0..target_count {
                 let (to, pre_accept_mask) = if use_active {
-                    let (t, am, fm) = active_targets[ti];
-                    if (fm & (1u64 << fg)) == 0
-                        || (!any_swap_target && self.jokers == 0 && (am & src_mask) == 0)
-                    {
+                    let (t, am, fm, flt) = active_targets[ti];
+                    if (fm & (1u64 << fg)) == 0 || (self.jokers == 0 && (flt & src_mask) == 0) {
                         continue;
                     }
                     (t, Some(am))

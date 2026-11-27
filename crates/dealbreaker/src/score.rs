@@ -665,20 +665,99 @@ impl Score {
             rank_points(p, &fixed)
         } else if free <= 2 {
             // Few enough to try every choice of ranks the arriving cards could have.
+            // Precompute fixed cards' subset-sum DP and pair count once, then extend incrementally
+            // so `free == 2` avoids recomputing the DP up to 91 times per line.
             let any = have.jokers > 0 || pool.jokers > 0 || starter.jokers > 0;
-            let avail: Vec<usize> = (1..14)
-                .filter(|&r| any || pool.rank[r] > 0 || starter.rank[r] > 0)
-                .collect();
-            let mut most = rank_points(p, &fixed);
+            let mut avail = [0usize; 13];
+            let mut avail_len = 0usize;
+            for r in 1..14 {
+                if any || pool.rank[r] > 0 || starter.rank[r] > 0 {
+                    avail[avail_len] = r;
+                    avail_len += 1;
+                }
+            }
+            let avail = &avail[..avail_len];
+            let mut base_ways = [0u32; 16];
+            base_ways[0] = 1;
+            if p.fifteen > 0 {
+                for (r, &cnt) in fixed.iter().enumerate().skip(1) {
+                    let v = r.min(10);
+                    for _ in 0..cnt {
+                        for t in (v..16).rev() {
+                            base_ways[t] += base_ways[t - v];
+                        }
+                    }
+                }
+            }
+            let base_pairs: u32 = fixed[1..14]
+                .iter()
+                .map(|&c| c as u32 * (c as u32).saturating_sub(1) / 2)
+                .sum();
+            let run_score = |cnt: &[u8; 14]| -> u32 {
+                if p.run_card == 0 {
+                    return 0;
+                }
+                let mut runs = 0u32;
+                let mut r = 1;
+                while r < 14 {
+                    if cnt[r] == 0 {
+                        r += 1;
+                        continue;
+                    }
+                    let start = r;
+                    let mut ways = 1u32;
+                    while r < 14 && cnt[r] > 0 {
+                        ways *= cnt[r] as u32;
+                        r += 1;
+                    }
+                    let len = (r - start) as u32;
+                    if len >= 3 {
+                        runs += len * ways;
+                    }
+                }
+                runs.saturating_mul(p.run_card)
+            };
+            let mut most = base_ways[15]
+                .saturating_mul(p.fifteen)
+                .saturating_add(base_pairs.saturating_mul(p.pair))
+                .saturating_add(run_score(&fixed));
             let mut c = fixed;
             for (i, &a) in avail.iter().enumerate() {
+                let va = a.min(10);
+                let pairs_a = base_pairs + c[a] as u32;
                 c[a] += 1;
                 if free == 1 {
-                    most = most.max(rank_points(p, &c));
+                    let f15 = if p.fifteen > 0 {
+                        base_ways[15] + base_ways[15 - va]
+                    } else {
+                        0
+                    };
+                    let pts = f15
+                        .saturating_mul(p.fifteen)
+                        .saturating_add(pairs_a.saturating_mul(p.pair))
+                        .saturating_add(run_score(&c));
+                    most = most.max(pts);
                 } else {
+                    let mut ways_a = base_ways;
+                    if p.fifteen > 0 {
+                        for t in (va..16).rev() {
+                            ways_a[t] += ways_a[t - va];
+                        }
+                    }
                     for &b in &avail[i..] {
+                        let vb = b.min(10);
+                        let pairs_ab = pairs_a + c[b] as u32;
                         c[b] += 1;
-                        most = most.max(rank_points(p, &c));
+                        let f15 = if p.fifteen > 0 {
+                            ways_a[15] + ways_a[15 - vb]
+                        } else {
+                            0
+                        };
+                        let pts = f15
+                            .saturating_mul(p.fifteen)
+                            .saturating_add(pairs_ab.saturating_mul(p.pair))
+                            .saturating_add(run_score(&c));
+                        most = most.max(pts);
                         c[b] -= 1;
                     }
                 }
@@ -691,12 +770,17 @@ impl Score {
         let mut pts = rank_part;
         // Flush: every real card of the full line in one suit, the rest able to follow.
         if line_len >= 4 && (p.flush > 0 || p.flush_starter > 0) {
-            let suits: Vec<usize> = (0..4)
-                .filter(|&s| have.suit[s] as u32 == have.real())
-                .filter(|&s| pool.suit[s] as u32 + pool.jokers >= slots)
-                .collect();
-            if !suits.is_empty() {
-                let starter_too = suits
+            let mut suits = [0usize; 4];
+            let mut nsuits = 0usize;
+            for s in 0..4 {
+                if have.suit[s] as u32 == have.real() && pool.suit[s] as u32 + pool.jokers >= slots
+                {
+                    suits[nsuits] = s;
+                    nsuits += 1;
+                }
+            }
+            if nsuits > 0 {
+                let starter_too = suits[..nsuits]
                     .iter()
                     .any(|&s| starter.suit[s] > 0 || starter.jokers > 0);
                 pts = pts.saturating_add(p.flush).saturating_add(if starter_too {

@@ -556,8 +556,10 @@ struct Ctx<'g, 'c> {
     dirty_piles: Vec<u16>,
     all_dirty: bool,
     /// `prefix[p][i]`: running hash of pile p's bottom i cards, valid while those cards are
-    /// unchanged. Piles only change at the top, so most of a pile is never rehashed.
+    /// unchanged. Used in DFS where play/unplay walks incrementally; best-first and beam search
+    /// pop decoded states and hash piles directly in 8-card chunks instead.
     prefix: Vec<Vec<u128>>,
+    use_prefix: bool,
     /// Scratch: how deep each pile was disturbed by the ops being accounted for.
     disturbed: Vec<u32>,
     touched: Vec<u16>,
@@ -705,6 +707,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             dirty_piles: Vec::new(),
             all_dirty: true,
             prefix: vec![vec![PREFIX_SEED]; g.num_piles()],
+            use_prefix: true,
             disturbed: vec![0; g.num_piles()],
             touched: Vec::new(),
             pile_heur,
@@ -771,8 +774,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
         for p in self.touched.drain(..) {
             let p_idx = p as usize;
             let d = std::mem::take(&mut self.disturbed[p_idx]) as usize;
-            let keep = s.piles[p_idx].len().saturating_sub(d) + 1;
-            self.prefix[p_idx].truncate(keep.max(1));
+            if self.use_prefix {
+                let keep = s.piles[p_idx].len().saturating_sub(d) + 1;
+                self.prefix[p_idx].truncate(keep.max(1));
+            }
             if self.pile_hash_valid[p_idx] {
                 self.pile_hash_valid[p_idx] = false;
                 if !self.all_dirty {
@@ -789,8 +794,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
     }
 
     fn forget_all(&mut self) {
-        for v in &mut self.prefix {
-            v.truncate(1);
+        if self.use_prefix {
+            for v in &mut self.prefix {
+                v.truncate(1);
+            }
         }
         self.pile_hash_valid.fill(false);
         self.dirty_piles.clear();
@@ -1783,9 +1790,13 @@ impl<'g, 'c> Ctx<'g, 'c> {
     #[inline]
     fn rehash_pile(&mut self, s: &State, i: usize) {
         let p = &s.piles[i];
-        let ph = if self.g.pile_rules[i].sink && p.len() > 1 {
+        let ph = if p.is_empty() {
+            EMPTY_PILE_HASH
+        } else if self.g.pile_rules[i].sink && p.len() > 1 {
             // Only the top card and the count of a pile nothing leaves can matter.
             finish_prefix(prefix_step(PREFIX_SEED, p[p.len() - 1].to_byte()), p.len())
+        } else if !self.use_prefix {
+            hash_pile_fast(p)
         } else {
             let pre = &mut self.prefix[i];
             pre.truncate(p.len() + 1);
@@ -2095,6 +2106,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 states: 0,
             };
         }
+        self.use_prefix = false;
         let g = self.g;
         struct Node {
             parent: u32,
@@ -2229,6 +2241,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 states: 0,
             };
         }
+        self.use_prefix = false;
         let g = self.g;
         let root_h = self.hash(start);
         self.seen.insert(root_h);
@@ -2445,6 +2458,55 @@ fn mix(mut z: u64) -> u64 {
 }
 
 const PREFIX_SEED: u128 = 0x243f_6a88_85a3_08d3_1319_8a2e_0370_7344;
+const EMPTY_PILE_HASH: u128 = {
+    let hi = (PREFIX_SEED >> 64) as u64;
+    let lo = PREFIX_SEED as u64;
+    let m1 = {
+        let mut z = hi;
+        z = (z ^ (z >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+        z = (z ^ (z >> 33)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        z ^ (z >> 33)
+    };
+    let m2 = {
+        let mut z = lo ^ hi.rotate_left(7);
+        z = (z ^ (z >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
+        z = (z ^ (z >> 33)).wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        z ^ (z >> 33)
+    };
+    ((m1 as u128) << 64) | m2 as u128
+};
+
+#[inline]
+fn hash_pile_fast(p: &[Card]) -> u128 {
+    let mut a = PREFIX_SEED as u64;
+    let mut b = (PREFIX_SEED >> 64) as u64;
+    let mut chunks = p.chunks_exact(8);
+    for ch in &mut chunks {
+        let w = u64::from_le_bytes([
+            ch[0].to_byte(),
+            ch[1].to_byte(),
+            ch[2].to_byte(),
+            ch[3].to_byte(),
+            ch[4].to_byte(),
+            ch[5].to_byte(),
+            ch[6].to_byte(),
+            ch[7].to_byte(),
+        ]);
+        a = (a ^ w).wrapping_mul(K1).rotate_left(29);
+        b = (b ^ w.rotate_left(17)).wrapping_mul(K2).rotate_left(31) ^ a;
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut buf = [0u8; 8];
+        for (dst, &c) in buf.iter_mut().zip(rem) {
+            *dst = c.to_byte();
+        }
+        let w = u64::from_le_bytes(buf);
+        a = (a ^ w).wrapping_mul(K1).rotate_left(29);
+        b = (b ^ w.rotate_left(17)).wrapping_mul(K2).rotate_left(31) ^ a;
+    }
+    finish_prefix(((b as u128) << 64) | a as u128, p.len())
+}
 
 #[inline]
 fn prefix_step(h: u128, c: u8) -> u128 {
