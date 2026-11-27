@@ -2575,6 +2575,17 @@
             }
           ]
         },
+        "swap_on_waste_match": {
+          "description": "A card on a pile of this group may move only while it is the same card (suit and rank) as the face-up top card of the waste, and then it swaps places with another single-card pile of the group under this adjacency (a grid group). After a swap the stock acts as if the player had dealt, or turned the waste back if that is all it can do. A swap that leaves the stock unable to act ends the game, so it is legal only if it wins. Needs a waste-dealing stock; give the group `moves: none` and `accepts_from: []` so the ordinary rules offer nothing. The piles are not interchangeable.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Adjacency"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tiered_set": {
           "description": "Piles built in tiers on their first face-up card, one card at a time, and cleared once four cards are face up. See [`TieredSet`].",
           "anyOf": [
@@ -4874,6 +4885,27 @@
                   ],
                   "format": "uint16",
                   "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Every pile of `group` holds exactly one card, the one the pack's order gives it: pile `i` takes suit `pack.suits[i / n]` and rank `pack.ranks[i % n]`, `n` being the number of ranks (the group must have one pile per card of a single copy of the pack).",
+          "type": "object",
+          "required": [
+            "pack_order"
+          ],
+          "properties": {
+            "pack_order": {
+              "type": "object",
+              "required": [
+                "group"
+              ],
+              "properties": {
+                "group": {
+                  "type": "string"
                 }
               }
             }

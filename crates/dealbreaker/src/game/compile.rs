@@ -1014,6 +1014,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             refill_nearest: g.refill_nearest,
             require_valid_base: g.require_valid_base,
             swap_bases: g.swap_bases,
+            swap_on_waste_match: g.swap_on_waste_match,
             supermove_complete_run: g.supermove_complete_run,
             unrestricted_from,
             lock_pile_dir: g.lock_pile_dir,
@@ -1971,6 +1972,14 @@ fn compile_win(
             }
             Ok(Win::EachRowScore(*at_least))
         }
+        WinRule::PackOrder { group } => {
+            let gi = find_group(rules, group)?;
+            let n = rules.pack.suits.len() * rules.pack.ranks.len();
+            if rules.groups[gi as usize].count as usize != n {
+                return err("pack_order: the group needs one pile per card of the pack");
+            }
+            Ok(Win::PackOrder(gi))
+        }
         WinRule::ColorSplit { group, red } => {
             let gi = find_group(rules, group)?;
             if *red > rules.groups[gi as usize].count {
@@ -2055,7 +2064,8 @@ fn can_compress_talon(
                 && s.redeal_bottom_count_from.is_none()
                 && s.fan_rows.is_none()
                 && !groups.iter().any(|g| {
-                    g.depends_on_stock_empty()
+                    g.swap_on_waste_match.is_some()
+                        || g.depends_on_stock_empty()
                         || g.secondary_stock.is_some()
                         || g.accept_first_round_only
                         || g.joker_bomb
@@ -2140,6 +2150,20 @@ impl Game {
         }
         let removal = compile_removals(&rules, &mut groups, &mut is_refill_source)?;
         let win = compile_win(&rules, &groups, &pile_rules)?;
+        if groups.iter().any(|g| g.swap_on_waste_match.is_some()) {
+            if !stock
+                .as_ref()
+                .is_some_and(|st| st.target_kind == PileKind::Waste)
+            {
+                return err("swap_on_waste_match needs a stock that deals to a waste");
+            }
+            if groups
+                .iter()
+                .any(|g| g.swap_on_waste_match.is_some() && g.columns.is_none())
+            {
+                return err("swap_on_waste_match needs a grid layout");
+            }
+        }
         if let Win::PilesBuilt {
             group,
             pile: Some(_),

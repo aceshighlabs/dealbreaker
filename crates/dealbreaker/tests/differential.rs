@@ -6676,3 +6676,56 @@ fn tiered_set_rows() {
     }
     check(r, 0..40);
 }
+
+fn mini_waste_match_swaps(columns: u16, rows: u16, ranks: u8, redeals: u32) -> Rules {
+    // A grid of single cards, each belonging in the place the pack's order gives it. A card moves
+    // only when its twin on the waste matches it, and then it swaps with a card in its row or
+    // column; the stock deals on after every swap.
+    let n = columns * rows;
+    let mut board = GroupRules::new("board", PileKind::Tableau, n)
+        .empty(EmptyRule::None)
+        .moves(MoveUnit::None)
+        .max_cards(1);
+    board.layout = Some(Layout::Grid { columns });
+    board.accepts_from = Some(Vec::new());
+    board.swap_on_waste_match = Some(Adjacency::SameLine);
+    let mut r = Rules::new(
+        "mini waste-match swaps",
+        small(1..=ranks, &Suit::ALL[..(n / ranks as u16) as usize], 2),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1)
+                .moves(MoveUnit::None)
+                .empty(EmptyRule::None),
+            board,
+        ],
+        vec![
+            DealStep::to("board").each(1),
+            DealStep::to("waste").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.separate_decks = true;
+    let mut st = StockRules::to("waste");
+    st.redeals = redeals;
+    r.stock = Some(st);
+    r.win = WinRule::PackOrder {
+        group: "board".into(),
+    };
+    r
+}
+
+#[test]
+fn waste_match_swaps_two_by_three_no_redeal() {
+    check(mini_waste_match_swaps(3, 2, 3, 0), 0..40);
+}
+
+#[test]
+fn waste_match_swaps_three_by_three_no_redeal() {
+    check(mini_waste_match_swaps(3, 3, 3, 0), 0..40);
+}
+
+#[test]
+fn waste_match_swaps_three_by_three_one_redeal() {
+    check(mini_waste_match_swaps(3, 3, 3, 1), 0..40);
+}

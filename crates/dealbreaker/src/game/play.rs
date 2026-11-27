@@ -2591,6 +2591,9 @@ impl Game {
                 if self.can_swap(s, from, to) {
                     self.push(s, j, Op::SwapPiles(from, to));
                     self.settle_with(s, j, &[]);
+                    if self.group_of(from).swap_on_waste_match.is_some() {
+                        self.talon_step(s, j);
+                    }
                 } else {
                     if let Some(discard) = self.group_of(to).replace_on_drop {
                         let existing = s.piles[to as usize].len() as u16;
@@ -2828,6 +2831,16 @@ impl Game {
                 .score
                 .as_ref()
                 .is_some_and(|sc| sc.every_row_scores(s, *n)),
+            Win::PackOrder(gi) => {
+                let n = self.nranks as usize;
+                let (suits, ranks) = (&self.rules.pack.suits, &self.rules.pack.ranks);
+                self.groups[*gi as usize].piles().enumerate().all(|(i, p)| {
+                    matches!(s.piles[p as usize].as_slice(),
+                        [c] if !c.is_joker()
+                            && c.suit() == suits[i / n]
+                            && c.rank() == ranks[i % n])
+                })
+            }
             Win::ColorSplit(gi, red) => {
                 let g = &self.groups[*gi as usize];
                 g.piles().enumerate().all(|(i, p)| {

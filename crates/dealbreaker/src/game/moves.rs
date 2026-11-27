@@ -960,6 +960,9 @@ impl Game {
             return false;
         }
         let fgi = self.pile_group[from as usize];
+        if let Some(adj) = self.groups[fgi as usize].swap_on_waste_match {
+            return self.waste_match_swap(s, from, to, adj);
+        }
         let Some(mode) = self.groups[fgi as usize].swap_bases else {
             return false;
         };
@@ -999,6 +1002,67 @@ impl Game {
                 self.rule(from).empty != self.rule(to).empty
                     && c0.rank() != c1.rank()
                     && (self.empty_accepts(to, c0, s) || self.empty_accepts(from, c1, s))
+            }
+        }
+    }
+
+    /// `GroupRules::swap_on_waste_match`: may the card on `from` swap with the one on `to`?
+    fn waste_match_swap(&self, s: &State, from: u16, to: u16, adj: Adjacency) -> bool {
+        let g = &self.groups[self.pile_group[from as usize] as usize];
+        if self.pile_group[to as usize] != self.pile_group[from as usize] {
+            return false;
+        }
+        let (Some(w), Some(_)) = (self.waste, self.stock.as_ref()) else {
+            return false;
+        };
+        let (src, dst) = (&s.piles[from as usize], &s.piles[to as usize]);
+        let (&[c0], &[c1]) = (src.as_slice(), dst.as_slice()) else {
+            return false;
+        };
+        let Some(&top) = s.piles[w as usize].last() else {
+            return false;
+        };
+        if !c0.is_face_up() || !c1.is_face_up() || !top.is_face_up() || top.face() != c0.face() {
+            return false;
+        }
+        let cols = g.columns.unwrap() as i32;
+        let pos = |p: u16| {
+            let i = (p - g.start) as i32;
+            (i / cols, i % cols)
+        };
+        let ((r0, k0), (r1, k1)) = (pos(from), pos(to));
+        let (dr, dc) = ((r0 - r1).abs(), (k0 - k1).abs());
+        let near = match adj {
+            Adjacency::Eight => dr.max(dc) == 1,
+            Adjacency::Four => dr + dc == 1,
+            Adjacency::SameLine => dr == 0 || dc == 0,
+        };
+        if !near {
+            return false;
+        }
+        // A swap the stock cannot follow ends the game: it must win.
+        self.can_deal(s) || {
+            let mut t = s.clone();
+            t.piles.swap(from as usize, to as usize);
+            self.is_won(&t)
+        }
+    }
+
+    /// Swaps of `GroupRules::swap_on_waste_match` groups.
+    pub(super) fn gen_waste_swaps(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
+        for g in &self.groups {
+            let Some(adj) = g.swap_on_waste_match else {
+                continue;
+            };
+            for from in g.piles() {
+                if only.is_some_and(|o| o != from) {
+                    continue;
+                }
+                for to in g.piles() {
+                    if to != from && self.waste_match_swap(s, from, to, adj) {
+                        out.push(Move::new(Action::Transfer { from, to, count: 1 }));
+                    }
+                }
             }
         }
     }
@@ -2056,6 +2120,7 @@ impl Game {
                     self.gen_extracts(s, only, out);
                 }
                 self.gen_picks(s, only, out);
+                self.gen_waste_swaps(s, only, out);
                 return;
             }
         }
@@ -2301,6 +2366,7 @@ impl Game {
             self.gen_extracts(s, only, out);
         }
         self.gen_picks(s, only, out);
+        self.gen_waste_swaps(s, only, out);
     }
 
     /// Single cards picked from below the top of `AnySingle` piles.
@@ -3053,6 +3119,7 @@ impl Game {
             self.gen_extracts(s, None, out);
         }
         self.gen_picks(s, None, out);
+        self.gen_waste_swaps(s, None, out);
     }
 }
 

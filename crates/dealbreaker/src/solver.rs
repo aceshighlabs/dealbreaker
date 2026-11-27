@@ -702,7 +702,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 Op::Flip(p) => touch(p, 1),
                 Op::Redeal | Op::SetBaseRank(_) | Op::SetLatch { .. } | Op::SetAux { .. } => {}
                 Op::Swap { pile, .. } => touch(pile, u16::MAX),
-                Op::SwapPiles(a, b) => touch(a, b),
+                Op::SwapPiles(a, b) => {
+                    touch(a, u16::MAX);
+                    touch(b, u16::MAX);
+                }
             }
         }
     }

@@ -665,6 +665,15 @@ pub struct GroupRules {
     /// of building.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_bases: Option<SwapBases>,
+    /// A card on a pile of this group may move only while it is the same card (suit and rank) as
+    /// the face-up top card of the waste, and then it swaps places with another single-card pile
+    /// of the group under this adjacency (a grid group). After a swap the stock acts as if the
+    /// player had dealt, or turned the waste back if that is all it can do. A swap that leaves
+    /// the stock unable to act ends the game, so it is legal only if it wins. Needs a
+    /// waste-dealing stock; give the group `moves: none` and `accepts_from: []` so the ordinary
+    /// rules offer nothing. The piles are not interchangeable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_on_waste_match: Option<Adjacency>,
     /// With `moves: supermove`, also allow moving a complete suit-length built run regardless of
     /// empty cells and columns.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1486,6 +1495,7 @@ impl GroupRules {
             refill_nearest: false,
             require_valid_base: false,
             swap_bases: None,
+            swap_on_waste_match: None,
             supermove_complete_run: false,
             unrestricted_from: None,
             lock_pile_dir: false,
@@ -1755,6 +1765,11 @@ impl GroupRules {
 
     pub fn swap_bases(mut self, mode: SwapBases) -> Self {
         self.swap_bases = Some(mode);
+        self
+    }
+
+    pub fn swap_on_waste_match(mut self, adjacency: Adjacency) -> Self {
+        self.swap_on_waste_match = Some(adjacency);
         self
     }
 
@@ -3089,6 +3104,10 @@ pub enum WinRule {
         length: Option<u16>,
         build: Build,
     },
+    /// Every pile of `group` holds exactly one card, the one the pack's order gives it: pile `i`
+    /// takes suit `pack.suits[i / n]` and rank `pack.ranks[i % n]`, `n` being the number of ranks
+    /// (the group must have one pile per card of a single copy of the pack).
+    PackOrder { group: String },
     /// Every non-empty pile of `group` (or the single pile at `pile`) satisfies optional `length`
     /// and `build` sequence checks, and every group in `empty` is empty.
     PilesBuilt {

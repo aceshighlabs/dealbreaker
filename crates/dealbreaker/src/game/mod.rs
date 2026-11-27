@@ -246,6 +246,8 @@ pub(crate) struct Group {
     pub require_valid_base: bool,
     /// Swap-on-drop mode for piles within this group.
     pub swap_bases: Option<SwapBases>,
+    /// See [`GroupRules::swap_on_waste_match`].
+    pub swap_on_waste_match: Option<Adjacency>,
     /// Allow moving a complete suit-length run regardless of supermove capacity.
     pub supermove_complete_run: bool,
     /// Source groups whose cards bypass `build` and `empty` rules when dropped onto this group.
@@ -572,6 +574,7 @@ impl Group {
     /// True if pile position/order within this group affects legality or transitions.
     pub(crate) fn has_positional_rules(&self) -> bool {
         self.reach.is_some()
+            || self.swap_on_waste_match.is_some()
             || self.compact
             || self.compact_face_up
             || self.requires_rank_on_prev
@@ -698,6 +701,7 @@ impl Group {
             refill_nearest: false,
             require_valid_base: false,
             swap_bases: None,
+            swap_on_waste_match: None,
             supermove_complete_run: false,
             unrestricted_from: 0,
             lock_pile_dir: false,
@@ -901,6 +905,8 @@ pub(crate) enum Win {
     AllFull(u16),
     /// Group, number of leading piles that must hold only red cards (the rest only black).
     ColorSplit(u16, u16),
+    /// Every pile of the group holds the one card the pack's order gives it.
+    PackOrder(u16),
     /// Every row of the score grid scores at least this many points.
     EachRowScore(u32),
     /// Non-empty piles of `group` (or single `pile` index) satisfy optional `length` and `build`,
