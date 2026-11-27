@@ -561,8 +561,12 @@ struct Ctx<'g, 'c> {
     /// Scratch: how deep each pile was disturbed by the ops being accounted for.
     disturbed: Vec<u32>,
     touched: Vec<u16>,
-    /// Which non-foundation, non-stock groups have a build rule (for the disorder heuristic).
-    builds: Vec<bool>,
+    /// Precomputed per-pile heuristic metadata to avoid repeated rule/stock lookups in the hot loop.
+    pile_heur: Vec<PileHeur>,
+    /// True if the stock deals to a building tableau.
+    stock_deals_to_building: bool,
+    /// Finite stock redeal limit (`None` if no stock or unlimited redeals).
+    stock_finite_redeals: Option<u32>,
     /// Foundation piles built in a fixed direction, for the "needed sooner" blocker term.
     ordered_foundations: Vec<u16>,
     /// True if any foundation requires complete same-suit runs (e.g. Spider, Black Widow).
@@ -573,6 +577,17 @@ struct Ctx<'g, 'c> {
     fast: bool,
     /// Eagerly autoplay any non-competing foundation play without waiting for dependents (unsound).
     eager_autoplay: bool,
+}
+
+#[derive(Copy, Clone)]
+struct PileHeur {
+    kind: PileKind,
+    builds: bool,
+    suit_runs: bool,
+    is_dump: bool,
+    is_free_cell_tab: bool,
+    is_supply_tab: bool,
+    check_valid_base: bool,
 }
 
 /// Derive search weights from the compiled game when the rules leave `search` at its default.
@@ -600,17 +615,13 @@ fn effective_search(g: &Game, ordered_foundations: &[u16]) -> crate::rules::Sear
         s.fast_share = 90;
     } else if !ordered_foundations.is_empty()
         && g.groups.iter().any(|gr| {
-            let pr = &g.pile_rules[gr.start as usize];
             gr.kind == PileKind::Tableau
-                && pr.build.by != BuildBy::None
-                && (pr.moves == crate::rules::MoveUnit::Top
-                    || (pr.moves == crate::rules::MoveUnit::SuitRun
-                        && pr.build.by != BuildBy::Suit))
+                && g.pile_rules[gr.start as usize].moves == crate::rules::MoveUnit::Top
+                && g.pile_rules[gr.start as usize].build.by != BuildBy::None
         })
     {
-        // Single-card builders (Baker's Dozen, Forty Thieves, Numerica, etc.) and suit-run
-        // movers on mixed-suit tableaux: burying a card needed sooner by a foundation is the
-        // main trap.
+        // Single-card builders (Baker's Dozen, Forty Thieves, Numerica, etc.): burying a
+        // card needed sooner by a foundation is the main trap.
         s.blocker_weight = 4;
     }
     if g.total_cards > 60 {
@@ -640,6 +651,47 @@ impl<'g, 'c> Ctx<'g, 'c> {
             .iter()
             .any(|r| r.complete_runs && r.build.by == BuildBy::Suit);
         let search = effective_search(g, &ordered_foundations);
+        let builds: Vec<bool> = g
+            .pile_rules
+            .iter()
+            .map(|r| r.build.by != BuildBy::None)
+            .collect();
+        let stock_deals_to_building = g.stock.as_ref().is_some_and(|st| {
+            st.target_kind == PileKind::Tableau
+                && st.targets.first().is_some_and(|&tp| builds[tp as usize])
+        });
+        let stock_finite_redeals = g
+            .stock
+            .as_ref()
+            .and_then(|st| (st.redeals != u32::MAX).then_some(st.redeals));
+        let pile_heur: Vec<PileHeur> = (0..g.num_piles())
+            .map(|p| {
+                let gi = g.pile_group[p] as usize;
+                let gr = &g.groups[gi];
+                let pr = &g.pile_rules[p];
+                let b = builds[p];
+                PileHeur {
+                    kind: gr.kind,
+                    builds: b,
+                    suit_runs: pr.moves == crate::rules::MoveUnit::SuitRun || suit_complete_runs,
+                    is_dump: pr.build.by == BuildBy::Any
+                        && pr.build.dir == crate::rules::Dir::Any
+                        && pr.build.blocked_ranks.is_empty(),
+                    is_free_cell_tab: gr.kind == PileKind::Tableau
+                        && !b
+                        && pr.max_cards == 1
+                        && gr.refill_from.is_empty(),
+                    is_supply_tab: gr.kind == PileKind::Tableau
+                        && !b
+                        && g.stock.as_ref().is_some_and(|st| {
+                            st.target as usize == gi && st.target_kind == PileKind::Tableau
+                        }),
+                    check_valid_base: gr.kind == PileKind::Tableau
+                        && (gr.require_valid_base || gr.swap_bases.is_some())
+                        && !matches!(g.win, crate::game::Win::AllFull(wgi) if wgi as usize == gi),
+                }
+            })
+            .collect();
         Ctx {
             g,
             stop,
@@ -655,11 +707,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
             prefix: vec![vec![PREFIX_SEED]; g.num_piles()],
             disturbed: vec![0; g.num_piles()],
             touched: Vec::new(),
-            builds: g
-                .pile_rules
-                .iter()
-                .map(|r| r.build.by != BuildBy::None)
-                .collect(),
+            pile_heur,
+            stock_deals_to_building,
+            stock_finite_redeals,
             ordered_foundations,
             suit_complete_runs,
             search,
@@ -1115,7 +1165,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         && g.pile_kind(to) == PileKind::Foundation
                         && count == 1
                         && g.score.is_none()
-                        && g.redeal.is_none()
+                        && (g.redeal.is_none() || tg.build.by == BuildBy::Suit)
                         && !tg.complete_runs
                         && !tg.competing_foundation
                         && (tg.autoplay
@@ -1514,84 +1564,66 @@ impl<'g, 'c> Ctx<'g, 'c> {
             }
         }
         for (p, pile) in s.piles.iter().enumerate() {
-            let gi = g.pile_group[p] as usize;
-            let gr = &g.groups[gi];
-            if gr.kind == PileKind::Stock {
-                // Cards still to be dealt onto a building tableau are work to come; counting them
-                // offsets the disorder penalty of a deal so dealing isn't avoided indefinitely.
-                // On a non-building tableau (e.g. a supply row), dealing adds no disorder and
-                // buries existing cards, so don't reward dealing.
-                if g.stock.as_ref().is_some_and(|st| {
-                    st.target_kind == PileKind::Tableau
-                        && st
-                            .targets
-                            .first()
-                            .is_some_and(|&tp| self.builds[tp as usize])
-                }) {
+            let ph = self.pile_heur[p];
+            if ph.kind == PileKind::Stock {
+                if self.stock_deals_to_building {
                     h += wt.stock_weight * pile.len() as u32;
                 }
                 continue;
             }
-            if gr.kind == PileKind::Foundation {
+            if ph.kind == PileKind::Foundation {
+                continue;
+            }
+            if pile.is_empty() {
+                if ph.check_valid_base {
+                    h += pw;
+                }
                 continue;
             }
             // Face-down cards are unknowns to dig out.
-            let down = pile.iter().take_while(|c| !c.is_face_up()).count();
+            let down = if !pile[0].is_face_up() {
+                pile.iter().take_while(|c| !c.is_face_up()).count()
+            } else {
+                0
+            };
             h += wt.down_weight * down as u32;
-            if gr.kind == PileKind::Cell {
+            if ph.kind == PileKind::Cell {
                 h += wt.cell_weight * pile.len() as u32;
                 continue;
             }
-            if gr.kind == PileKind::Reserve {
+            if ph.kind == PileKind::Reserve {
                 // Only penalize cards buried in a stacked reserve; single-card reserve slots
                 // (e.g. a bouquet) are exposed and act like free cards.
-                h += wt.down_weight * pile.len().saturating_sub(1) as u32;
+                h += wt.down_weight * (pile.len() - 1) as u32;
             }
-            if gr.kind == PileKind::Waste
-                && g.stock
-                    .as_ref()
-                    .is_some_and(|st| st.redeals != u32::MAX && s.redeals_used >= st.redeals)
+            if ph.kind == PileKind::Waste
+                && self
+                    .stock_finite_redeals
+                    .is_some_and(|max_r| s.redeals_used >= max_r)
             {
                 // On the final pass through a waste talon, cards buried below the top of the
                 // waste can't come back around and must be dug out.
-                h += pile.len().saturating_sub(1) as u32;
+                h += (pile.len() - 1) as u32;
             }
             // Cards out of sequence in a building pile.
-            let pr = &g.pile_rules[p];
-            if gr.kind == PileKind::Tableau
-                && !self.builds[p]
-                && pr.max_cards == 1
-                && gr.refill_from.is_empty()
-            {
+            if ph.is_free_cell_tab {
                 // Non-refilling single-card tableau slots act as free cells.
                 h += wt.cell_weight * pile.len() as u32;
-            } else if gr.kind == PileKind::Tableau
-                && !self.builds[p]
-                && g.stock.as_ref().is_some_and(|st| {
-                    st.target as usize == gi && st.target_kind == PileKind::Tableau
-                })
-            {
+            } else if ph.is_supply_tab {
                 // Cards buried below the top of a non-building supply row must be dug out.
-                h += wt.down_weight * pile.len().saturating_sub(1) as u32;
+                h += wt.down_weight * (pile.len() - 1) as u32;
             }
-            if gr.kind == PileKind::Tableau
-                && (gr.require_valid_base || gr.swap_bases.is_some())
-                && !matches!(g.win, crate::game::Win::AllFull(wgi) if wgi as usize == gi)
-                && !pile
-                    .first()
-                    .is_some_and(|&c| g.empty_accepts(p as u16, c, s))
-            {
+            if ph.check_valid_base && !g.empty_accepts(p as u16, pile[0], s) {
                 h += pw;
             }
-            if self.builds[p] && gr.kind == PileKind::Tableau && !pile.is_empty() {
-                h += wt.disorder_weight;
-            }
-            if self.builds[p] {
-                let suit_runs =
-                    pr.moves == crate::rules::MoveUnit::SuitRun || self.suit_complete_runs;
+            if ph.builds {
+                if ph.kind == PileKind::Tableau {
+                    h += wt.disorder_weight;
+                }
+                let pr = &g.pile_rules[p];
                 for w in pile[down..].windows(2) {
                     if pr.fits[w[0].face() as usize] >> w[1].face() & 1 == 0
-                        || (suit_runs && w[0].suit() != w[1].suit())
+                        || (ph.suit_runs && w[0].suit() != w[1].suit())
                     {
                         h += wt.disorder_weight;
                     }
@@ -1599,20 +1631,17 @@ impl<'g, 'c> Ctx<'g, 'c> {
             }
             // A card resting on a card that its foundation needs sooner is in the way.
             if let Some(need) = &need {
-                let is_dump = pr.build.by == BuildBy::Any
-                    && pr.build.dir == crate::rules::Dir::Any
-                    && pr.build.blocked_ranks.is_empty();
                 let mut soonest = u8::MAX;
                 let mut prev_n = u8::MAX;
                 for c in pile {
                     let n = need[c.face() as usize];
                     if n > soonest {
                         h += wt.blocker_weight;
-                        if is_dump {
+                        if ph.is_dump {
                             h += (n - soonest) as u32;
                         }
                     }
-                    if is_dump && n > prev_n {
+                    if ph.is_dump && n > prev_n {
                         h += wt.blocker_weight;
                     }
                     soonest = soonest.min(n);
