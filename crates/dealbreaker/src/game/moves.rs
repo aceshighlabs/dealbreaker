@@ -2089,14 +2089,15 @@ impl Game {
             0..0
         };
 
-        // When scanning many source piles without hooks, pre-filter destination piles once in
+        // When scanning multiple source piles without hooks, pre-filter destination piles once in
         // O(npiles) so full single-card piles, dead gaps, and non-first empty symmetric piles
         // are never visited in the inner loop. Each entry is `(to, accept_mask, from_mask)`.
-        let use_active = only.is_none() && no_hooks && self.movable_piles.len() >= 8;
+        let use_active = only.is_none() && no_hooks && self.movable_piles.len() >= 4;
         let mut active_stack = [(0u16, 0u64, 0u64); 64];
         let mut active_len = 0usize;
         let mut active_heap: Vec<(u16, u64, u64)> = Vec::new();
         let mut union_accept_mask = 0u64;
+        let mut any_swap_target = false;
         if use_active {
             if npiles as usize > active_stack.len() {
                 active_heap.reserve(npiles as usize);
@@ -2241,7 +2242,12 @@ impl Game {
                     }
                     m
                 };
-                union_accept_mask |= if swap_possible { u64::MAX } else { accept_mask };
+                if swap_possible {
+                    any_swap_target = true;
+                    union_accept_mask = u64::MAX;
+                } else {
+                    union_accept_mask |= accept_mask;
+                }
                 if active_len < active_stack.len() && active_heap.is_empty() {
                     active_stack[active_len] = (to, accept_mask, from_mask);
                     active_len += 1;
@@ -2284,13 +2290,18 @@ impl Game {
             let fg = self.pile_group[from as usize];
             let src = &s.piles[from as usize];
             let src_len = src.len();
-            if use_active
-                && unit == 1
-                && self.jokers == 0
-                && (union_accept_mask >> src[src_len - 1].face()) & 1 == 0
-            {
-                return;
-            }
+            let src_mask = if use_active && self.jokers == 0 {
+                let mut m = 0u64;
+                for &c in &src[src_len - unit..] {
+                    m |= 1u64 << c.face();
+                }
+                if (union_accept_mask & m) == 0 {
+                    return;
+                }
+                m
+            } else {
+                u64::MAX
+            };
             let from_rule = self.rule(from);
             let from_kind = self.groups[fg as usize].kind;
             let from_moves = from_rule.moves;
@@ -2310,7 +2321,9 @@ impl Game {
             for ti in 0..target_count {
                 let (to, pre_accept_mask) = if use_active {
                     let (t, am, fm) = active_targets[ti];
-                    if fm & (1u64 << fg) == 0 {
+                    if (fm & (1u64 << fg)) == 0
+                        || (!any_swap_target && self.jokers == 0 && (am & src_mask) == 0)
+                    {
                         continue;
                     }
                     (t, Some(am))
@@ -2326,9 +2339,10 @@ impl Game {
                     continue;
                 }
                 let dst = &s.piles[to as usize];
-                if (tg.accept_first_round_only && s.redeals_used > 0)
-                    || !self.piles_full_ok(s, tg)
-                    || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize)
+                if !use_active
+                    && ((tg.accept_first_round_only && s.redeals_used > 0)
+                        || !self.piles_full_ok(s, tg)
+                        || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize))
                 {
                     continue;
                 }
