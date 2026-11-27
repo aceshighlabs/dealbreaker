@@ -458,6 +458,11 @@ impl Score {
             .all(|&p| !s.piles[p as usize].is_empty())
     }
 
+    /// True when cards can leave the scored group, so `bound()` is always `u32::MAX`.
+    pub(crate) fn is_unbounded(&self) -> bool {
+        matches!(self.pool, Pool::Unbounded)
+    }
+
     /// Does every row of the grid score at least `n` points as a hand of its own?
     pub(crate) fn every_row_scores(&self, s: &State, n: u32) -> bool {
         match &self.hands {
@@ -467,6 +472,21 @@ impl Score {
                 .iter()
                 .all(|l| poker_points(&self.line_counts(s, l), points, *monotone) >= n),
             HandScoring::Cribbage { .. } => false,
+        }
+    }
+
+    /// Total shortfall across rows below `target` (0 when every row meets `target`).
+    pub(crate) fn each_row_shortfall(&self, s: &State, target: u32) -> u32 {
+        match &self.hands {
+            HandScoring::Poker {
+                points, monotone, ..
+            } => self.lines[..self.rows as usize]
+                .iter()
+                .fold(0u32, |acc, l| {
+                    let v = poker_points(&self.line_counts(s, l), points, *monotone);
+                    acc.saturating_add(target.saturating_sub(v))
+                }),
+            HandScoring::Cribbage { .. } => target.saturating_mul(self.rows as u32),
         }
     }
 

@@ -440,8 +440,10 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
 }
 
 fn search(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_>) -> SolveResult {
-    if let (Some(target), true) = (game.target_score(), game.is_scored()) {
-        return reach_score(game, start, target, opts, stop);
+    if let (Some(target), Some(sc)) = (game.target_score(), game.score.as_ref()) {
+        if !sc.is_unbounded() {
+            return reach_score(game, start, target, opts, stop);
+        }
     }
     let mut ctx = Ctx::new(game, opts, stop);
     match opts.strategy {
@@ -600,13 +602,17 @@ fn effective_search(g: &Game, ordered_foundations: &[u16]) -> crate::rules::Sear
         s.fast_share = 90;
     } else if !ordered_foundations.is_empty()
         && g.groups.iter().any(|gr| {
+            let pr = &g.pile_rules[gr.start as usize];
             gr.kind == PileKind::Tableau
-                && g.pile_rules[gr.start as usize].moves == crate::rules::MoveUnit::Top
-                && g.pile_rules[gr.start as usize].build.by != BuildBy::None
+                && pr.build.by != BuildBy::None
+                && (pr.moves == crate::rules::MoveUnit::Top
+                    || (pr.moves == crate::rules::MoveUnit::SuitRun
+                        && pr.build.by != BuildBy::Suit))
         })
     {
-        // Single-card builders (Baker's Dozen, Forty Thieves, Numerica, etc.): burying a
-        // card needed sooner by a foundation is the main trap.
+        // Single-card builders (Baker's Dozen, Forty Thieves, Numerica, etc.) and suit-run
+        // movers on mixed-suit tableaux: burying a card needed sooner by a foundation is the
+        // main trap.
         s.blocker_weight = 4;
     }
     if g.total_cards > 60 {
@@ -1197,8 +1203,16 @@ impl<'g, 'c> Ctx<'g, 'c> {
     /// Lower is closer to a win. Not admissible; it orders the search.
     fn heuristic_with_need(&self, s: &State, need: Option<&[u8; FACES]>) -> u32 {
         if let Some(sc) = &self.g.score {
-            // Keep the most points in reach.
-            return 1_000_000 - sc.bound(self.g, s).min(1_000_000);
+            if let crate::game::Win::EachRowScore(target) = self.g.win {
+                return sc.each_row_shortfall(s, target);
+            }
+            // Keep the most points in reach (or maximize current score when unbounded).
+            let v = if sc.is_unbounded() {
+                sc.score(s)
+            } else {
+                sc.bound(self.g, s)
+            };
+            return 1_000_000 - v.min(1_000_000);
         }
         let g = self.g;
         let wt = &self.search;
@@ -1213,6 +1227,69 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     for &gi in gs {
                         for p in g.groups[gi as usize].piles() {
                             h += pw * s.piles[p as usize].len() as u32;
+                        }
+                    }
+                }
+                if let crate::game::Win::PilesEmpty(gi, piles, gs) = &g.win {
+                    let start = g.groups[*gi as usize].start;
+                    for &i in piles {
+                        h += pw * s.piles[(start + i) as usize].len() as u32;
+                    }
+                    for &eg in gs {
+                        for p in g.groups[eg as usize].piles() {
+                            h += pw * s.piles[p as usize].len() as u32;
+                        }
+                    }
+                }
+                if let crate::game::Win::RingRuns(gi, _runs, len) = g.win {
+                    let gr = &g.groups[gi as usize];
+                    let n = gr.count as usize;
+                    let base = gr.start as usize;
+                    for i in 0..n {
+                        let Some(&a) = s.piles[base + i].last() else {
+                            continue;
+                        };
+                        if !a.is_face_up() || a.is_joker() || a.rank() as u16 >= len {
+                            continue;
+                        }
+                        let next_ok = s.piles[base + (i + 1) % n].last().is_some_and(|&b| {
+                            b.is_face_up()
+                                && !b.is_joker()
+                                && b.suit() == a.suit()
+                                && b.rank() == a.rank() + 1
+                        });
+                        if !next_ok {
+                            h += pw;
+                        }
+                    }
+                }
+                if let crate::game::Win::ColorSplit(gi, red) = g.win {
+                    let gr = &g.groups[gi as usize];
+                    for (i, p) in gr.piles().enumerate() {
+                        let want = if (i as u16) < red {
+                            crate::card::Color::Red
+                        } else {
+                            crate::card::Color::Black
+                        };
+                        let wrong = s.piles[p as usize]
+                            .iter()
+                            .filter(|c| !c.is_joker() && c.color() != want)
+                            .count();
+                        h += pw * wrong as u32;
+                    }
+                }
+                if let crate::game::Win::PackOrder(gi) = g.win {
+                    let n = g.nranks as usize;
+                    let (suits, ranks) = (&g.rules().pack.suits, &g.rules().pack.ranks);
+                    for (i, p) in g.groups[gi as usize].piles().enumerate() {
+                        let ok = matches!(
+                            s.piles[p as usize].as_slice(),
+                            [c] if !c.is_joker()
+                                && c.suit() == suits[i / n]
+                                && c.rank() == ranks[i % n]
+                        );
+                        if !ok {
+                            h += pw;
                         }
                     }
                 }
@@ -1271,6 +1348,11 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         .sum();
                     h += pw * (n as u32).saturating_sub(have as u32);
                 }
+                if let crate::game::Win::CountAndSpread(_, _, spread) = g.win {
+                    for p in g.groups[spread as usize].piles() {
+                        h += pw * s.piles[p as usize].len().saturating_sub(1) as u32;
+                    }
+                }
                 if let crate::game::Win::TargetCard { discard, cards, .. } = g.win {
                     let target = s.aux[0];
                     let mut have = 0usize;
@@ -1309,6 +1391,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     has_build,
                     empty,
                     pile,
+                    bottom,
                     ..
                 } = &g.win
                 {
@@ -1342,6 +1425,30 @@ impl<'g, 'c> Ctx<'g, 'c> {
                             }
                         }
                         h += pw * bad;
+                    } else if let Some(want) = *length {
+                        let want = want as usize;
+                        for p in g.groups[*group as usize].piles() {
+                            let cards = &s.piles[p as usize];
+                            let len = cards.len();
+                            if len == 0 {
+                                continue;
+                            }
+                            let bad_bottom = bottom.is_some_and(|b| cards[0].rank() != b);
+                            if len == want && !bad_bottom {
+                                continue;
+                            }
+                            // Concave distance to nearest goal boundary (0 or `want`): strictly
+                            // improves whenever a card moves from a shorter pile to a longer one.
+                            let dist = if len < want {
+                                len.min(want - len)
+                            } else {
+                                len - want
+                            };
+                            h += pw * dist as u32;
+                            if bad_bottom {
+                                h += pw * 2;
+                            }
+                        }
                     }
                 }
                 if let crate::game::Win::AllIsolated { group, empty } = &g.win {
