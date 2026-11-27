@@ -99,6 +99,7 @@ impl Game {
             }
         }
         let mut s = self.deal_from(deck)?;
+        self.pick_target_card(&mut s, Some(rng))?;
         s.seed = seed;
         Ok(s)
     }
@@ -113,7 +114,50 @@ impl Game {
         if expect != got {
             return err("deck is not exactly the game's pack");
         }
-        self.deal_from(d)
+        let mut s = self.deal_from(d)?;
+        self.pick_target_card(&mut s, None)?;
+        Ok(s)
+    }
+
+    /// For `Win::TargetCard`, pick a target card face from the pack (excluding cards on the first
+    /// `exclude_piles` piles of `group`) and record it in `s.aux[0]`.
+    fn pick_target_card(&self, s: &mut State, rng: Option<&mut Rng>) -> Result<(), RulesError> {
+        let super::Win::TargetCard {
+            group,
+            exclude_piles,
+            ..
+        } = self.win
+        else {
+            return Ok(());
+        };
+        let g = &self.groups[group as usize];
+        let mut excluded: u64 = 0;
+        for i in 0..exclude_piles {
+            let p = (g.start + i) as usize;
+            for &c in &s.piles[p] {
+                if !c.is_joker() {
+                    excluded |= 1u64 << c.face();
+                }
+            }
+        }
+        let mut candidates = Vec::new();
+        for &su in &self.rules.pack.suits {
+            for &rk in &self.rules.pack.ranks {
+                let face = Card::new(su, rk).face();
+                if (excluded >> face) & 1 == 0 {
+                    candidates.push(face);
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return err("target_card: no valid target card left after excluding initial piles");
+        }
+        let idx = match rng {
+            Some(r) => r.below(candidates.len() as u64) as usize,
+            None => 0,
+        };
+        s.aux[0] = i16::from(candidates[idx]);
+        Ok(())
     }
 
     /// Fixed suit of a pile (via `empty_suit` or a single-suit `admits` mask), if any.

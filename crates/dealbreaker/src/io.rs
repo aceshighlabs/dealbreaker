@@ -187,6 +187,12 @@ impl Game {
                 return Err(StateError(format!("base_rank {r} is not 1..=13")));
             }
         }
+        if matches!(self.win, crate::game::Win::TargetCard { .. }) && !(0..52).contains(&s.aux[0]) {
+            return Err(StateError(format!(
+                "target card face {} is not 0..52",
+                s.aux[0]
+            )));
+        }
         if s.piles.len() != self.num_piles() {
             return Err(StateError(format!(
                 "{} piles, expected {}",

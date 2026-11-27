@@ -483,6 +483,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
     let autoplay_globally_allowed = rules.safe_autoplay
         && rules.aux.is_none()
         && rules.rounds.is_none()
+        && !matches!(rules.win, WinRule::TargetCard { .. })
         && rules.extract_second.is_none()
         && rules.redeal.is_none()
         && !stock_redeals_non_waste
@@ -2034,6 +2035,35 @@ fn compile_win(
                 empty: empty_gs,
             })
         }
+        WinRule::TargetCard {
+            group,
+            discard,
+            cards,
+            exclude_piles,
+        } => {
+            if rules.aux.is_some() || rules.rounds.is_some() {
+                return err("target_card win cannot be combined with aux or rounds");
+            }
+            let gi = find_group(rules, group)?;
+            let di = find_group(rules, discard)?;
+            if groups[gi as usize].count == 0 {
+                return err(format!("target_card win: {group:?} has no piles"));
+            }
+            if *exclude_piles > groups[gi as usize].count {
+                return err(format!(
+                    "target_card win: exclude_piles ({exclude_piles}) exceeds piles in {group:?}"
+                ));
+            }
+            if rules.pack.suits.len() * rules.pack.ranks.len() == 0 {
+                return err("target_card win requires non-joker cards in the pack");
+            }
+            Ok(Win::TargetCard {
+                group: gi,
+                discard: di,
+                cards: *cards,
+                exclude_piles: *exclude_piles,
+            })
+        }
     }
 }
 
@@ -2168,7 +2198,8 @@ impl Game {
             group,
             pile: Some(_),
             ..
-        } = &win
+        }
+        | Win::TargetCard { group, .. } = &win
         {
             let gi = *group as usize;
             groups[gi].symmetric = false;

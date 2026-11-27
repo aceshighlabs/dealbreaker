@@ -3144,6 +3144,16 @@ pub enum WinRule {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         empty: Vec<String>,
     },
+    /// `discard` holds at least `cards` cards and the first pile of `group` holds the target card
+    /// chosen at deal time (stored as its face index in `aux[0]`, chosen from the pack excluding
+    /// cards initially on the first `exclude_piles` piles of `group`).
+    TargetCard {
+        group: String,
+        discard: String,
+        cards: u16,
+        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        exclude_piles: u16,
+    },
 }
 
 /// Rounds of cribbage play, scored one round at a time.

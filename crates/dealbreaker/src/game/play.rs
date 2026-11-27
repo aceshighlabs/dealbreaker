@@ -2870,6 +2870,26 @@ impl Game {
                     .sum::<usize>()
                     >= *n as usize
             }
+            Win::TargetCard {
+                group,
+                discard,
+                cards,
+                ..
+            } => {
+                let target = s.aux[0];
+                if !(0..52).contains(&target) {
+                    return false;
+                }
+                let have: usize = self.groups[*discard as usize]
+                    .piles()
+                    .map(|p| s.piles[p as usize].len())
+                    .sum();
+                let p0 = self.groups[*group as usize].start as usize;
+                have >= *cards as usize
+                    && s.piles[p0]
+                        .first()
+                        .is_some_and(|c| !c.is_joker() && i16::from(c.face()) == target)
+            }
             Win::CountAndEmpty(g, n, empty) => {
                 self.groups[*g as usize]
                     .piles()

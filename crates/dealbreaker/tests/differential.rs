@@ -6729,3 +6729,43 @@ fn waste_match_swaps_three_by_three_no_redeal() {
 fn waste_match_swaps_three_by_three_one_redeal() {
     check(mini_waste_match_swaps(3, 3, 3, 1), 0..40);
 }
+
+#[test]
+fn target_card_collapse() {
+    // 8-card collapsing line where a deal-time target card (excluding the first 2 piles) must
+    // be the sole survivor on pile 0.
+    let mut tab = GroupRules::new("tableau", PileKind::Tableau, 8)
+        .build(BuildBy::SuitOrRank, Dir::Any)
+        .empty(EmptyRule::None)
+        .moves(MoveUnit::Top)
+        .max_cards(1);
+    tab.reach = Some(vec![1, 3]);
+    tab.replace_on_drop = Some("foundation".into());
+    tab.compact = true;
+    let mut r = Rules::new(
+        "mini target card",
+        small(1..=4, &[Suit::Clubs, Suit::Diamonds], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 1)
+                .build(BuildBy::None, Dir::Up)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::None),
+            tab,
+        ],
+        vec![
+            DealStep::to("tableau").counts(&[1, 1, 1, 0, 0, 0, 0, 0]),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("tableau");
+    st.first_empty = true;
+    r.stock = Some(st);
+    r.win = WinRule::TargetCard {
+        group: "tableau".into(),
+        discard: "foundation".into(),
+        cards: 7,
+        exclude_piles: 2,
+    };
+    check(r, 0..40);
+}

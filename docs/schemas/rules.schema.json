@@ -5038,6 +5038,42 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "`discard` holds at least `cards` cards and the first pile of `group` holds the target card chosen at deal time (stored as its face index in `aux[0]`, chosen from the pack excluding cards initially on the first `exclude_piles` piles of `group`).",
+          "type": "object",
+          "required": [
+            "target_card"
+          ],
+          "properties": {
+            "target_card": {
+              "type": "object",
+              "required": [
+                "cards",
+                "discard",
+                "group"
+              ],
+              "properties": {
+                "cards": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                },
+                "discard": {
+                  "type": "string"
+                },
+                "exclude_piles": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                },
+                "group": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     }

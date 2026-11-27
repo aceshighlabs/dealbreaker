@@ -214,7 +214,9 @@ impl CEvent {
 impl Game {
     /// Does this game keep counters?
     pub fn uses_aux(&self) -> bool {
-        self.aux.is_some() || self.rounds.is_some()
+        self.aux.is_some()
+            || self.rounds.is_some()
+            || matches!(self.win, crate::game::Win::TargetCard { .. })
     }
 
     fn aux_cond(&self, s: &State, c: &CCond, ctx: AuxCtx) -> bool {

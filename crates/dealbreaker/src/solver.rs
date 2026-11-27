@@ -1271,6 +1271,26 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         .sum();
                     h += pw * (n as u32).saturating_sub(have as u32);
                 }
+                if let crate::game::Win::TargetCard { discard, cards, .. } = g.win {
+                    let target = s.aux[0];
+                    let mut have = 0usize;
+                    let mut discarded_target = false;
+                    for p in g.groups[discard as usize].piles() {
+                        let pile = &s.piles[p as usize];
+                        have += pile.len();
+                        if !discarded_target
+                            && pile
+                                .iter()
+                                .any(|c| !c.is_joker() && i16::from(c.face()) == target)
+                        {
+                            discarded_target = true;
+                        }
+                    }
+                    h += pw * (cards as u32).saturating_sub(have as u32);
+                    if discarded_target {
+                        h += 10_000;
+                    }
+                }
                 if let crate::game::Win::AllFull(gi) = g.win {
                     for p in g.groups[gi as usize].piles() {
                         let pile = &s.piles[p as usize];

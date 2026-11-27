@@ -925,6 +925,14 @@ pub(crate) enum Win {
         group: u16,
         empty: Vec<u16>,
     },
+    /// `discard` holds at least `cards` cards and the first pile of `group` holds the target face
+    /// stored in `aux[0]`.
+    TargetCard {
+        group: u16,
+        discard: u16,
+        cards: u16,
+        exclude_piles: u16,
+    },
 }
 
 /// A game ready to play and solve: [`Rules`] compiled into tables.
