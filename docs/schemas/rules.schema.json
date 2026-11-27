@@ -2557,6 +2557,17 @@
           "description": "When a move leaves a pile of this group holding exactly one card fewer than the group has piles, all of them face down, those cards are turned up one by one and each goes onto a different one of the other piles (in order). The pile is then dealt one face-down card per other pile from the stock, then one more face up, as far as the stock lasts.",
           "type": "boolean"
         },
+        "staged_empty": {
+          "description": "Empty piles open sequentially in suit-mirrored columns with lowest-rank and no-existing-build guards. See [`StagedEmpty`].",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/StagedEmpty"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "staging": {
           "description": "A holding pile whose cards are cleared as a set once their total comes right (the reserve in games that discard card combinations). See [`Staging`].",
           "anyOf": [
@@ -4053,6 +4064,25 @@
           "items": {
             "$ref": "#/definitions/AsideRule"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "StagedEmpty": {
+      "description": "Part of [`GroupRules::staged_empty`]. Empty piles of the group open strictly in index order (`i - 1` must be non-empty). The first `stride` piles must each take a distinct suit, and every pile `i >= stride` must match the suit of pile `i - stride`. In addition, a card may start an empty pile only when:\n\n- no pile in `source` has a face-up top card of the same suit with a strictly lower rank, and - no non-empty pile in this group can currently accept the card under its build rule.",
+      "type": "object",
+      "required": [
+        "source",
+        "stride"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "stride": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
         }
       },
       "additionalProperties": false

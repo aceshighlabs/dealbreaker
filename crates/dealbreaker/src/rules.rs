@@ -911,6 +911,35 @@ pub struct GroupRules {
     /// four cards are face up. See [`TieredSet`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tiered_set: Option<TieredSet>,
+    /// Empty piles open sequentially in suit-mirrored columns with lowest-rank and
+    /// no-existing-build guards. See [`StagedEmpty`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged_empty: Option<StagedEmpty>,
+}
+
+/// Part of [`GroupRules::staged_empty`]. Empty piles of the group open strictly in index order
+/// (`i - 1` must be non-empty). The first `stride` piles must each take a distinct suit, and
+/// every pile `i >= stride` must match the suit of pile `i - stride`. In addition, a card may
+/// start an empty pile only when:
+///
+/// - no pile in `source` has a face-up top card of the same suit with a strictly lower rank, and
+/// - no non-empty pile in this group can currently accept the card under its build rule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct StagedEmpty {
+    pub stride: u16,
+    pub source: String,
+}
+
+impl StagedEmpty {
+    pub fn new(stride: u16, source: &str) -> StagedEmpty {
+        StagedEmpty {
+            stride,
+            source: source.to_string(),
+        }
+    }
 }
 
 /// Part of [`GroupRules::tiered_set`]. A card is worth its rank (ace 1 to king 13), a joker
@@ -1555,6 +1584,7 @@ impl GroupRules {
             staging: None,
             pair_flush: Vec::new(),
             tiered_set: None,
+            staged_empty: None,
         }
     }
 
@@ -1921,6 +1951,11 @@ impl GroupRules {
 
     pub fn tiered_set(mut self, t: TieredSet) -> Self {
         self.tiered_set = Some(t);
+        self
+    }
+
+    pub fn staged_empty(mut self, s: StagedEmpty) -> Self {
+        self.staged_empty = Some(s);
         self
     }
 

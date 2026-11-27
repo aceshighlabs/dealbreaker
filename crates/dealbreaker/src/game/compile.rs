@@ -367,6 +367,7 @@ fn compile_pile_rules(
         && !g.match_depth_suit
         && !g.requires_rank_on_prev
         && !g.requires_prev_non_empty
+        && g.staged_empty.is_none()
         && g.requires_same_index_non_empty.is_none()
         && g.accept_when_same_index_empty.is_none()
         && !g.accept_any_on_single
@@ -418,6 +419,7 @@ fn compile_pile_rules(
             && g.pair_flush.is_empty()
             && g.staging.is_none()
             && g.tiered_set.is_none()
+            && g.staged_empty.is_none()
             && !g.lock_build_dir
             && !g.lock_pile_dir
             && g.rank_sequence.is_empty()
@@ -515,6 +517,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 || gr.spill_when_hollow
                 || gr.staging.is_some()
                 || gr.tiered_set.is_some()
+                || gr.staged_empty.is_some()
                 || gr.match_depth_suit
                 || matches!(gr.empty, Some(EmptyRule::AfterPileBottom { .. }))
                 || gr
@@ -804,6 +807,19 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
                 })
             }
         };
+        let staged_empty = match &g.staged_empty {
+            None => None,
+            Some(se) => {
+                if se.stride == 0 {
+                    return err(format!(
+                        "{:?}: staged_empty stride must be at least 1",
+                        g.name
+                    ));
+                }
+                let src = find_group(rules, &se.source)?;
+                Some((se.stride, src))
+            }
+        };
         let staging = match &g.staging {
             None => None,
             Some(st) => {
@@ -1081,6 +1097,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             refill_self_on_leave: g.refill_self_on_leave,
             staging,
             tiered_set,
+            staged_empty,
             pair_flush,
         };
         grp.symmetric = g.layout.is_none()
@@ -2580,6 +2597,7 @@ impl Game {
                     && !gr.accept_only_when_empty
                     && !gr.requires_rank_on_prev
                     && !gr.requires_prev_non_empty
+                    && gr.staged_empty.is_none()
                     && gr.requires_same_index_non_empty.is_none()
                     && gr.accept_when_same_index_empty.is_none()
                     && !gr.accept_any_on_single

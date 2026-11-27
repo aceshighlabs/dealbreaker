@@ -6817,3 +6817,37 @@ fn wrap_mid_deal_and_bonus_redeals() {
     r.win = WinRule::Empty(vec!["stock".into(), "waste".into()]);
     check(r, 0..40);
 }
+
+#[test]
+fn staged_empty_foundations() {
+    // 2-suit 4-rank mini-game with 4 foundations (2 columns x stride 2) opening sequentially,
+    // mirroring suits across columns, and requiring the lowest available rank of the suit with
+    // no existing foundation accepting the card.
+    let mut found = GroupRules::new("foundation", PileKind::Foundation, 4)
+        .build(BuildBy::Suit, Dir::Up)
+        .empty(EmptyRule::Any)
+        .moves(MoveUnit::None)
+        .max_accept(1)
+        .max_cards(4)
+        .staged_empty(StagedEmpty::new(2, "tableau"));
+    found.build.as_mut().unwrap().wrap = true;
+    let mut r = Rules::new(
+        "mini staged empty",
+        small(1..=4, &[Suit::Clubs, Suit::Diamonds], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            found,
+            GroupRules::new("tableau", PileKind::Tableau, 2)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top)
+                .max_accept(0),
+        ],
+        vec![
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r.stock = Some(StockRules::to("tableau"));
+    r.win = WinRule::AllOnFoundations;
+    check(r, 0..40);
+}

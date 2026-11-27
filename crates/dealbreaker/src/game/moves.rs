@@ -1759,6 +1759,56 @@ impl Game {
         {
             return false;
         }
+        if let Some((stride, src_gi)) = tg.staged_empty {
+            if dst.is_empty() {
+                if card.is_joker() {
+                    return false;
+                }
+                let idx = to - tg.start;
+                if idx > 0 && s.piles[to as usize - 1].is_empty() {
+                    return false;
+                }
+                if idx >= stride {
+                    let prev_suit = s.piles[(to - stride) as usize]
+                        .first()
+                        .filter(|c| !c.is_joker())
+                        .map(|c| c.suit());
+                    if prev_suit != Some(card.suit()) {
+                        return false;
+                    }
+                } else {
+                    for k in 0..stride.min(tg.count) {
+                        if let Some(&b) = s.piles[(tg.start + k) as usize].first() {
+                            if !b.is_joker() && b.suit() == card.suit() {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                for p in self.groups[src_gi as usize].piles() {
+                    if let Some(&top) = s.piles[p as usize].last() {
+                        if top.is_face_up()
+                            && !top.is_joker()
+                            && top.suit() == card.suit()
+                            && top.rank() < card.rank()
+                        {
+                            return false;
+                        }
+                    }
+                }
+                for p in tg.piles() {
+                    let pile = &s.piles[p as usize];
+                    if let Some(&top) = pile.last() {
+                        if top.is_face_up()
+                            && pile.len() < self.rule(p).max_cards as usize
+                            && self.rule(p).fits[top.face() as usize] >> card.face() & 1 != 0
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
         if let Some(limit) = tg.max_same_rank {
             if !card.is_joker() {
                 let r = card.rank();

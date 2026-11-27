@@ -335,6 +335,8 @@ pub(crate) struct Group {
     pub staging: Option<CompiledStaging>,
     pub pair_flush: Vec<CompiledPairFlush>,
     pub tiered_set: Option<CompiledTieredSet>,
+    /// `(stride, source_group_index)` for [`GroupRules::staged_empty`].
+    pub staged_empty: Option<(u16, u16)>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -639,6 +641,7 @@ impl Group {
             || !self.pair_flush.is_empty()
             || self.staging.is_some()
             || self.tiered_set.is_some()
+            || self.staged_empty.is_some()
     }
 
     /// Internal single-pile scratch group (used for redeal gathering).
@@ -758,6 +761,7 @@ impl Group {
             staging: None,
             pair_flush: Vec::new(),
             tiered_set: None,
+            staged_empty: None,
         }
     }
 }
