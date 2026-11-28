@@ -997,6 +997,9 @@ pub struct Game {
     pub(crate) compress_talon: bool,
     /// Talon walk can prefilter waste cards with a single 64-bit acceptance mask.
     pub(crate) simple_talon_filter: bool,
+    /// Unlimited-redeal draw-1 stock-to-waste talon where every card in stock+waste is freely
+    /// playable at any time regardless of split position or order.
+    pub(crate) free_draw1_talon: bool,
     /// No compact, refill, auto-stock, or hooks: `settle` only needs `auto_flip`.
     pub(crate) simple_settle: bool,
     /// Piles that can ever be a move source (`moves != MoveUnit::None`).

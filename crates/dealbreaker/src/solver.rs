@@ -1123,6 +1123,8 @@ impl<'g, 'c> Ctx<'g, 'c> {
         } else {
             if self.fast {
                 moves.retain(|m| !self.pointless_split(s, *m));
+            } else {
+                self.prune_dominated(s, &mut moves);
             }
             if !g.compress_talon && g.can_deal(s) {
                 moves.push(Move::new(Action::Deal));
@@ -1234,7 +1236,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 g.gen_actions(s, Some(waste), &mut buf);
             }
             let mut talon_forced = false;
-            if st.only_when_empty || (self.fast && st.deal_count(s.redeals_used) == 1) {
+            if st.only_when_empty
+                || (g.free_draw1_talon && self.autoplay)
+                || (self.fast && st.deal_count(s.redeals_used) == 1)
+            {
                 if let Some(m) = self.forced(s, &buf) {
                     buf.clear();
                     buf.push(m);
@@ -1420,6 +1425,111 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 None => g.empty_accepts(p, exposed, s),
                 Some(t) => g.rule(p).fits[t.face() as usize] >> exposed.face() & 1 != 0,
             })
+    }
+
+    /// Sound dominance pruning for exact search (`self.fast == false`).
+    ///
+    /// Drops moves that are provably never needed in any minimal winning line:
+    /// 1. **Safe worry-back**: pulling a card off an autoplay-safe foundation when every card on
+    ///    that foundation already has all of its table dependents on foundations.
+    /// 2. **Equivalent run-split**: splitting a built run between two non-empty piles of the same
+    ///    symmetric unbounded `Run` group when the exposed card and destination top accept the
+    ///    exact same cards (`fits[exposed] == fits[top_to]`) and the exposed card cannot go to a
+    ///    foundation.
+    fn prune_dominated(&self, s: &State, moves: &mut Vec<Move>) {
+        let g = self.g;
+        if g.hooks.is_some()
+            || g.jokers > 0
+            || g.score.is_some()
+            || g.redeal.is_some()
+            || !matches!(g.win, crate::game::Win::AllOnFoundations)
+            || !g.removal.is_empty()
+            || g.extract.is_some()
+            || !g.pick_piles.is_empty()
+        {
+            return;
+        }
+        let mut on_found: Option<[u8; FACES]> = None;
+        let base_ready = g.choose_base.is_none() || s.base_rank.is_some();
+        moves.retain(|&m| {
+            let Action::Transfer { from, to, count } = m.action else {
+                return true;
+            };
+            // 1. Safe worry-back dominance.
+            if self.autoplay
+                && base_ready
+                && g.pile_kind(from) == PileKind::Foundation
+                && g.rule(from).autoplay
+            {
+                let tg = g.group_of(to);
+                if tg.replace_on_drop.is_none()
+                    && tg.swap_bases.is_none()
+                    && tg.push_off_to.is_empty()
+                    && !tg.empty_needs_first_full
+                {
+                    let counts = on_found.get_or_insert_with(|| self.foundation_counts(s));
+                    let all_safe = s.piles[from as usize].iter().all(|c| {
+                        g.dependents[c.face() as usize]
+                            .iter()
+                            .all(|&f| counts[f as usize] >= g.copies)
+                    });
+                    if all_safe {
+                        return false;
+                    }
+                }
+            }
+            // 2. Equivalent run-split dominance.
+            if !self.stock_deals_to_building {
+                let fgi = g.pile_group[from as usize] as usize;
+                let tgi = g.pile_group[to as usize] as usize;
+                if fgi == tgi && g.is_group_symmetric(fgi, s) {
+                    let fr = g.rule(from);
+                    let fg = &g.groups[fgi];
+                    if fr.moves == crate::rules::MoveUnit::Run
+                        && fg.move_fits.is_empty()
+                        && fg.simple_accept
+                        && fr.max_cards == u16::MAX
+                        && fr.max_accept == u16::MAX
+                        && fr.empty_max_accept == u16::MAX
+                        && fr.non_empty_max_accept == u16::MAX
+                        && fr.min_accept <= 1
+                        && g.targets_for_group[fgi].iter().all(|&p| {
+                            g.pile_group[p as usize] as usize == fgi
+                                || g.pile_kind(p) == PileKind::Foundation
+                        })
+                    {
+                        let src = &s.piles[from as usize];
+                        let dst = &s.piles[to as usize];
+                        let n = count as usize;
+                        if !dst.is_empty() && n < src.len() {
+                            let exposed = src[src.len() - n - 1];
+                            let bottom = src[src.len() - n];
+                            let top_to = *dst.last().unwrap();
+                            if exposed.is_face_up()
+                                && top_to.is_face_up()
+                                && (fr.fits[exposed.face() as usize] >> bottom.face()) & 1 != 0
+                                && fr.fits[exposed.face() as usize]
+                                    == fr.fits[top_to.face() as usize]
+                            {
+                                let can_found = (0..g.num_piles() as u16)
+                                    .filter(|&p| g.pile_kind(p) == PileKind::Foundation)
+                                    .any(|p| match s.piles[p as usize].last() {
+                                        None => g.empty_accepts(p, exposed, s),
+                                        Some(t) => {
+                                            g.rule(p).fits[t.face() as usize] >> exposed.face() & 1
+                                                != 0
+                                        }
+                                    });
+                                if !can_found {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            true
+        });
     }
 
     /// A move that can be made without losing anything, if the rules allow finding one.
@@ -2119,6 +2229,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
         let g = self.g;
         let mut h = Hasher::new();
         for (gi, gr) in g.groups.iter().enumerate() {
+            if g.free_draw1_talon && matches!(gr.kind, PileKind::Stock | PileKind::Waste) {
+                continue;
+            }
             let r = gr.start as usize..(gr.start + gr.count) as usize;
             if g.is_group_symmetric(gi, s) && gr.count > 1 {
                 let mut sum = 0u128;
@@ -2144,6 +2257,17 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 }
             }
             h.write_u128(0x5eed);
+        }
+        if g.free_draw1_talon {
+            // Order and stock/waste split do not affect reachability: hash as a face multiset.
+            let sp = g.stock.as_ref().unwrap().pile as usize;
+            let wp = g.waste.unwrap() as usize;
+            let mut sum = 0u128;
+            for &c in s.piles[sp].iter().chain(s.piles[wp].iter()) {
+                sum = sum.wrapping_add(prefix_step(PREFIX_SEED, c.face()));
+            }
+            h.write_u128(sum);
+            h.write_u128((s.piles[sp].len() + s.piles[wp].len()) as u128);
         }
         h.write_u128(s.redeals_used as u128);
         h.write_u128(s.base_rank.unwrap_or(0) as u128);

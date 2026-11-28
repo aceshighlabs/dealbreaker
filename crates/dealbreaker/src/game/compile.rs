@@ -2387,6 +2387,7 @@ impl Game {
             any_autoplay: false,
             compress_talon,
             simple_talon_filter: false,
+            free_draw1_talon: false,
             simple_settle,
             movable_piles: Vec::new(),
             pick_piles: Vec::new(),
@@ -2903,6 +2904,43 @@ impl Game {
                             && !self.pile_rules[to as usize].complete_runs
                     })
             });
+        let never_accepts = |p: usize| -> bool {
+            let pr = &self.pile_rules[p];
+            let gr = &self.groups[self.pile_group[p] as usize];
+            pr.build.by == BuildBy::None
+                && pr.empty == EmptyRule::None
+                && !pr.complete_runs
+                && gr.unrestricted_from == 0
+                && gr.rank_sequence.is_empty()
+                && !gr.accept_any_on_single
+                && gr.swap_bases.is_none()
+                && gr.push_off_to.is_empty()
+                && gr.final_from_same_index.is_none()
+        };
+        self.free_draw1_talon = self.simple_talon_filter
+            && self.score.is_none()
+            && self.redeal.is_none()
+            && self.stock.as_ref().is_some_and(|st| {
+                st.redeals == u32::MAX
+                    && st.count == 1
+                    && st.count_per_round.is_empty()
+                    && st.max_deals.is_none()
+                    && !st.only_when_empty
+                    && !st.require_no_empty
+                    && st.require_no_empty_group.is_none()
+                    && st.require_group_empty.is_none()
+                    && !st.skip_empty
+                    && !st.first_empty
+                    && !st.redeal_gather_only
+                    && !st.redeal_shuffle
+                    && !st.redeal_deal_all_alternating
+                    && !st.redeal_flip_stock
+                    && !st.redeal_reverse
+                    && never_accepts(st.pile as usize)
+            })
+            && self.waste.is_some_and(|w| {
+                self.pile_rules[w as usize].moves == MoveUnit::Top && never_accepts(w as usize)
+            });
     }
 
     /// Compile rules with [`crate::hooks::Hooks`] for the parts data can't say.
@@ -2934,6 +2972,7 @@ impl Game {
         g.hooks = Some(hooks);
         g.simple_settle = false;
         g.simple_talon_filter = false;
+        g.free_draw1_talon = false;
         for gr in &mut g.groups {
             gr.simple_movable = false;
             gr.simple_accept = false;
