@@ -4,6 +4,13 @@
   "description": "Hint settings.",
   "type": "object",
   "properties": {
+    "max_candidates": {
+      "description": "Maximum ranked candidates returned by [`hints`] (default 3).",
+      "default": 3,
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
     "samples": {
       "description": "Random guesses at the hidden cards (ignored when nothing is hidden).",
       "default": 16,

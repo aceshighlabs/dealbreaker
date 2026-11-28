@@ -1245,6 +1245,130 @@ impl Game {
         Ok(())
     }
 
+    /// Play a single step on a clone of `s`, returning rich player-visible details (cards moved,
+    /// destination card, any face-down cards flipped face-up, and human-readable text) together
+    /// with the resulting state.
+    pub fn describe_step(
+        &self,
+        s: &State,
+        step: &Step,
+    ) -> Result<(StepDetails, State), IllegalStep> {
+        let mv = self
+            .step_to_move(s, step)
+            .ok_or_else(|| IllegalStep(step.clone()))?;
+        let mut cards = Vec::new();
+        let mut onto = None;
+        match step {
+            Step::Move { from, to, count } => {
+                if let Some(fp) = self.pile_index(&from.group, from.index) {
+                    let pile = &s.piles[fp as usize];
+                    let start = pile.len().saturating_sub(*count as usize);
+                    cards.extend(pile[start..].iter().map(|c| c.to_string()));
+                }
+                if let Some(tp) = self.pile_index(&to.group, to.index) {
+                    onto = s.piles[tp as usize].last().map(|c| c.to_string());
+                }
+            }
+            Step::Pick { from, to, index } => {
+                if let Some(fp) = self.pile_index(&from.group, from.index) {
+                    if let Some(c) = s.piles[fp as usize].get(*index as usize) {
+                        cards.push(c.to_string());
+                    }
+                }
+                if let Some(tp) = self.pile_index(&to.group, to.index) {
+                    onto = s.piles[tp as usize].last().map(|c| c.to_string());
+                }
+            }
+            Step::Extract { from, to } => {
+                if let Some(fp) = self.pile_index(&from.group, from.index) {
+                    let pile = &s.piles[fp as usize];
+                    if pile.len() >= 2 {
+                        cards.push(pile[pile.len() - 2].to_string());
+                    }
+                }
+                if let Some(tp) = self.pile_index(&to.group, to.index) {
+                    onto = s.piles[tp as usize].last().map(|c| c.to_string());
+                }
+            }
+            Step::Remove { piles } => {
+                for r in piles {
+                    if let Some(p) = self.pile_index(&r.group, r.index) {
+                        if let Some(c) = s.piles[p as usize].last() {
+                            cards.push(c.to_string());
+                        }
+                    }
+                }
+            }
+            Step::DealSecondary { from, to } => {
+                if let Some(fp) = self.pile_index(&from.group, from.index) {
+                    if let Some(c) = s.piles[fp as usize].last() {
+                        cards.push(c.up().to_string());
+                    }
+                }
+                if let Some(tp) = self.pile_index(&to.group, to.index) {
+                    onto = s.piles[tp as usize].last().map(|c| c.to_string());
+                }
+            }
+            Step::Deal | Step::Redeal => {}
+        }
+
+        let mut next = s.clone();
+        let mut j = Vec::new();
+        self.apply(&mut next, mv, &mut j);
+
+        let mut flipped = Vec::new();
+        for g in self
+            .groups
+            .iter()
+            .filter(|g| !g.hidden && g.kind != PileKind::Stock)
+        {
+            for p in g.piles() {
+                let before = &s.piles[p as usize];
+                let after = &next.piles[p as usize];
+                let shared = before.len().min(after.len());
+                for i in 0..shared {
+                    if !before[i].is_face_up()
+                        && after[i].is_face_up()
+                        && before[i].face() == after[i].face()
+                    {
+                        flipped.push(FlippedCard {
+                            pile: self.pile_ref(p),
+                            card: after[i].to_string(),
+                        });
+                    }
+                }
+            }
+        }
+
+        let text = format_step_details(step, &cards, onto.as_deref());
+        Ok((
+            StepDetails {
+                step: step.clone(),
+                cards,
+                onto,
+                flipped,
+                text,
+            },
+            next,
+        ))
+    }
+
+    /// Replay `steps` from `initial` and return rich player-visible details for each step.
+    pub fn describe_steps(
+        &self,
+        initial: &State,
+        steps: &[Step],
+    ) -> Result<Vec<StepDetails>, IllegalStep> {
+        let mut cur = initial.clone();
+        let mut out = Vec::with_capacity(steps.len());
+        for step in steps {
+            let (details, next) = self.describe_step(&cur, step)?;
+            out.push(details);
+            cur = next;
+        }
+        Ok(out)
+    }
+
     fn deal_step_kind(&self, s: &State) -> Step {
         if self.redeal.is_some() {
             return Step::Redeal;
@@ -1363,6 +1487,61 @@ impl fmt::Display for Step {
             Step::DealSecondary { from, to } => write!(f, "deal {from} -> {to}"),
             Step::Extract { from, to } => write!(f, "{from} (second card) -> {to}"),
         }
+    }
+}
+
+/// A card turned face-up as an automatic consequence of a step.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FlippedCard {
+    pub pile: PileRef,
+    pub card: String,
+}
+
+/// Player-visible details for a single step, including card names and any cards flipped face-up.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct StepDetails {
+    pub step: Step,
+    /// Cards explicitly moved or removed by this step (bottom to top), when applicable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<String>,
+    /// Top card of the destination pile before the step, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onto: Option<String>,
+    /// Cards that were face-down before the step and are face-up afterward.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flipped: Vec<FlippedCard>,
+    /// Human-readable description (e.g. `"7H -> 8S (tableau 4 -> tableau 2)"`).
+    pub text: String,
+}
+
+fn format_step_details(step: &Step, cards: &[String], onto: Option<&str>) -> String {
+    let target = onto.unwrap_or("empty");
+    match step {
+        Step::Deal | Step::Redeal => step.to_string(),
+        Step::Move { from, to, count: 1 } if !cards.is_empty() => {
+            format!("{} -> {target} ({from} -> {to})", cards[0])
+        }
+        Step::Move { from, to, count } if !cards.is_empty() => {
+            format!("{} ({count} cards) -> {target} ({from} -> {to})", cards[0])
+        }
+        Step::Pick { from, to, index } if !cards.is_empty() => {
+            format!("{} -> {target} ({from}[{index}] -> {to})", cards[0])
+        }
+        Step::Extract { from, to } if !cards.is_empty() => {
+            format!("{} -> {target} ({from} (second card) -> {to})", cards[0])
+        }
+        Step::DealSecondary { from, to } if !cards.is_empty() => {
+            format!("deal {} -> {target} ({from} -> {to})", cards[0])
+        }
+        Step::Remove { piles } if !cards.is_empty() => {
+            let names: Vec<String> = piles.iter().map(|p| p.to_string()).collect();
+            format!("remove {} ({})", cards.join(" + "), names.join(" + "))
+        }
+        _ => step.to_string(),
     }
 }
 
@@ -1828,5 +2007,52 @@ mod tests {
         assert_eq!(g.empty_set(t as u16 + 1, &s), 0);
         // Now col 0 row 0 has empty above col 0 row 1 (non-empty) -> CompactColumns can_deal is true.
         assert!(g.can_deal(&s));
+    }
+
+    #[test]
+    fn describe_step_and_steps_report_cards_onto_and_flips() {
+        let fc = Game::new(presets::freecell()).unwrap();
+        let s = fc.deal(1);
+        let step = fc
+            .legal_steps(&s)
+            .into_iter()
+            .find(|st| matches!(st, Step::Move { .. }))
+            .expect("freecell has legal moves");
+        let (details, next) = fc.describe_step(&s, &step).unwrap();
+        assert_eq!(details.step, step);
+        assert_eq!(details.cards.len(), 1);
+        assert!(details.text.contains(&details.cards[0]));
+        assert!(details.flipped.is_empty());
+
+        // describe_steps matches sequential play_step.
+        let mut s2 = s.clone();
+        fc.play_step(&mut s2, &step).unwrap();
+        assert_eq!(next, s2);
+        let list = fc.describe_steps(&s, &[step]).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0], details);
+
+        // Klondike flip detection: move a tableau card that exposes a face-down card.
+        let kl = Game::new(presets::klondike1()).unwrap();
+        let mut found_flip = false;
+        for seed in 1..=20 {
+            let ks = kl.deal(seed);
+            for st in kl.legal_steps(&ks) {
+                let (d, _) = kl.describe_step(&ks, &st).unwrap();
+                if !d.flipped.is_empty() {
+                    assert_eq!(d.flipped[0].pile.group, "tableau");
+                    assert!(!d.flipped[0].card.starts_with('~'));
+                    found_flip = true;
+                    break;
+                }
+            }
+            if found_flip {
+                break;
+            }
+        }
+        assert!(
+            found_flip,
+            "expected at least one Klondike move to flip a face-down card"
+        );
     }
 }

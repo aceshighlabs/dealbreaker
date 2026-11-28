@@ -562,6 +562,180 @@ pub fn finalize_batch(mut deals: Vec<DealGrade>) -> BatchGrade {
     }
 }
 
+/// Options for [`find_deal`] and [`find_deal_with_cancel`].
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+#[non_exhaustive]
+pub struct FindDealOptions {
+    /// First seed to try (default: 1).
+    pub start_seed: u64,
+    /// Maximum number of seeds to try before giving up (default: 100).
+    pub max_attempts: u32,
+    /// Required difficulty tier. `None` matches any solvable deal (and skips playouts unless
+    /// `compute_grade` is `true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difficulty: Option<Difficulty>,
+    /// Grading options used when `difficulty` is `Some` or `compute_grade` is `true`
+    /// (also supplies `grade.solve` for solvability checks).
+    pub grade: GradeOptions,
+    /// Compute a full [`DealGrade`] even when `difficulty` is `None` (default: false).
+    pub compute_grade: bool,
+    /// Include the winning line of steps in [`FoundDeal::steps`] (default: false).
+    pub include_solution: bool,
+}
+
+impl Default for FindDealOptions {
+    fn default() -> Self {
+        FindDealOptions {
+            start_seed: 1,
+            max_attempts: 100,
+            difficulty: None,
+            grade: GradeOptions::default(),
+            compute_grade: false,
+            include_solution: false,
+        }
+    }
+}
+
+impl FindDealOptions {
+    pub fn start_seed(mut self, seed: u64) -> Self {
+        self.start_seed = seed;
+        self
+    }
+
+    pub fn max_attempts(mut self, n: u32) -> Self {
+        self.max_attempts = n;
+        self
+    }
+
+    pub fn difficulty(mut self, d: Difficulty) -> Self {
+        self.difficulty = Some(d);
+        self
+    }
+
+    pub fn grade(mut self, opts: GradeOptions) -> Self {
+        self.grade = opts;
+        self
+    }
+
+    pub fn compute_grade(mut self, on: bool) -> Self {
+        self.compute_grade = on;
+        self
+    }
+
+    pub fn include_solution(mut self, on: bool) -> Self {
+        self.include_solution = on;
+        self
+    }
+}
+
+/// A deal found by [`find_deal`] matching the requested solvability / difficulty criteria.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FoundDeal {
+    /// Seed that produced this deal.
+    pub seed: u64,
+    /// Initial position of the found deal.
+    pub state: crate::StateData,
+    /// Number of seeds tried (1 = first seed matched).
+    pub attempts: u32,
+    /// Deal grade, populated when `difficulty` was requested or `compute_grade` was `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<DealGrade>,
+    /// Winning steps, populated when `include_solution` was `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<crate::Step>>,
+}
+
+/// Search sequentially from `opts.start_seed` for a solvable deal (optionally matching a target
+/// [`Difficulty`]). Returns `None` if no matching deal is found within `opts.max_attempts`.
+pub fn find_deal(game: &Game, opts: &FindDealOptions) -> Option<FoundDeal> {
+    find_deal_inner(game, opts, None)
+}
+
+/// Like [`find_deal`], stopping early with `None` if `cancel` becomes `true`.
+pub fn find_deal_with_cancel(
+    game: &Game,
+    opts: &FindDealOptions,
+    cancel: &AtomicBool,
+) -> Option<FoundDeal> {
+    find_deal_inner(game, opts, Some(cancel))
+}
+
+fn find_deal_inner(
+    game: &Game,
+    opts: &FindDealOptions,
+    cancel: Option<&AtomicBool>,
+) -> Option<FoundDeal> {
+    if game.is_scored() && game.target_score().is_none() {
+        return None;
+    }
+    let need_grade = opts.difficulty.is_some() || opts.compute_grade;
+    let mut solve_opts = opts.grade.solve.clone();
+    if !opts.include_solution {
+        solve_opts.shorten = false;
+    }
+    for attempt in 0..opts.max_attempts {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let seed = opts.start_seed.wrapping_add(attempt as u64);
+        let state = game.deal(seed);
+        let res = match cancel {
+            Some(c) => solve_with_cancel(game, &state, &solve_opts, c),
+            None => solve(game, &state, &solve_opts),
+        };
+        let Outcome::Solved(moves) = res.outcome else {
+            continue;
+        };
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return None;
+        }
+        let mut deal_grade = None;
+        if need_grade {
+            let step_count = game.steps(&state, &moves).len();
+            let playout_seed = opts.grade.seed.wrapping_add(seed);
+            let playout_wins =
+                run_playouts(game, &state, opts.grade.playouts, playout_seed, cancel);
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return None;
+            }
+            let score = deal_score(res.states, playout_wins, opts.grade.playouts);
+            let playout_win_rate =
+                (opts.grade.playouts > 0).then(|| playout_wins as f32 / opts.grade.playouts as f32);
+            let cutoffs = opts.grade.cutoffs.unwrap_or_default();
+            let difficulty = cutoffs.classify(score);
+            if let Some(want) = opts.difficulty {
+                if difficulty != want {
+                    continue;
+                }
+            }
+            deal_grade = Some(DealGrade::Solvable {
+                difficulty,
+                metrics: DealMetrics {
+                    score,
+                    playout_win_rate,
+                    playout_wins,
+                    playouts: opts.grade.playouts,
+                    states: res.states,
+                    steps: step_count,
+                },
+            });
+        }
+        let steps = opts.include_solution.then(|| game.steps(&state, &moves));
+        return Some(FoundDeal {
+            seed,
+            state: game.state_to_data(&state),
+            attempts: attempt + 1,
+            grade: deal_grade,
+            steps,
+        });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,5 +840,50 @@ mod tests {
                 assert_eq!(d.difficulty(), None);
             }
         }
+    }
+
+    #[test]
+    fn find_deal_solvable_and_difficulty_targeted() {
+        let fc = Game::new(presets::freecell()).unwrap();
+        let found = find_deal(
+            &fc,
+            &FindDealOptions::default()
+                .start_seed(1)
+                .max_attempts(10)
+                .include_solution(true),
+        )
+        .expect("freecell should find a solvable deal quickly");
+        assert_eq!(found.seed, 1);
+        assert_eq!(found.attempts, 1);
+        assert!(found.grade.is_none());
+        let steps = found.steps.as_ref().expect("solution requested");
+        let mut s = fc.state_from_data(&found.state).unwrap();
+        for st in steps {
+            fc.play_step(&mut s, st).unwrap();
+        }
+        assert!(fc.is_won(&s));
+
+        // Difficulty-targeted deal with grading enabled.
+        let easy = find_deal(
+            &fc,
+            &FindDealOptions::default()
+                .start_seed(1)
+                .max_attempts(20)
+                .difficulty(Difficulty::Easy)
+                .grade(
+                    GradeOptions::default()
+                        .playouts(8)
+                        .cutoffs(DifficultyCutoffs::new(0.8, 0.95)),
+                ),
+        )
+        .expect("should find an easy deal with generous cutoff");
+        assert_eq!(
+            easy.grade.as_ref().and_then(DealGrade::difficulty),
+            Some(Difficulty::Easy)
+        );
+
+        // Pre-triggered cancel returns None immediately.
+        let cancel = AtomicBool::new(true);
+        assert!(find_deal_with_cancel(&fc, &FindDealOptions::default(), &cancel).is_none());
     }
 }

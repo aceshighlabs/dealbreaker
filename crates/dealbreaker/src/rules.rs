@@ -3743,4 +3743,59 @@ impl Rules {
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("rules serialize")
     }
+
+    /// Return a copy of these rules with `patch` applied using RFC 7396 JSON Merge Patch.
+    ///
+    /// Object fields are merged recursively; `null` removes a field (falling back to its default),
+    /// and arrays or scalars replace the existing value.
+    pub fn patch(&self, patch: &serde_json::Value) -> Result<Rules, serde_json::Error> {
+        let mut base = serde_json::to_value(self)?;
+        merge_json_value(&mut base, patch);
+        serde_json::from_value(base)
+    }
+
+    /// Return a copy of these rules with a JSON Merge Patch string applied (e.g.
+    /// `'{"stock":{"deal":3}}'`).
+    pub fn patch_json(&self, patch_json: &str) -> Result<Rules, serde_json::Error> {
+        let patch: serde_json::Value = serde_json::from_str(patch_json)?;
+        self.patch(&patch)
+    }
+}
+
+fn merge_json_value(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (base, patch) {
+        (serde_json::Value::Object(base_map), serde_json::Value::Object(patch_map)) => {
+            for (k, v) in patch_map {
+                if v.is_null() {
+                    base_map.remove(k);
+                } else if let Some(existing) = base_map.get_mut(k) {
+                    merge_json_value(existing, v);
+                } else {
+                    base_map.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        (base_slot, patch_val) => {
+            *base_slot = patch_val.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod patch_tests {
+    #[test]
+    fn patch_json_modifies_preset_fields() {
+        let kl1 = crate::presets::klondike1();
+        let patched = kl1
+            .patch_json(r#"{"stock":{"count":3,"unlimited_redeals":false,"redeals":2}}"#)
+            .expect("patch should succeed");
+        let st = patched.stock.as_ref().unwrap();
+        assert_eq!(st.count, 3);
+        assert!(!st.unlimited_redeals);
+        assert_eq!(st.redeals, 2);
+        // Unpatched fields remain intact.
+        assert_eq!(patched.name, kl1.name);
+        assert_eq!(patched.groups.len(), kl1.groups.len());
+        assert!(crate::Game::new(patched).is_ok());
+    }
 }

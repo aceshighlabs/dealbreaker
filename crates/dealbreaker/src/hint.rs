@@ -17,6 +17,10 @@ use crate::solver::{
     maximize, maximize_with_cancel, solve, solve_with_cancel, Outcome, SolveOptions,
 };
 
+fn default_max_candidates() -> usize {
+    3
+}
+
 /// Hint settings.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -28,6 +32,9 @@ pub struct HintOptions {
     /// Search options for each guess. Its `max_states` is the budget for each guess.
     pub solve: SolveOptions,
     pub seed: u64,
+    /// Maximum ranked candidates returned by [`hints`] (default 3).
+    #[serde(default = "default_max_candidates")]
+    pub max_candidates: usize,
 }
 
 impl Default for HintOptions {
@@ -39,6 +46,7 @@ impl Default for HintOptions {
                 ..SolveOptions::default()
             },
             seed: 0,
+            max_candidates: default_max_candidates(),
         }
     }
 }
@@ -60,6 +68,12 @@ impl HintOptions {
         self.seed = seed;
         self
     }
+
+    /// Maximum ranked candidates returned by [`hints`].
+    pub fn max_candidates(mut self, n: usize) -> Self {
+        self.max_candidates = n;
+        self
+    }
 }
 
 /// A recommended next step.
@@ -77,10 +91,30 @@ pub struct Hint {
     pub score: Option<f64>,
 }
 
+/// Ranked fair-hint recommendations along with sample outcome counts.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct HintReport {
+    /// Recommended next steps, ranked best first (up to [`HintOptions::max_candidates`]).
+    pub candidates: Vec<Hint>,
+    /// Total samples completed.
+    pub samples: u32,
+    /// Samples for which a winning line was found (or scored rollout completed).
+    pub solved_samples: u32,
+    /// Samples proven unsolvable within the budget.
+    pub unsolvable_samples: u32,
+    /// Samples that hit the search budget or timeout without a verdict.
+    pub gave_up_samples: u32,
+}
+
 /// Recommend a next step without looking at face-down cards. `None` if no guess could be won
 /// within the budget.
 pub fn hint(game: &Game, state: &State, opts: &HintOptions) -> Option<Hint> {
-    hint_inner(game, state, opts, None)
+    hints_inner(game, state, opts, None)
+        .candidates
+        .into_iter()
+        .next()
 }
 
 /// Like [`hint`], stopping early if `cancel` becomes `true`.
@@ -94,17 +128,46 @@ pub fn hint_with_cancel(
     opts: &HintOptions,
     cancel: &AtomicBool,
 ) -> Option<Hint> {
-    hint_inner(game, state, opts, Some(cancel))
+    hints_inner(game, state, opts, Some(cancel))
+        .candidates
+        .into_iter()
+        .next()
 }
 
-fn hint_inner(
+/// Recommend up to [`HintOptions::max_candidates`] ranked next steps without looking at
+/// face-down cards, along with sample outcome counts (solved / unsolvable / gave up).
+pub fn hints(game: &Game, state: &State, opts: &HintOptions) -> HintReport {
+    hints_inner(game, state, opts, None)
+}
+
+/// Like [`hints`], stopping early if `cancel` becomes `true`.
+pub fn hints_with_cancel(
+    game: &Game,
+    state: &State,
+    opts: &HintOptions,
+    cancel: &AtomicBool,
+) -> HintReport {
+    hints_inner(game, state, opts, Some(cancel))
+}
+
+fn empty_report() -> HintReport {
+    HintReport {
+        candidates: Vec::new(),
+        samples: 0,
+        solved_samples: 0,
+        unsolvable_samples: 0,
+        gave_up_samples: 0,
+    }
+}
+
+fn hints_inner(
     game: &Game,
     state: &State,
     opts: &HintOptions,
     cancel: Option<&AtomicBool>,
-) -> Option<Hint> {
+) -> HintReport {
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-        return None;
+        return empty_report();
     }
     let hidden: Vec<(usize, usize)> = state
         .piles
@@ -152,11 +215,20 @@ fn hint_inner(
         guess
     };
     if game.is_scored() {
-        return scored_hint(game, state, opts, samples, cancel, || guess(&mut rng));
+        return scored_hints(game, state, opts, samples, cancel, || guess(&mut rng));
+    }
+    #[cfg(feature = "parallel")]
+    enum SampleOutcome {
+        Solved(Option<Step>),
+        Unsolvable,
+        GaveUp,
     }
     let mut votes: HashMap<String, (Step, u32)> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     let mut tried = 0u32;
+    let mut solved_samples = 0u32;
+    let mut unsolvable_samples = 0u32;
+    let mut gave_up_samples = 0u32;
     #[cfg(feature = "parallel")]
     {
         use rayon::prelude::*;
@@ -169,7 +241,7 @@ fn hint_inner(
             let batch = remaining.min(CHUNK);
             remaining -= batch;
             let guesses: Vec<State> = (0..batch).map(|_| guess(&mut rng)).collect();
-            let outcomes: Vec<Option<Option<Step>>> = guesses
+            let outcomes: Vec<Option<SampleOutcome>> = guesses
                 .par_iter()
                 .map(|g| {
                     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -179,25 +251,35 @@ fn hint_inner(
                         Some(c) => solve_with_cancel(game, g, &opts.solve, c),
                         None => solve(game, g, &opts.solve),
                     };
-                    let step = match r.outcome {
-                        Outcome::Solved(moves) => game.steps(g, &moves).into_iter().next(),
-                        _ => None,
+                    let outcome = match r.outcome {
+                        Outcome::Solved(moves) => {
+                            SampleOutcome::Solved(game.steps(g, &moves).into_iter().next())
+                        }
+                        Outcome::Unsolvable => SampleOutcome::Unsolvable,
+                        Outcome::GaveUp => SampleOutcome::GaveUp,
                     };
-                    Some(step)
+                    Some(outcome)
                 })
                 .collect();
             for item in outcomes {
-                let Some(step_opt) = item else {
+                let Some(outcome) = item else {
                     continue;
                 };
                 tried += 1;
-                if let Some(step) = step_opt {
-                    let key = format!("{step:?}");
-                    let e = votes.entry(key.clone()).or_insert_with(|| {
-                        order.push(key);
-                        (step, 0)
-                    });
-                    e.1 += 1;
+                match outcome {
+                    SampleOutcome::Solved(step_opt) => {
+                        solved_samples += 1;
+                        if let Some(step) = step_opt {
+                            let key = format!("{step:?}");
+                            let e = votes.entry(key.clone()).or_insert_with(|| {
+                                order.push(key);
+                                (step, 0)
+                            });
+                            e.1 += 1;
+                        }
+                    }
+                    SampleOutcome::Unsolvable => unsolvable_samples += 1,
+                    SampleOutcome::GaveUp => gave_up_samples += 1,
                 }
             }
         }
@@ -213,54 +295,82 @@ fn hint_inner(
             None => solve(game, &guess, &opts.solve),
         };
         tried += 1;
-        if let Outcome::Solved(moves) = r.outcome {
-            if let Some(step) = game.steps(&guess, &moves).into_iter().next() {
-                let key = format!("{step:?}");
-                let e = votes.entry(key.clone()).or_insert_with(|| {
-                    order.push(key);
-                    (step, 0)
-                });
-                e.1 += 1;
+        match r.outcome {
+            Outcome::Solved(moves) => {
+                solved_samples += 1;
+                if let Some(step) = game.steps(&guess, &moves).into_iter().next() {
+                    let key = format!("{step:?}");
+                    let e = votes.entry(key.clone()).or_insert_with(|| {
+                        order.push(key);
+                        (step, 0)
+                    });
+                    e.1 += 1;
+                }
             }
+            Outcome::Unsolvable => unsolvable_samples += 1,
+            Outcome::GaveUp => gave_up_samples += 1,
         }
     }
     // Most wins; earliest found breaks ties.
-    let best = order.iter().max_by_key(|k| {
-        (
-            votes[*k].1,
-            std::cmp::Reverse(order.iter().position(|o| o == *k)),
-        )
-    })?;
-    let (step, wins) = votes.remove(best)?;
-    Some(Hint {
-        step,
-        wins,
+    let mut ranked: Vec<(usize, String)> = order.into_iter().enumerate().collect();
+    ranked.sort_by(|(ia, ka), (ib, kb)| votes[kb].1.cmp(&votes[ka].1).then_with(|| ia.cmp(ib)));
+    let limit = opts.max_candidates.max(1);
+    let candidates = ranked
+        .into_iter()
+        .take(limit)
+        .filter_map(|(_, k)| {
+            let (step, wins) = votes.remove(&k)?;
+            Some(Hint {
+                step,
+                wins,
+                samples: tried,
+                score: None,
+            })
+        })
+        .collect();
+    HintReport {
+        candidates,
         samples: tried,
-        score: None,
-    })
+        solved_samples,
+        unsolvable_samples,
+        gave_up_samples,
+    }
 }
 
-/// Try every distinct next step on every guess; recommend the best average score. `wins`
+/// Try every distinct next step on every guess; recommend the best average scores. `wins`
 /// counts guesses where the step's best line reached the game's target score, if it has one.
-fn scored_hint(
+fn scored_hints(
     game: &Game,
     state: &State,
     opts: &HintOptions,
     samples: u32,
     cancel: Option<&AtomicBool>,
     mut guess: impl FnMut() -> State,
-) -> Option<Hint> {
+) -> HintReport {
     let moves = game.distinct_moves(state);
     match moves.as_slice() {
-        [] => return None,
+        [] => return empty_report(),
         // Nothing to choose between.
         [m] => {
-            return Some(Hint {
-                step: game.steps(state, &[*m]).into_iter().next()?,
-                wins: 0,
+            let candidates = game
+                .steps(state, &[*m])
+                .into_iter()
+                .next()
+                .map(|step| Hint {
+                    step,
+                    wins: 0,
+                    samples: 0,
+                    score: None,
+                })
+                .into_iter()
+                .collect();
+            return HintReport {
+                candidates,
                 samples: 0,
-                score: None,
-            })
+                solved_samples: 0,
+                unsolvable_samples: 0,
+                gave_up_samples: 0,
+            };
         }
         _ => {}
     }
@@ -349,20 +459,33 @@ fn scored_hint(
         }
     }
     if completed == 0 {
-        return None;
+        return empty_report();
     }
     // Highest total; the earliest step breaks ties.
-    let (i, &(total, wins)) = totals
-        .iter()
-        .enumerate()
-        .max_by_key(|&(i, &(t, _))| (t, std::cmp::Reverse(i)))?;
-    let step = game.steps(state, &[moves[i]]).into_iter().next()?;
-    Some(Hint {
-        step,
-        wins,
+    let mut order: Vec<usize> = (0..moves.len()).collect();
+    order.sort_by(|&a, &b| totals[b].0.cmp(&totals[a].0).then_with(|| a.cmp(&b)));
+    let limit = opts.max_candidates.max(1);
+    let candidates = order
+        .into_iter()
+        .take(limit)
+        .filter_map(|i| {
+            let (total, wins) = totals[i];
+            let step = game.steps(state, &[moves[i]]).into_iter().next()?;
+            Some(Hint {
+                step,
+                wins,
+                samples: completed,
+                score: Some(total as f64 / completed as f64),
+            })
+        })
+        .collect();
+    HintReport {
+        candidates,
         samples: completed,
-        score: Some(total as f64 / completed as f64),
-    })
+        solved_samples: completed,
+        unsolvable_samples: 0,
+        gave_up_samples: 0,
+    }
 }
 
 #[cfg(test)]
@@ -464,5 +587,46 @@ mod tests {
         let h2 = hint(&ps, &s, &opts);
         assert_eq!(h1, h2);
         assert!(h1.is_some());
+    }
+
+    #[test]
+    fn hints_returns_ranked_candidates_and_outcome_counts() {
+        // Scored game returns multiple ranked candidates sorted by average score.
+        let ps = Game::new(presets::poker_squares()).unwrap();
+        let mut s = ps.deal(5);
+        for i in 0..3 {
+            let to = ps.pile_index("tableau", i * 6).unwrap();
+            let from = ps.pile_index("waste", 0).unwrap();
+            ps.play(
+                &mut s,
+                crate::game::Move::new(crate::game::Action::Transfer { from, to, count: 1 }),
+            )
+            .unwrap();
+        }
+        let opts = HintOptions::default()
+            .samples(3)
+            .seed(11)
+            .max_candidates(3)
+            .solve(SolveOptions::default().max_states(1_000));
+        let report = hints(&ps, &s, &opts);
+        assert_eq!(report.samples, 3);
+        assert_eq!(report.solved_samples, 3);
+        assert!(report.candidates.len() >= 2);
+        assert!(report.candidates.len() <= 3);
+        // Candidates are sorted non-increasing by average score.
+        for pair in report.candidates.windows(2) {
+            assert!(pair[0].score.unwrap() >= pair[1].score.unwrap());
+        }
+        assert_eq!(report.candidates[0], hint(&ps, &s, &opts).unwrap());
+
+        // Tiny budget on FreeCell records gave_up_samples accurately.
+        let fc = Game::new(presets::freecell()).unwrap();
+        let fs = fc.deal(1);
+        let tiny = HintOptions::default().solve(SolveOptions::default().max_states(1));
+        let r = hints(&fc, &fs, &tiny);
+        assert!(r.candidates.is_empty());
+        assert_eq!(r.samples, 1);
+        assert_eq!(r.gave_up_samples, 1);
+        assert_eq!(r.solved_samples, 0);
     }
 }

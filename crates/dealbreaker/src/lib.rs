@@ -47,16 +47,21 @@ mod score;
 pub mod solver;
 
 pub use card::{Card, Color, Suit};
-pub use game::{Action, Game, IllegalMove, IllegalStep, Move, PileRef, RulesError, State, Step};
-pub use grade::{
-    finalize_batch, grade, grade_batch, grade_batch_with_cancel, grade_with_cancel, BatchGrade,
-    DealGrade, DealMetrics, Difficulty, DifficultyCutoffs, GameDifficultySummary, GradeOptions,
+pub use game::{
+    Action, FlippedCard, Game, IllegalMove, IllegalStep, Move, PileRef, RulesError, State, Step,
+    StepDetails,
 };
-pub use hint::{hint, hint_with_cancel, Hint, HintOptions};
+pub use grade::{
+    finalize_batch, find_deal, find_deal_with_cancel, grade, grade_batch, grade_batch_with_cancel,
+    grade_with_cancel, BatchGrade, DealGrade, DealMetrics, Difficulty, DifficultyCutoffs,
+    FindDealOptions, FoundDeal, GameDifficultySummary, GradeOptions,
+};
+pub use hint::{hint, hint_with_cancel, hints, hints_with_cancel, Hint, HintOptions, HintReport};
 pub use hooks::Hooks;
 pub use io::{microsoft_deal, StateData, StateError};
 pub use rules::*;
 pub use solver::{
-    maximize, maximize_with_cancel, solve, solve_with_cancel, MaxResult, Outcome, SolveOptions,
-    SolveResult, Strategy,
+    autocomplete, last_winnable, last_winnable_with_cancel, maximize, maximize_with_cancel,
+    safe_steps, solve, solve_with_cancel, AutoComplete, LastWinnable, MaxResult, Outcome,
+    SolveOptions, SolveResult, Strategy,
 };
