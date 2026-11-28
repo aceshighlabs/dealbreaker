@@ -11,8 +11,10 @@ use std::sync::{
 use std::time::Duration;
 
 use dealbreaker::{
-    hint_with_cancel, maximize_with_cancel, microsoft_deal, presets, solve_with_cancel, Card, Game,
-    HintOptions, Outcome, Rules, SolveOptions, State, Step, Strategy,
+    autocomplete, find_deal_with_cancel, grade_with_cancel, hint_with_cancel, hints_with_cancel,
+    last_winnable_with_cancel, maximize_with_cancel, microsoft_deal, presets, safe_steps,
+    solve_with_cancel, Card, FindDealOptions, Game, GradeOptions, HintOptions, Outcome, Rules,
+    SolveOptions, State, Step, Strategy,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -214,6 +216,17 @@ impl NativeSolver {
         })
     }
 
+    #[staticmethod]
+    fn from_preset_with(id: &str, patch_json: &str) -> PyResult<Self> {
+        let rules = presets::preset(id)
+            .ok_or_else(|| py_err(format!("no preset {id:?}")))?
+            .patch_json(patch_json)
+            .map_err(py_err)?;
+        Ok(NativeSolver {
+            game: Game::new(rules).map_err(py_err)?,
+        })
+    }
+
     fn rules_json(&self) -> String {
         self.game.rules().to_json()
     }
@@ -324,6 +337,125 @@ impl NativeSolver {
             let h = hint_with_cancel(game, &s, &opts, stop);
             to_json(&h)
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (state_json, samples=16, seed=0, max_candidates=3, max_states=100_000, strategy="auto", timeout_ms=None, autoplay=true, shorten=true, cancel=None))]
+    fn hints_json(
+        &self,
+        py: Python<'_>,
+        state_json: &str,
+        samples: u32,
+        seed: u64,
+        max_candidates: usize,
+        max_states: u64,
+        strategy: &str,
+        timeout_ms: Option<u64>,
+        autoplay: bool,
+        shorten: bool,
+        cancel: Option<&Bound<'_, CancelToken>>,
+    ) -> PyResult<String> {
+        let s = self.game.hint_state_from_json(state_json).map_err(py_err)?;
+        let solve_opts = build_solve_opts(max_states, strategy, timeout_ms, autoplay, shorten)?;
+        let opts = HintOptions::default()
+            .samples(samples)
+            .seed(seed)
+            .max_candidates(max_candidates)
+            .solve(solve_opts);
+        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let game = &self.game;
+        run_interruptible(py, flag, |stop| {
+            let r = hints_with_cancel(game, &s, &opts, stop);
+            to_json(&r)
+        })
+    }
+
+    #[pyo3(signature = (state_json, options_json=None, cancel=None))]
+    fn grade_json(
+        &self,
+        py: Python<'_>,
+        state_json: &str,
+        options_json: Option<&str>,
+        cancel: Option<&Bound<'_, CancelToken>>,
+    ) -> PyResult<String> {
+        let s = self.parse_state(state_json)?;
+        let opts: GradeOptions = match options_json.map(str::trim) {
+            None | Some("") => GradeOptions::default(),
+            Some(j) => serde_json::from_str(j).map_err(py_err)?,
+        };
+        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let game = &self.game;
+        run_interruptible(py, flag, |stop| to_json(&grade_with_cancel(game, &s, &opts, stop)))
+    }
+
+    #[pyo3(signature = (options_json=None, cancel=None))]
+    fn find_deal_json(
+        &self,
+        py: Python<'_>,
+        options_json: Option<&str>,
+        cancel: Option<&Bound<'_, CancelToken>>,
+    ) -> PyResult<String> {
+        let opts: FindDealOptions = match options_json.map(str::trim) {
+            None | Some("") => FindDealOptions::default(),
+            Some(j) => serde_json::from_str(j).map_err(py_err)?,
+        };
+        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let game = &self.game;
+        run_interruptible(py, flag, |stop| {
+            to_json(&find_deal_with_cancel(game, &opts, stop))
+        })
+    }
+
+    fn safe_steps_json(&self, state_json: &str) -> PyResult<String> {
+        let s = self.parse_state(state_json)?;
+        Ok(to_json(&safe_steps(&self.game, &s)))
+    }
+
+    fn autocomplete_json(&self, state_json: &str) -> PyResult<String> {
+        let s = self.parse_state(state_json)?;
+        Ok(to_json(&autocomplete(&self.game, &s)))
+    }
+
+    fn describe_step_json(&self, state_json: &str, step_json: &str) -> PyResult<String> {
+        let s = self.parse_state(state_json)?;
+        let step: Step = serde_json::from_str(step_json).map_err(py_err)?;
+        let (details, next) = self.game.describe_step(&s, &step).map_err(py_err)?;
+        Ok(to_json(&serde_json::json!({
+            "details": details,
+            "state": self.game.state_to_data(&next),
+        })))
+    }
+
+    fn describe_steps_json(&self, state_json: &str, steps_json: &str) -> PyResult<String> {
+        let s = self.parse_state(state_json)?;
+        let steps: Vec<Step> = serde_json::from_str(steps_json).map_err(py_err)?;
+        let details = self.game.describe_steps(&s, &steps).map_err(py_err)?;
+        Ok(to_json(&details))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (state_json, history_json, max_states=2_000_000, strategy="auto", timeout_ms=None, autoplay=true, cancel=None))]
+    fn last_winnable_json(
+        &self,
+        py: Python<'_>,
+        state_json: &str,
+        history_json: &str,
+        max_states: u64,
+        strategy: &str,
+        timeout_ms: Option<u64>,
+        autoplay: bool,
+        cancel: Option<&Bound<'_, CancelToken>>,
+    ) -> PyResult<String> {
+        let s = self.parse_state(state_json)?;
+        let history: Vec<Step> = serde_json::from_str(history_json).map_err(py_err)?;
+        let opts = build_solve_opts(max_states, strategy, timeout_ms, autoplay, false)?;
+        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let game = &self.game;
+        run_interruptible(py, flag, |stop| {
+            last_winnable_with_cancel(game, &s, &history, &opts, stop)
+        })?
+        .map(|r| to_json(&r))
+        .map_err(py_err)
     }
 
     fn legal_steps_json(&self, state_json: &str) -> PyResult<String> {

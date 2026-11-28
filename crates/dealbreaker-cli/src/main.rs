@@ -5,8 +5,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use dealbreaker::{
-    finalize_batch, grade, hint, maximize, microsoft_deal, presets, solve, Card, DealGrade,
-    DifficultyCutoffs, Game, GradeOptions, HintOptions, Outcome, Rules, SearchHints, SolveOptions,
+    autocomplete, finalize_batch, find_deal, grade, hint, hints, last_winnable, maximize,
+    microsoft_deal, presets, safe_steps, solve, Card, DealGrade, DifficultyCutoffs,
+    FindDealOptions, Game, GradeOptions, HintOptions, Outcome, Rules, SearchHints, SolveOptions,
     State, StateData, Step, Strategy,
 };
 
@@ -37,8 +38,9 @@ the position after each one; `--legal` adds every legal step at each position.
 `best` finds the highest score for games played for points; `bench --best` reports scores.
 
 `serve` loads GAME once, reads one JSON request per line from stdin (`deal`, `solve`, `best`,
-`hint`, `legal_steps`, `play_step`, `validate`, `is_won`, `score`, `rules`, `quit`), and writes
-one JSON response line per request to stdout.
+`hint`, `hints`, `grade`, `find_deal`, `safe_steps`, `autocomplete`, `describe_step`,
+`describe_steps`, `last_winnable`, `legal_steps`, `play_step`, `validate`, `is_won`, `score`,
+`rules`, `quit`), and writes one JSON response line per request to stdout.
 
 GAME is a preset id (see `list`), a path to a rules JSON file, or `-` for stdin.
 
@@ -1116,6 +1118,93 @@ fn handle_serve_line(game: &Game, line: &str) -> (serde_json::Value, bool) {
             };
             Ok(serde_json::json!({ "ok": true, "hint": hint(game, &s, &opts) }))
         })(),
+        "hints" => (|| {
+            let v = obj
+                .get("state")
+                .ok_or_else(|| "missing \"state\"".to_string())?;
+            let data: StateData =
+                serde_json::from_value(v.clone()).map_err(|e| format!("invalid state: {e}"))?;
+            let s = game
+                .hint_state_from_data(&data)
+                .map_err(|e| e.to_string())?;
+            let opts: HintOptions = match obj.get("options") {
+                Some(v) => serde_json::from_value(v.clone())
+                    .map_err(|e| format!("invalid options: {e}"))?,
+                None => HintOptions::default(),
+            };
+            Ok(serde_json::json!({ "ok": true, "report": hints(game, &s, &opts) }))
+        })(),
+        "grade" => (|| {
+            let s = parse_state(obj)?;
+            let opts: GradeOptions = match obj.get("options") {
+                Some(v) => serde_json::from_value(v.clone())
+                    .map_err(|e| format!("invalid options: {e}"))?,
+                None => GradeOptions::default(),
+            };
+            Ok(serde_json::json!({ "ok": true, "grade": grade(game, &s, &opts) }))
+        })(),
+        "find_deal" => (|| {
+            let opts: FindDealOptions = match obj.get("options") {
+                Some(v) => serde_json::from_value(v.clone())
+                    .map_err(|e| format!("invalid options: {e}"))?,
+                None => FindDealOptions::default(),
+            };
+            Ok(serde_json::json!({ "ok": true, "deal": find_deal(game, &opts) }))
+        })(),
+        "safe_steps" => parse_state(obj)
+            .map(|s| serde_json::json!({ "ok": true, "steps": safe_steps(game, &s) })),
+        "autocomplete" => parse_state(obj).map(|s| {
+            let ac = autocomplete(game, &s);
+            serde_json::json!({
+                "ok": true,
+                "completes_game": ac.completes_game,
+                "steps": ac.steps,
+            })
+        }),
+        "describe_step" => (|| {
+            let s = parse_state(obj)?;
+            let step_val = obj
+                .get("step")
+                .ok_or_else(|| "missing \"step\"".to_string())?;
+            let step: Step = serde_json::from_value(step_val.clone())
+                .map_err(|e| format!("invalid step: {e}"))?;
+            let (details, next) = game.describe_step(&s, &step).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "details": details,
+                "state": game.state_to_data(&next),
+            }))
+        })(),
+        "describe_steps" => (|| {
+            let s = parse_state(obj)?;
+            let steps_val = obj
+                .get("steps")
+                .ok_or_else(|| "missing \"steps\"".to_string())?;
+            let steps: Vec<Step> = serde_json::from_value(steps_val.clone())
+                .map_err(|e| format!("invalid steps: {e}"))?;
+            let details = game.describe_steps(&s, &steps).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({ "ok": true, "details": details }))
+        })(),
+        "last_winnable" => (|| {
+            let s = parse_state(obj)?;
+            let hist_val = obj
+                .get("history")
+                .ok_or_else(|| "missing \"history\"".to_string())?;
+            let history: Vec<Step> = serde_json::from_value(hist_val.clone())
+                .map_err(|e| format!("invalid history: {e}"))?;
+            let opts: SolveOptions = match obj.get("options") {
+                Some(v) => serde_json::from_value(v.clone())
+                    .map_err(|e| format!("invalid options: {e}"))?,
+                None => SolveOptions::default(),
+            };
+            let res = last_winnable(game, &s, &history, &opts).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "index": res.index,
+                "undo_steps": res.undo_steps,
+                "states": res.states,
+            }))
+        })(),
         other => Err(format!("unknown cmd {other:?}")),
     };
     let mut out = match res {
@@ -1529,5 +1618,38 @@ mod tests {
         let ps_resp: serde_json::Value = serde_json::from_slice(&ps_out).unwrap();
         assert_eq!(ps_resp["ok"], true);
         assert!(ps_resp["score"].as_u64().unwrap() > 0);
+
+        // App-dev serve commands: hints, grade, find_deal, safe_steps, autocomplete,
+        // describe_step, describe_steps, last_winnable.
+        let steps_arr = format!("[{step_json}]");
+        let extra_in = format!(
+            "{{\"id\":1,\"cmd\":\"hints\",\"state\":{state_json},\"options\":{{\"samples\":1}}}}\n\
+             {{\"id\":2,\"cmd\":\"grade\",\"state\":{state_json},\"options\":{{\"playouts\":4}}}}\n\
+             {{\"id\":3,\"cmd\":\"find_deal\",\"options\":{{\"start_seed\":1,\"max_attempts\":5}}}}\n\
+             {{\"id\":4,\"cmd\":\"safe_steps\",\"state\":{state_json}}}\n\
+             {{\"id\":5,\"cmd\":\"autocomplete\",\"state\":{state_json}}}\n\
+             {{\"id\":6,\"cmd\":\"describe_step\",\"state\":{state_json},\"step\":{step_json}}}\n\
+             {{\"id\":7,\"cmd\":\"describe_steps\",\"state\":{state_json},\"steps\":{steps_arr}}}\n\
+             {{\"id\":8,\"cmd\":\"last_winnable\",\"state\":{state_json},\"history\":{steps_arr},\"options\":{{\"max_states\":200000}}}}\n"
+        );
+        let mut extra_out = Vec::new();
+        serve_io(&fc, extra_in.as_bytes(), &mut extra_out).unwrap();
+        let extra_lines: Vec<serde_json::Value> = String::from_utf8(extra_out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(extra_lines.len(), 8);
+        assert_eq!(extra_lines[0]["report"]["solved_samples"], 1);
+        assert_eq!(extra_lines[1]["grade"]["status"], "solvable");
+        assert_eq!(extra_lines[2]["deal"]["seed"], 1);
+        assert!(extra_lines[3]["steps"].is_array());
+        assert_eq!(extra_lines[4]["completes_game"], false);
+        assert!(!extra_lines[5]["details"]["cards"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert_eq!(extra_lines[6]["details"].as_array().unwrap().len(), 1);
+        assert!(extra_lines[7]["states"].is_u64());
     }
 }

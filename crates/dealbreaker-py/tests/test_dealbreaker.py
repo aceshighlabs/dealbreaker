@@ -178,3 +178,39 @@ def test_keyboard_interrupt_stops_search():
         timer.cancel()
     elapsed = time.monotonic() - t0
     assert elapsed < 3.0
+
+
+def test_app_dev_apis():
+    kl3 = Solver.from_preset_with("klondike", {"stock": {"count": 3}})
+    assert kl3.rules()["stock"]["count"] == 3
+
+    fc = Solver.from_preset("freecell")
+    ms1 = fc.deal_microsoft(1)
+
+    gr = fc.grade(ms1, options={"playouts": 4})
+    assert gr["status"] == "solvable"
+    assert gr["difficulty"] in ("easy", "medium", "hard")
+
+    found = fc.find_deal(options={"start_seed": 1, "max_attempts": 5})
+    assert found is not None
+    assert found["seed"] == 1
+
+    hr = fc.hints(fc.deal_microsoft(5), samples=1, max_candidates=3)
+    assert hr["solved_samples"] == 1
+    assert len(hr["candidates"]) >= 1
+
+    assert isinstance(fc.safe_steps(ms1), list)
+    ac = fc.autocomplete(ms1)
+    assert ac["completes_game"] is False
+
+    solved = fc.solve(ms1, max_states=200_000)
+    steps = solved["steps"]
+    desc = fc.describe_step(ms1, steps[0])
+    assert len(desc["details"]["cards"]) >= 1
+    assert len(desc["details"]["text"]) > 0
+    descs = fc.describe_steps(ms1, steps[:2])
+    assert len(descs) == 2
+
+    lw = fc.last_winnable(ms1, steps[:3], max_states=200_000)
+    assert lw["index"] == 3
+    assert lw["undo_steps"] == 0

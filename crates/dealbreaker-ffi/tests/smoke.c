@@ -25,6 +25,25 @@ int main(void) {
     assert(hint != NULL);
     assert(strstr(hint, "\"step\"") != NULL);
 
+    char *grade = dealbreaker_solver_grade(solver, deal, "{\"playouts\":4}", NULL);
+    assert(grade != NULL);
+    assert(strstr(grade, "\"solvable\"") != NULL);
+    dealbreaker_string_free(grade);
+
+    char *found = dealbreaker_solver_find_deal(solver, "{\"start_seed\":1,\"max_attempts\":5}", NULL);
+    assert(found != NULL);
+    assert(strstr(found, "\"seed\":1") != NULL);
+    dealbreaker_string_free(found);
+
+    char *ac = dealbreaker_solver_autocomplete(solver, deal);
+    assert(ac != NULL);
+    assert(strstr(ac, "\"completes_game\"") != NULL);
+    dealbreaker_string_free(ac);
+
+    DealbreakerSolver *kl3 = dealbreaker_solver_from_preset_with("klondike", "{\"stock\":{\"count\":3}}");
+    assert(kl3 != NULL);
+    dealbreaker_solver_free(kl3);
+
     DealbreakerCancel *cancel = dealbreaker_cancel_new();
     assert(cancel != NULL);
     dealbreaker_cancel_trigger(cancel);

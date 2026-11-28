@@ -8,9 +8,17 @@ from typing import Any, Literal, Mapping, Sequence, TypedDict, cast
 from ._dealbreaker import CancelToken, _Solver, format_step_json, presets_json
 
 __all__ = [
+    "AutoComplete",
     "CancelToken",
+    "DealGrade",
     "DealStep",
+    "DescribeStepResult",
+    "Difficulty",
+    "FlippedCard",
+    "FoundDeal",
+    "HintReport",
     "HintResult",
+    "LastWinnable",
     "MaxResult",
     "MoveStep",
     "PileRef",
@@ -21,6 +29,7 @@ __all__ = [
     "Solver",
     "StateData",
     "Step",
+    "StepDetails",
     "format_step",
     "presets",
 ]
@@ -60,7 +69,8 @@ Step = MoveStep | DealStep | RedealStep | RemoveStep
 class _StateDataOptional(TypedDict, total=False):
     redeals_used: int
     base_rank: int
-    rng_state: int
+    seed: int
+    aux: list[int]
 
 
 class StateData(_StateDataOptional):
@@ -101,6 +111,93 @@ class HintResult(_HintResultOptional):
     samples: int
 
 
+class HintReport(TypedDict):
+    """Result returned by :meth:`Solver.hints`."""
+
+    candidates: list[HintResult]
+    samples: int
+    solved_samples: int
+    unsolvable_samples: int
+    gave_up_samples: int
+
+
+Difficulty = Literal["easy", "medium", "hard"]
+
+
+class _DealGradeOptional(TypedDict, total=False):
+    difficulty: Difficulty
+    score: float
+    playout_win_rate: float
+    playout_wins: int
+    playouts: int
+    steps: int
+
+
+class DealGrade(_DealGradeOptional):
+    """Result returned by :meth:`Solver.grade`."""
+
+    status: Literal["solvable", "unsolvable", "unknown"]
+    states: int
+
+
+class _FoundDealOptional(TypedDict, total=False):
+    grade: DealGrade
+    steps: list[Step]
+
+
+class FoundDeal(_FoundDealOptional):
+    """Result returned by :meth:`Solver.find_deal`."""
+
+    seed: int
+    state: StateData
+    attempts: int
+
+
+class AutoComplete(TypedDict):
+    """Result returned by :meth:`Solver.autocomplete`."""
+
+    completes_game: bool
+    steps: list[Step]
+
+
+class FlippedCard(TypedDict):
+    """A card turned face-up as a consequence of a step."""
+
+    pile: PileRef
+    card: str
+
+
+class _StepDetailsOptional(TypedDict, total=False):
+    cards: list[str]
+    onto: str
+    flipped: list[FlippedCard]
+
+
+class StepDetails(_StepDetailsOptional):
+    """Rich player-visible details for a single step."""
+
+    step: Step
+    text: str
+
+
+class DescribeStepResult(TypedDict):
+    """Result returned by :meth:`Solver.describe_step`."""
+
+    details: StepDetails
+    state: StateData
+
+
+class _LastWinnableOptional(TypedDict, total=False):
+    index: int
+    undo_steps: int
+
+
+class LastWinnable(_LastWinnableOptional):
+    """Result returned by :meth:`Solver.last_winnable`."""
+
+    states: int
+
+
 def _as_json(value: Mapping[str, Any] | str) -> str:
     return value if isinstance(value, str) else json.dumps(value)
 
@@ -131,6 +228,13 @@ class Solver:
         """Create a solver from a built-in preset id (see :func:`presets`)."""
         obj = cls.__new__(cls)
         obj._inner = _Solver.from_preset(preset_id)
+        return obj
+
+    @classmethod
+    def from_preset_with(cls, preset_id: str, patch: Mapping[str, Any] | str) -> Solver:
+        """Create a solver from a built-in preset with an RFC 7396 JSON Merge Patch applied."""
+        obj = cls.__new__(cls)
+        obj._inner = _Solver.from_preset_with(preset_id, _as_json(patch))
         return obj
 
     def rules(self) -> dict[str, Any]:
@@ -229,6 +333,125 @@ class Solver:
                     timeout_ms=timeout_ms,
                     autoplay=autoplay,
                     shorten=shorten,
+                    cancel=cancel,
+                )
+            ),
+        )
+
+    def hints(
+        self,
+        state: StateData | Mapping[str, Any] | str,
+        *,
+        samples: int = 16,
+        seed: int = 0,
+        max_candidates: int = 3,
+        max_states: int = 100_000,
+        strategy: Literal["auto", "depth_first", "depth-first", "dfs", "best_first", "best-first", "bfs"] = "auto",
+        timeout_ms: int | None = None,
+        autoplay: bool = True,
+        shorten: bool = True,
+        cancel: CancelToken | None = None,
+    ) -> HintReport:
+        """Suggest ranked next steps without peeking at face-down cards. Releases the GIL."""
+        return cast(
+            HintReport,
+            json.loads(
+                self._inner.hints_json(
+                    _as_json(state),
+                    samples=samples,
+                    seed=seed,
+                    max_candidates=max_candidates,
+                    max_states=max_states,
+                    strategy=strategy,
+                    timeout_ms=timeout_ms,
+                    autoplay=autoplay,
+                    shorten=shorten,
+                    cancel=cancel,
+                )
+            ),
+        )
+
+    def grade(
+        self,
+        state: StateData | Mapping[str, Any] | str,
+        *,
+        options: Mapping[str, Any] | str | None = None,
+        cancel: CancelToken | None = None,
+    ) -> DealGrade:
+        """Grade a single deal's solvability and difficulty. Releases the GIL."""
+        opts_json = None if options is None else _as_json(options)
+        return cast(
+            DealGrade,
+            json.loads(self._inner.grade_json(_as_json(state), options_json=opts_json, cancel=cancel)),
+        )
+
+    def find_deal(
+        self,
+        *,
+        options: Mapping[str, Any] | str | None = None,
+        cancel: CancelToken | None = None,
+    ) -> FoundDeal | None:
+        """Search sequentially for a solvable (or difficulty-targeted) deal. Releases the GIL."""
+        opts_json = None if options is None else _as_json(options)
+        return cast(
+            FoundDeal | None,
+            json.loads(self._inner.find_deal_json(options_json=opts_json, cancel=cancel)),
+        )
+
+    def safe_steps(self, state: StateData | Mapping[str, Any] | str) -> list[Step]:
+        """Greedily collect provably safe forced moves without searching."""
+        return cast(list[Step], json.loads(self._inner.safe_steps_json(_as_json(state))))
+
+    def autocomplete(self, state: StateData | Mapping[str, Any] | str) -> AutoComplete:
+        """Detect whether ``state`` can be auto-completed trivially and return the steps to play."""
+        return cast(AutoComplete, json.loads(self._inner.autocomplete_json(_as_json(state))))
+
+    def describe_step(
+        self,
+        state: StateData | Mapping[str, Any] | str,
+        step: Step | Mapping[str, Any] | str,
+    ) -> DescribeStepResult:
+        """Play one step and return rich details (cards, onto, flipped, text) and the next state."""
+        return cast(
+            DescribeStepResult,
+            json.loads(self._inner.describe_step_json(_as_json(state), _as_json(step))),
+        )
+
+    def describe_steps(
+        self,
+        state: StateData | Mapping[str, Any] | str,
+        steps: Sequence[Step | Mapping[str, Any]] | str,
+    ) -> list[StepDetails]:
+        """Replay a sequence of steps and return rich details for each step."""
+        steps_json = steps if isinstance(steps, str) else json.dumps(list(steps))
+        return cast(
+            list[StepDetails],
+            json.loads(self._inner.describe_steps_json(_as_json(state), steps_json)),
+        )
+
+    def last_winnable(
+        self,
+        state: StateData | Mapping[str, Any] | str,
+        history: Sequence[Step | Mapping[str, Any]] | str,
+        *,
+        max_states: int = 2_000_000,
+        strategy: Literal["auto", "depth_first", "depth-first", "dfs", "best_first", "best-first", "bfs"] = "auto",
+        timeout_ms: int | None = None,
+        autoplay: bool = True,
+        cancel: CancelToken | None = None,
+    ) -> LastWinnable:
+        """Find the most recent winnable position along ``history`` played from ``state``. Releases the GIL."""
+        hist_json = history if isinstance(history, str) else json.dumps(list(history))
+        return cast(
+            LastWinnable,
+            json.loads(
+                self._inner.last_winnable_json(
+                    _as_json(state),
+                    hist_json,
+                    max_states=max_states,
+                    strategy=strategy,
+                    timeout_ms=timeout_ms,
+                    autoplay=autoplay,
                     cancel=cancel,
                 )
             ),

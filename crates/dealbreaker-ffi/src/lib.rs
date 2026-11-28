@@ -11,8 +11,10 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use dealbreaker::{
-    hint, hint_with_cancel, maximize, maximize_with_cancel, microsoft_deal, presets, solve,
-    solve_with_cancel, Card, Game, HintOptions, Outcome, Rules, SolveOptions, State, Step,
+    autocomplete, find_deal, find_deal_with_cancel, grade, grade_with_cancel, hint,
+    hint_with_cancel, hints, hints_with_cancel, last_winnable, last_winnable_with_cancel, maximize,
+    maximize_with_cancel, microsoft_deal, presets, safe_steps, solve, solve_with_cancel, Card,
+    FindDealOptions, Game, GradeOptions, HintOptions, Outcome, Rules, SolveOptions, State, Step,
 };
 use serde::Serialize;
 
@@ -208,6 +210,27 @@ pub unsafe extern "C" fn dealbreaker_solver_from_preset(
     })
 }
 
+/// Compile a solver from a built-in preset id with an RFC 7396 JSON Merge Patch applied.
+///
+/// # Safety
+/// `preset_id` and `patch_json` must be valid NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_from_preset_with(
+    preset_id: *const c_char,
+    patch_json: *const c_char,
+) -> *mut DealbreakerSolver {
+    run_ptr(|| {
+        let id = read_str(preset_id, "preset_id")?;
+        let patch = read_str(patch_json, "patch_json")?;
+        let rules = presets::preset(id)
+            .ok_or_else(|| format!("no preset {id:?}"))?
+            .patch_json(patch)
+            .map_err(|e| e.to_string())?;
+        let game = Game::new(rules).map_err(|e| e.to_string())?;
+        Ok(Box::into_raw(Box::new(DealbreakerSolver { game })))
+    })
+}
+
 /// Free a solver handle.
 ///
 /// # Safety
@@ -395,6 +418,181 @@ pub unsafe extern "C" fn dealbreaker_solver_hint(
             None => hint(game, &s, &opts),
         };
         Ok(into_c_string(to_json(&h)))
+    })
+}
+
+/// Compute ranked fair-hint recommendations without peeking at face-down cards.
+/// `options_json` and `cancel` may be NULL.
+///
+/// # Safety
+/// `solver` and `state_json` must be valid; `options_json` and `cancel` must be NULL or valid.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_hints(
+    solver: *const DealbreakerSolver,
+    state_json: *const c_char,
+    options_json: *const c_char,
+    cancel: *const DealbreakerCancel,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let s = game
+            .hint_state_from_json(read_str(state_json, "state_json")?)
+            .map_err(|e| e.to_string())?;
+        let opts: HintOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let report = match cancel.as_ref() {
+            Some(c) => hints_with_cancel(game, &s, &opts, &c.flag),
+            None => hints(game, &s, &opts),
+        };
+        Ok(into_c_string(to_json(&report)))
+    })
+}
+
+/// Grade a single deal's solvability and difficulty. `options_json` and `cancel` may be NULL.
+///
+/// # Safety
+/// `solver` and `state_json` must be valid; `options_json` and `cancel` must be NULL or valid.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_grade(
+    solver: *const DealbreakerSolver,
+    state_json: *const c_char,
+    options_json: *const c_char,
+    cancel: *const DealbreakerCancel,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let s = parse_state(game, read_str(state_json, "state_json")?)?;
+        let opts: GradeOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let res = match cancel.as_ref() {
+            Some(c) => grade_with_cancel(game, &s, &opts, &c.flag),
+            None => grade(game, &s, &opts),
+        };
+        Ok(into_c_string(to_json(&res)))
+    })
+}
+
+/// Search sequentially for a solvable deal (optionally matching a target difficulty).
+/// `options_json` and `cancel` may be NULL. Returns JSON object or `"null"`.
+///
+/// # Safety
+/// `solver` must be valid; `options_json` and `cancel` must be NULL or valid.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_find_deal(
+    solver: *const DealbreakerSolver,
+    options_json: *const c_char,
+    cancel: *const DealbreakerCancel,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let opts: FindDealOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let found = match cancel.as_ref() {
+            Some(c) => find_deal_with_cancel(game, &opts, &c.flag),
+            None => find_deal(game, &opts),
+        };
+        Ok(into_c_string(to_json(&found)))
+    })
+}
+
+/// Greedily collect provably safe forced moves as a JSON array of steps.
+///
+/// # Safety
+/// `solver` and `state_json` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_safe_steps(
+    solver: *const DealbreakerSolver,
+    state_json: *const c_char,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let s = parse_state(game, read_str(state_json, "state_json")?)?;
+        Ok(into_c_string(to_json(&safe_steps(game, &s))))
+    })
+}
+
+/// Detect whether `state_json` can be auto-completed trivially.
+/// Returns JSON `{ "completes_game", "steps" }`.
+///
+/// # Safety
+/// `solver` and `state_json` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_autocomplete(
+    solver: *const DealbreakerSolver,
+    state_json: *const c_char,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let s = parse_state(game, read_str(state_json, "state_json")?)?;
+        Ok(into_c_string(to_json(&autocomplete(game, &s))))
+    })
+}
+
+/// Play one step and return JSON `{ "details", "state" }` with card names and flipped cards.
+///
+/// # Safety
+/// `solver`, `state_json`, and `step_json` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_describe_step(
+    solver: *const DealbreakerSolver,
+    state_json: *const c_char,
+    step_json: *const c_char,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let s = parse_state(game, read_str(state_json, "state_json")?)?;
+        let step: Step =
+            serde_json::from_str(read_str(step_json, "step_json")?).map_err(|e| e.to_string())?;
+        let (details, next) = game.describe_step(&s, &step).map_err(|e| e.to_string())?;
+        Ok(into_c_string(to_json(&serde_json::json!({
+            "details": details,
+            "state": game.state_to_data(&next),
+        }))))
+    })
+}
+
+/// Replay a JSON array of steps from `state_json` and return a JSON array of `StepDetails`.
+///
+/// # Safety
+/// `solver`, `state_json`, and `steps_json` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_describe_steps(
+    solver: *const DealbreakerSolver,
+    state_json: *const c_char,
+    steps_json: *const c_char,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let s = parse_state(game, read_str(state_json, "state_json")?)?;
+        let steps: Vec<Step> =
+            serde_json::from_str(read_str(steps_json, "steps_json")?).map_err(|e| e.to_string())?;
+        let details = game.describe_steps(&s, &steps).map_err(|e| e.to_string())?;
+        Ok(into_c_string(to_json(&details)))
+    })
+}
+
+/// Find the most recent winnable position along `history_json` played from `state_json`.
+/// `options_json` and `cancel` may be NULL. Returns JSON `{ "index"?, "undo_steps"?, "states" }`.
+///
+/// # Safety
+/// `solver`, `state_json`, and `history_json` must be valid; `options_json` and `cancel` may be NULL.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_solver_last_winnable(
+    solver: *const DealbreakerSolver,
+    state_json: *const c_char,
+    history_json: *const c_char,
+    options_json: *const c_char,
+    cancel: *const DealbreakerCancel,
+) -> *mut c_char {
+    run_ptr(|| {
+        let game = solver_ref(solver)?;
+        let s = parse_state(game, read_str(state_json, "state_json")?)?;
+        let history: Vec<Step> = serde_json::from_str(read_str(history_json, "history_json")?)
+            .map_err(|e| e.to_string())?;
+        let opts: SolveOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let res = match cancel.as_ref() {
+            Some(c) => last_winnable_with_cancel(game, &s, &history, &opts, &c.flag),
+            None => last_winnable(game, &s, &history, &opts),
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(into_c_string(to_json(&res)))
     })
 }
 
@@ -790,6 +988,94 @@ mod tests {
                 dealbreaker_solver_play_step(fc, deal_c.as_ptr(), illegal_step.as_ptr()).is_null()
             );
             assert!(last_err().is_some());
+
+            dealbreaker_solver_free(fc);
+        }
+    }
+
+    #[test]
+    fn ffi_app_dev_endpoints() {
+        unsafe {
+            let kl_id = CString::new("klondike").unwrap();
+            let patch = CString::new(r#"{"stock":{"count":3}}"#).unwrap();
+            let kl3 = dealbreaker_solver_from_preset_with(kl_id.as_ptr(), patch.as_ptr());
+            assert!(!kl3.is_null());
+            let kl3_rules: serde_json::Value =
+                serde_json::from_str(&take_str(dealbreaker_solver_rules(kl3))).unwrap();
+            assert_eq!(kl3_rules["stock"]["count"], 3);
+            dealbreaker_solver_free(kl3);
+
+            let fc_id = CString::new("freecell").unwrap();
+            let fc = dealbreaker_solver_from_preset(fc_id.as_ptr());
+            let ms1_c = CString::new(take_str(dealbreaker_solver_deal_microsoft(fc, 1))).unwrap();
+
+            let gr_opts = CString::new(r#"{"playouts":4}"#).unwrap();
+            let gr: serde_json::Value = serde_json::from_str(&take_str(dealbreaker_solver_grade(
+                fc,
+                ms1_c.as_ptr(),
+                gr_opts.as_ptr(),
+                ptr::null(),
+            )))
+            .unwrap();
+            assert_eq!(gr["status"], "solvable");
+
+            let fd_opts = CString::new(r#"{"start_seed":1,"max_attempts":5}"#).unwrap();
+            let fd: serde_json::Value = serde_json::from_str(&take_str(
+                dealbreaker_solver_find_deal(fc, fd_opts.as_ptr(), ptr::null()),
+            ))
+            .unwrap();
+            assert_eq!(fd["seed"], 1);
+
+            let h_opts = CString::new(r#"{"samples":1,"max_candidates":3}"#).unwrap();
+            let ms5_c = CString::new(take_str(dealbreaker_solver_deal_microsoft(fc, 5))).unwrap();
+            let hr: serde_json::Value = serde_json::from_str(&take_str(dealbreaker_solver_hints(
+                fc,
+                ms5_c.as_ptr(),
+                h_opts.as_ptr(),
+                ptr::null(),
+            )))
+            .unwrap();
+            assert_eq!(hr["solved_samples"], 1);
+
+            let safe: serde_json::Value =
+                serde_json::from_str(&take_str(dealbreaker_solver_safe_steps(fc, ms1_c.as_ptr())))
+                    .unwrap();
+            assert!(safe.is_array());
+            let ac: serde_json::Value = serde_json::from_str(&take_str(
+                dealbreaker_solver_autocomplete(fc, ms1_c.as_ptr()),
+            ))
+            .unwrap();
+            assert_eq!(ac["completes_game"], false);
+
+            let legal: Vec<serde_json::Value> = serde_json::from_str(&take_str(
+                dealbreaker_solver_legal_steps(fc, ms1_c.as_ptr()),
+            ))
+            .unwrap();
+            let step0_c = CString::new(legal[0].to_string()).unwrap();
+            let d1: serde_json::Value = serde_json::from_str(&take_str(
+                dealbreaker_solver_describe_step(fc, ms1_c.as_ptr(), step0_c.as_ptr()),
+            ))
+            .unwrap();
+            assert!(!d1["details"]["cards"].as_array().unwrap().is_empty());
+
+            let steps_c = CString::new(serde_json::to_string(&legal[..1]).unwrap()).unwrap();
+            let ds: serde_json::Value = serde_json::from_str(&take_str(
+                dealbreaker_solver_describe_steps(fc, ms1_c.as_ptr(), steps_c.as_ptr()),
+            ))
+            .unwrap();
+            assert_eq!(ds.as_array().unwrap().len(), 1);
+
+            let lw_opts = CString::new(r#"{"max_states":200000}"#).unwrap();
+            let lw: serde_json::Value =
+                serde_json::from_str(&take_str(dealbreaker_solver_last_winnable(
+                    fc,
+                    ms1_c.as_ptr(),
+                    steps_c.as_ptr(),
+                    lw_opts.as_ptr(),
+                    ptr::null(),
+                )))
+                .unwrap();
+            assert!(lw["states"].is_u64());
 
             dealbreaker_solver_free(fc);
         }
