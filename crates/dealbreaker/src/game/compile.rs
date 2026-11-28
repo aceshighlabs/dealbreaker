@@ -2917,7 +2917,7 @@ impl Game {
                 && gr.push_off_to.is_empty()
                 && gr.final_from_same_index.is_none()
         };
-        self.free_draw1_talon = self.simple_talon_filter
+        self.free_draw1_talon = self.compress_talon
             && self.score.is_none()
             && self.redeal.is_none()
             && self.stock.as_ref().is_some_and(|st| {

@@ -722,6 +722,7 @@ fn search(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_>) -> So
         Strategy::Auto => {
             // Fast phases prune moves that are rarely useful, to find a win fast. They can miss
             // wins, so only the final sound search can report unsolvable.
+            // Phase 1: greedy best-first with default heuristic.
             let share = ctx.search.fast_share.min(100) as u64;
             let fast_budget = opts.max_states / 100 * share;
             let p1_budget = if fast_budget >= 4_000 {
@@ -837,6 +838,10 @@ struct Ctx<'g, 'c> {
     pile_heur: Vec<PileHeur>,
     /// True if the stock deals to a building tableau.
     stock_deals_to_building: bool,
+    /// True if any foundation or reserve is gated on stock being empty.
+    needs_empty_stock: bool,
+    /// True if any foundation is gated on waste being empty.
+    needs_empty_waste: bool,
     /// Finite stock redeal limit (`None` if no stock or unlimited redeals).
     stock_finite_redeals: Option<u32>,
     /// Foundation piles built in a fixed direction, for the "needed sooner" blocker term.
@@ -858,6 +863,7 @@ struct PileHeur {
     kind: PileKind,
     builds: bool,
     suit_runs: bool,
+    alt_color_runs: bool,
     is_dump: bool,
     is_free_cell_tab: bool,
     is_supply_tab: bool,
@@ -934,6 +940,14 @@ impl<'g, 'c> Ctx<'g, 'c> {
             st.target_kind == PileKind::Tableau
                 && st.targets.first().is_some_and(|&tp| builds[tp as usize])
         });
+        let needs_empty_stock = g.groups.iter().any(|gr| {
+            (gr.kind == PileKind::Foundation && gr.accept_when_stock_empty)
+                || (gr.kind == PileKind::Reserve && gr.moves_when_stock_empty)
+        });
+        let needs_empty_waste = g
+            .groups
+            .iter()
+            .any(|gr| gr.kind == PileKind::Foundation && gr.accept_when_waste_empty);
         let stock_finite_redeals = g
             .stock
             .as_ref()
@@ -947,7 +961,11 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 PileHeur {
                     kind: gr.kind,
                     builds: b,
-                    suit_runs: pr.moves == crate::rules::MoveUnit::SuitRun || suit_complete_runs,
+                    suit_runs: matches!(
+                        pr.moves,
+                        crate::rules::MoveUnit::SuitRun | crate::rules::MoveUnit::SuitRunOrSameRank
+                    ) || suit_complete_runs,
+                    alt_color_runs: pr.moves == crate::rules::MoveUnit::AltColorRun,
                     is_dump: pr.build.by == BuildBy::Any
                         && pr.build.dir == crate::rules::Dir::Any
                         && pr.build.blocked_ranks.is_empty(),
@@ -984,6 +1002,8 @@ impl<'g, 'c> Ctx<'g, 'c> {
             touched: Vec::new(),
             pile_heur,
             stock_deals_to_building,
+            needs_empty_stock,
+            needs_empty_waste,
             stock_finite_redeals,
             ordered_foundations,
             suit_complete_runs,
@@ -1205,6 +1225,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         let mut last_forget_mark = talon_mark;
         let mut k: u16 = 0;
         let mut redeals_seen = 0u32;
+        let mut seen_talon_faces = 0u64;
         let mut buf = std::mem::take(&mut self.talon_buf);
         loop {
             if !g.can_deal(s) || k == u16::MAX {
@@ -1222,6 +1243,13 @@ impl<'g, 'c> Ctx<'g, 'c> {
             let Some(&top_waste) = s.piles[waste as usize].last() else {
                 continue;
             };
+            if g.free_draw1_talon {
+                let bit = 1u64 << top_waste.face();
+                if seen_talon_faces & bit != 0 {
+                    continue;
+                }
+                seen_talon_faces |= bit;
+            }
             if let Some(mask) = waste_accept_mask {
                 if (mask >> top_waste.face()) & 1 == 0 {
                     continue;
@@ -1921,12 +1949,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
                             }
                             // Concave distance to nearest goal boundary (0 or `want`): strictly
                             // improves whenever a card moves from a shorter pile to a longer one.
+                            // Use half progress weight when `empty` groups still hold cards so
+                            // placing a card from stock/waste onto a short pile still improves h.
                             let dist = if len < want {
                                 len.min(want - len)
                             } else {
                                 len - want
                             };
-                            h += pw * dist as u32;
+                            let dw = if empty.is_empty() {
+                                pw
+                            } else {
+                                (pw / 2).max(1)
+                            };
+                            h += dw * dist as u32;
                             if bad_bottom {
                                 h += pw * 2;
                             }
@@ -1956,7 +1991,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
         for (p, pile) in s.piles.iter().enumerate() {
             let ph = self.pile_heur[p];
             if ph.kind == PileKind::Stock {
-                if self.stock_deals_to_building {
+                if self.needs_empty_stock {
+                    h += pw * pile.len() as u32;
+                } else if self.stock_deals_to_building {
                     h += wt.stock_weight * pile.len() as u32;
                 }
                 continue;
@@ -1986,14 +2023,17 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 // (e.g. a bouquet) are exposed and act like free cards.
                 h += wt.down_weight * (pile.len() - 1) as u32;
             }
-            if ph.kind == PileKind::Waste
-                && self
+            if ph.kind == PileKind::Waste {
+                if self.needs_empty_waste {
+                    h += pw * pile.len() as u32;
+                } else if self
                     .stock_finite_redeals
                     .is_some_and(|max_r| s.redeals_used >= max_r)
-            {
-                // On the final pass through a waste talon, cards buried below the top of the
-                // waste can't come back around and must be dug out.
-                h += (pile.len() - 1) as u32;
+                {
+                    // On the final pass through a waste talon, cards buried below the top of the
+                    // waste can't come back around and must be dug out.
+                    h += (pile.len() - 1) as u32;
+                }
             }
             // Cards out of sequence in a building pile.
             if ph.is_free_cell_tab {
@@ -2016,6 +2056,8 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         || (ph.suit_runs && w[0].suit() != w[1].suit())
                     {
                         h += wt.disorder_weight;
+                    } else if ph.alt_color_runs && w[0].color() == w[1].color() {
+                        h += (wt.disorder_weight / 2).max(1);
                     }
                 }
             }

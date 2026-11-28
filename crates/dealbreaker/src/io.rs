@@ -214,7 +214,18 @@ impl Game {
             )));
         }
         for (p, pile) in s.piles.iter().enumerate() {
-            if pile.len() > self.rule(p as u16).max_cards as usize || pile.len() > 255 {
+            let gi = self.pile_group[p] as usize;
+            let gname = self.groups[gi].name.as_str();
+            let dealt_to = self.groups[gi].kind == crate::rules::PileKind::Stock
+                || self.rules().deal.iter().any(|d| d.to == gname)
+                || self
+                    .rules()
+                    .stock
+                    .as_ref()
+                    .is_some_and(|st| st.to == gname || st.final_to.as_deref() == Some(gname));
+            if (!dealt_to && pile.len() > self.rule(p as u16).max_cards as usize)
+                || pile.len() > 255
+            {
                 return Err(StateError(format!(
                     "{} holds too many cards",
                     self.pile_ref(p as u16)
