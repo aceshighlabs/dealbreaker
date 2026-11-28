@@ -35,6 +35,11 @@ export function createBindings(wasm, ensureReady) {
       return new Solver(wasm.Solver.fromPreset(id));
     }
 
+    static fromPresetWith(id, patch) {
+      ensureReady();
+      return new Solver(wasm.Solver.fromPresetWith(id, toJson(patch)));
+    }
+
     rules() {
       return JSON.parse(this.#inner.rules());
     }
@@ -70,6 +75,40 @@ export function createBindings(wasm, ensureReady) {
 
     hint(state, options) {
       return JSON.parse(this.#inner.hint(toJson(state), toOptJson(options)));
+    }
+
+    hints(state, options) {
+      return JSON.parse(this.#inner.hints(toJson(state), toOptJson(options)));
+    }
+
+    grade(state, options) {
+      return JSON.parse(this.#inner.grade(toJson(state), toOptJson(options)));
+    }
+
+    findDeal(options) {
+      return JSON.parse(this.#inner.findDeal(toOptJson(options)));
+    }
+
+    safeSteps(state) {
+      return JSON.parse(this.#inner.safeSteps(toJson(state)));
+    }
+
+    autocomplete(state) {
+      return JSON.parse(this.#inner.autocomplete(toJson(state)));
+    }
+
+    describeStep(state, step) {
+      return JSON.parse(this.#inner.describeStep(toJson(state), toJson(step)));
+    }
+
+    describeSteps(state, steps) {
+      return JSON.parse(this.#inner.describeSteps(toJson(state), toJson(steps)));
+    }
+
+    lastWinnable(state, history, options) {
+      return JSON.parse(
+        this.#inner.lastWinnable(toJson(state), toJson(history), toOptJson(options)),
+      );
     }
 
     legalSteps(state) {

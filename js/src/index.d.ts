@@ -3,9 +3,17 @@
 export * from "./types.js";
 
 import type {
+  AutoComplete,
+  DealGrade,
+  DescribeStepResult,
+  FindDealOptions,
+  FoundDeal,
+  GradeOptions,
   Hint,
   HintOptions,
+  HintReport,
   InitInput,
+  LastWinnable,
   MaxResult,
   PresetInfo,
   Rules,
@@ -13,6 +21,7 @@ import type {
   SolveResult,
   StateData,
   Step,
+  StepDetails,
 } from "./types.js";
 
 /**
@@ -37,6 +46,9 @@ export class Solver {
 
   /** Compile a built-in preset by id (see `presets()`). */
   static fromPreset(id: string): Solver;
+
+  /** Compile a built-in preset with an RFC 7396 JSON Merge Patch applied to its rules. */
+  static fromPresetWith(id: string, patch: Record<string, unknown> | string): Solver;
 
   /** The game's compiled rules. */
   rules(): Rules;
@@ -64,6 +76,34 @@ export class Solver {
 
   /** Suggest a next step without peeking at face-down cards, or `null` if no win was found. */
   hint(state: StateData | string, options?: HintOptions | string): Hint | null;
+
+  /** Suggest up to `max_candidates` ranked next steps without peeking at face-down cards. */
+  hints(state: StateData | string, options?: HintOptions | string): HintReport;
+
+  /** Grade a single deal's solvability and difficulty. */
+  grade(state: StateData | string, options?: GradeOptions | string): DealGrade;
+
+  /** Search sequentially for a solvable deal (optionally matching a target difficulty). */
+  findDeal(options?: FindDealOptions | string): FoundDeal | null;
+
+  /** Greedily collect provably safe forced moves without searching. */
+  safeSteps(state: StateData | string): Step[];
+
+  /** Detect whether `state` can be auto-completed trivially and return the steps to play. */
+  autocomplete(state: StateData | string): AutoComplete;
+
+  /** Play one step and return rich details (cards moved, destination card, flipped cards) + next state. */
+  describeStep(state: StateData | string, step: Step | string): DescribeStepResult;
+
+  /** Replay a list of steps and return rich player-visible details for each step. */
+  describeSteps(state: StateData | string, steps: readonly Step[] | string): StepDetails[];
+
+  /** Find the most recent winnable position along `history` played from `state`. */
+  lastWinnable(
+    state: StateData | string,
+    history: readonly Step[] | string,
+    options?: SolveOptions | string,
+  ): LastWinnable;
 
   /** Every legal single step in this position. */
   legalSteps(state: StateData | string): Step[];

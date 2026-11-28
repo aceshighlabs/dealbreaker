@@ -10,6 +10,14 @@ const ALLOWED_METHODS = new Set([
   "best",
   "score",
   "hint",
+  "hints",
+  "grade",
+  "findDeal",
+  "safeSteps",
+  "autocomplete",
+  "describeStep",
+  "describeSteps",
+  "lastWinnable",
   "legalSteps",
   "playStep",
   "isWon",
@@ -27,6 +35,13 @@ self.onmessage = async (event) => {
         await init(args[1]);
         if (solver) solver.free();
         solver = Solver.fromPreset(args[0]);
+        result = null;
+        break;
+      }
+      case "initPresetWith": {
+        await init(args[2]);
+        if (solver) solver.free();
+        solver = Solver.fromPresetWith(args[0], args[1]);
         result = null;
         break;
       }

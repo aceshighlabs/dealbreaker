@@ -81,8 +81,62 @@ test("WorkerSolver.fromPreset initializes runtime and runs full lifecycle", asyn
     assert.ok(h !== null);
     assert.equal(h.wins, 1);
 
+    const hr = await ws.hints(await ws.dealMicrosoft(5), { samples: 1, max_candidates: 3 });
+    assert.equal(hr.solved_samples, 1);
+    assert.ok(hr.candidates.length >= 1);
+
+    const gr = await ws.grade(state, { playouts: 4 });
+    assert.equal(gr.status, "solvable");
+
+    const found = await ws.findDeal({ start_seed: 1, max_attempts: 5 });
+    assert.ok(found !== null);
+    assert.equal(found.seed, 1);
+
+    const ac = await ws.autocomplete(state);
+    assert.equal(ac.completes_game, false);
+    assert.ok(Array.isArray(await ws.safeSteps(state)));
+
+    const desc = await ws.describeStep(state, solved.steps[0]);
+    assert.ok(desc.details.cards.length >= 1);
+    assert.ok(desc.details.text.length > 0);
+    const descs = await ws.describeSteps(state, solved.steps.slice(0, 2));
+    assert.equal(descs.length, 2);
+
+    const lw = await ws.lastWinnable(state, solved.steps.slice(0, 3), { max_states: 200_000 });
+    assert.equal(lw.index, 3);
+    assert.equal(lw.undo_steps, 0);
+
     // Illegal step propagates worker error as a rejected Promise.
     await assert.rejects(() => ws.playStep(state, { type: "deal" }));
+  } finally {
+    ws.terminate();
+  }
+});
+
+test("WorkerSolver.fromPresetWith patches preset rules and AbortSignal cancels + respawns", async () => {
+  const ws = await WorkerSolver.fromPresetWith("klondike", { stock: { count: 3 } }, wasmBytes);
+  try {
+    const rules = await ws.rules();
+    assert.equal(rules.stock.count, 3);
+
+    // Pre-aborted signal rejects with AbortError without breaking subsequent calls.
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+      () => ws.solve(ws.deal(1), { max_states: 100 }, { signal: ac.signal }),
+      (err) => err.name === "AbortError",
+    );
+
+    // In-flight abort terminates the worker and transparently respawns on the next call.
+    const ac2 = new AbortController();
+    const deal = await ws.deal(1);
+    const pending = ws.solve(deal, { max_states: 10_000 }, { signal: ac2.signal });
+    ac2.abort();
+    await assert.rejects(pending, (err) => err.name === "AbortError");
+
+    // Next call transparently respawns the worker and succeeds.
+    const rulesAfter = await ws.rules();
+    assert.equal(rulesAfter.stock.count, 3);
   } finally {
     ws.terminate();
   }

@@ -378,6 +378,8 @@ export interface HintOptions {
   samples?: number;
   solve?: SolveOptions;
   seed?: number;
+  /** Maximum ranked candidates returned by `hints()` (default 3). */
+  max_candidates?: number;
 }
 
 export interface Hint {
@@ -385,6 +387,93 @@ export interface Hint {
   wins: number;
   samples: number;
   score?: number;
+}
+
+export interface HintReport {
+  candidates: Hint[];
+  samples: number;
+  solved_samples: number;
+  unsolvable_samples: number;
+  gave_up_samples: number;
+}
+
+export type Difficulty = "easy" | "medium" | "hard";
+
+export interface DifficultyCutoffs {
+  easy_max: number;
+  medium_max: number;
+}
+
+export interface GradeOptions {
+  solve?: SolveOptions;
+  playouts?: number;
+  seed?: number;
+  cutoffs?: DifficultyCutoffs;
+}
+
+export type DealGrade =
+  | {
+      status: "solvable";
+      difficulty: Difficulty;
+      score: number;
+      playout_win_rate?: number;
+      playout_wins: number;
+      playouts: number;
+      states: number;
+      steps: number;
+    }
+  | { status: "unsolvable"; states: number }
+  | { status: "unknown"; states: number };
+
+export interface FindDealOptions {
+  start_seed?: number;
+  max_attempts?: number;
+  difficulty?: Difficulty;
+  grade?: GradeOptions;
+  compute_grade?: boolean;
+  include_solution?: boolean;
+}
+
+export interface FoundDeal {
+  seed: number;
+  state: StateData;
+  attempts: number;
+  grade?: DealGrade;
+  steps?: Step[];
+}
+
+export interface AutoComplete {
+  completes_game: boolean;
+  steps: Step[];
+}
+
+export interface FlippedCard {
+  pile: PileRef;
+  card: string;
+}
+
+export interface StepDetails {
+  step: Step;
+  cards?: string[];
+  onto?: string;
+  flipped?: FlippedCard[];
+  text: string;
+}
+
+export interface DescribeStepResult {
+  details: StepDetails;
+  state: StateData;
+}
+
+export interface LastWinnable {
+  index?: number;
+  undo_steps?: number;
+  states: number;
+}
+
+export interface WorkerCallOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export interface PresetInfo {
