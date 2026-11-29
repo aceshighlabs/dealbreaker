@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-dealbreaker = { path = "../dealbreaker", version = "1.3.0" }
+dealbreaker = { path = "../dealbreaker", version = "1.4.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = "=0.2.130"

@@ -7,6 +7,37 @@ releases. Build values with their constructors (`Rules::new`, `GroupRules::new`,
 give `match`es on rule enums a wildcard arm. Changes to search heuristics or preset tuning may
 change which solution is found and how fast, never a verdict ("unsolvable" stays a proof).
 
+## 1.4.0
+
+### App-Dev APIs, Bindings & Presets
+
+- Added solitaire app-dev APIs across core, WebAssembly/JS, C FFI, Python, and CLI `serve`: `find_deal`, ranked `hints`, `autocomplete`, `describe_step`, `last_winnable`, and JSON rules patching.
+- Added deal and game difficulty grading APIs and documentation.
+- Added `AbortSignal` and timeout worker-respawn support to `WorkerSolver` in the JS/TS package.
+- Added Ctrl-C interruption, native `.pyi` type stubs, and complete Python reference docs to `dealbreaker-py`.
+- CLI `serve`: allowed omitting `steps` in `solve` responses and switched to buffered JSONL output.
+- Expanded built-in presets to 50 games stored as compact JSON and skipped default fields during JSON serialization.
+
+### Solver Performance & Search
+
+- Added an adaptive beam search phase with stall detection, talon tie-breaking, and eager fast autoplay.
+- Added sound dominance pruning (worry-back, run-split, and free draw-1 talon dominances) and prefiltered move generation (source-run face bitmask, stack-allocated active targets, and waste-accept talon prefiltering).
+- Sped up state hashing and scoring with 8-byte incremental dirty-pile hashing, fast no-joker poker hand evaluation, compact counts, and incremental cribbage bounds.
+- Improved heuristics for unbounded scored, row-win, gallery/parade, and non-foundation win rules; expanded benchmarks across all presets with parallel execution and baseline diffing.
+
+### Rules Engine
+
+- Expanded build and movement rules: `BuildBy::{SuitCycle, RankSuitColor, SuitChain, SuitOrSameRank}`, `Dir::{DownAny, DownOrSame, DoubleUp, Mirror}`, `Build::{gap_ranks, extra_pairs, extra_over, not_over, suit_steps}`, `MoveUnit::SuitSequence`, `SwapBases::Crossing`, and general counter/mode-switch state with event updates and gates.
+- Expanded group, grid, and empty-pile rules: `EmptyRule::{SameBase, AfterRing}`, staged/chained/latch/dropdown/spill/compact opening and refill mechanics, repeating grid hole fill, push-off/fission/alignment mechanics, and permissive joker/wild rules.
+- Expanded stock, deal, and redeal rules: `DealStep::{route, skip_ranks, alternate_colors, retry_after_divert, stop_when_out, split_after, set_aside}`, `RedealHow::{GridShuffleEndGaps, DealStaircase, ShuffleTopUp}`, `StockRules::{max_deals, skip_run_with_rank, auto_for_empty, final_also_to, redeal_gather_only, deal_down_then_up, drop_to_before_deal, fan_rows, reshuffle_at_counter, redeal_bottom_count_from, wrap_mid_deal, bonus_redeals}`, bookended deals, and talon buffers.
+- Expanded removal, scoring, and win conditions: `RemovalKind::{SameRankIn, SameSuit, PairsSumOtherSuit, RankDistance}`, `WinRule::{PilesBuilt, CountAndEmpty, ColorSplit, EachRowScore, PilesEmpty, RingRuns, RoundScore, PackOrder, TargetCard}`, and multi-round cribbage play (`RoundRules`).
+
+### Fixes & Hardening
+
+- Hardened parsers, solver limits, web demo, and CI against untrusted inputs.
+- Restored `--no-default-features` builds, preserved SemVer enum discriminant stability, saturated greedy score bounds, and fixed shared-rules links in the demo.
+- Regenerated checked-in JSON Schemas and reference documentation.
+
 ## 1.3.0
 
 ### Bindings, Distribution & Documentation
