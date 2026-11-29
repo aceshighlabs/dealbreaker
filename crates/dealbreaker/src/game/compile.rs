@@ -1876,26 +1876,20 @@ fn compile_removals(
                     return err("between_match max_len must be 1..=4");
                 }
             }
-            RemovalKind::ContiguousSumMultiple {
-                divisor,
-                max_len,
-                min_len,
-                max_sum,
-                face_ten: _,
-            } => {
+            RemovalKind::ContiguousSumMultiple { divisor, max_len } => {
                 if *divisor == 0 {
                     return err("contiguous_sum_multiple divisor must be at least 1");
                 }
                 if *max_len == 0 {
                     return err("contiguous_sum_multiple max_len must be at least 1");
                 }
-                if let Some(min) = min_len {
-                    if *min == 0 || *min > *max_len {
+                if let Some(min) = r.min_len {
+                    if min == 0 || min > *max_len {
                         return err("contiguous_sum_multiple min_len must be 1..=max_len");
                     }
                 }
-                if let Some(ms) = max_sum {
-                    if *ms == 0 {
+                if let Some(ms) = r.max_sum {
+                    if ms == 0 {
                         return err("contiguous_sum_multiple max_sum must be at least 1");
                     }
                 }
@@ -1942,6 +1936,9 @@ fn compile_removals(
             adjacent,
             exclude_ranks: r.exclude_ranks.clone(),
             needs_latch: r.needs_latch,
+            min_len: r.min_len,
+            max_sum: r.max_sum,
+            face_ten: r.face_ten,
         });
     }
     Ok(removal)
@@ -3395,9 +3392,6 @@ mod tests {
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
             divisor: 0,
             max_len: 2,
-            min_len: None,
-            max_sum: None,
-            face_ten: false,
         };
         assert!(Game::new(r).unwrap_err().0.contains("divisor"));
 
@@ -3405,9 +3399,6 @@ mod tests {
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
             divisor: 10,
             max_len: 0,
-            min_len: None,
-            max_sum: None,
-            face_ten: false,
         };
         assert!(Game::new(r).unwrap_err().0.contains("max_len"));
 
@@ -3415,10 +3406,8 @@ mod tests {
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
             divisor: 10,
             max_len: 3,
-            min_len: Some(4),
-            max_sum: None,
-            face_ten: false,
         };
+        r.removal[0].min_len = Some(4);
         assert!(Game::new(r).unwrap_err().0.contains("min_len"));
 
         let mut r = presets::klondike1();

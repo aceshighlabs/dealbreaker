@@ -49,13 +49,13 @@ pub struct State {
 pub enum Action {
     /// Move the top `count` cards of `from` onto `to`, keeping their order.
     Transfer { from: u16, to: u16, count: u16 },
-    /// Move the single card at position `index` of `from` (0 = bottom) onto `to`.
-    Pick { from: u16, to: u16, index: u16 },
     /// Deal from the stock, or turn the waste back over if the stock is empty.
     Deal,
     /// Remove the top cards of some piles together, to the rule's discard pile.
     /// `rule` is the index of the removal rule; `piles[..n]` are sorted pile numbers.
     Remove { rule: u8, n: u8, piles: [u16; 4] },
+    /// Move the single card at position `index` of `from` (0 = bottom) onto `to`.
+    Pick { from: u16, to: u16, index: u16 },
     /// Remove the top cards of `len` consecutive piles starting at `start`, to the rule's
     /// discard pile (used for variable-length contiguous removals longer than 4 piles).
     RemoveRange { rule: u8, start: u16, len: u16 },
@@ -907,6 +907,9 @@ pub(crate) struct Removal {
     pub adjacent: Option<(Adjacency, u16)>,
     pub exclude_ranks: Vec<u8>,
     pub needs_latch: bool,
+    pub min_len: Option<u8>,
+    pub max_sum: Option<u8>,
+    pub face_ten: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1461,14 +1464,14 @@ pub enum Step {
         to: PileRef,
         count: u16,
     },
+    /// Remove the top cards of these piles.
+    Remove { piles: Vec<PileRef> },
     /// Move the single card at position `index` (0 = bottom) of `from` onto `to`.
     Pick {
         from: PileRef,
         to: PileRef,
         index: u16,
     },
-    /// Remove the top cards of these piles.
-    Remove { piles: Vec<PileRef> },
     /// Deal one card from a secondary stock `from` onto `to`.
     DealSecondary { from: PileRef, to: PileRef },
     /// Take the second card from the top of `from` and put it on `to`, leaving the top card.
@@ -1662,17 +1665,18 @@ mod tests {
                 DealStep::to("stock").rest().down(),
             ],
         );
-        r.removal = vec![RemovalRules::new(
+        let mut rem = RemovalRules::new(
             RemovalKind::ContiguousSumMultiple {
                 divisor: 10,
                 max_len: 10,
-                min_len: Some(2),
-                max_sum: Some(30),
-                face_ten: true,
             },
             &["tableau"],
             "foundation",
-        )];
+        );
+        rem.min_len = Some(2);
+        rem.max_sum = Some(30);
+        rem.face_ten = true;
+        r.removal = vec![rem];
         r.win = WinRule::Count {
             group: "foundation".into(),
             cards: 6,
@@ -1681,18 +1685,19 @@ mod tests {
         let json = serde_json::to_string(&r).unwrap();
         let r_back: Rules = serde_json::from_str(&json).unwrap();
         assert_eq!(r, r_back);
-        // Existing JSON without new ContiguousSumMultiple fields deserializes with defaults.
-        let legacy_json = r#"{"contiguous_sum_multiple":{"divisor":10,"max_len":4}}"#;
-        let legacy: RemovalKind = serde_json::from_str(legacy_json).unwrap();
+        // Existing JSON without new RemovalRules fields deserializes with defaults.
+        let legacy_json = r#"{"kind":{"contiguous_sum_multiple":{"divisor":10,"max_len":4}},"from":["tableau"],"to":"foundation"}"#;
+        let legacy: RemovalRules = serde_json::from_str(legacy_json).unwrap();
         assert_eq!(
             legacy,
-            RemovalKind::ContiguousSumMultiple {
-                divisor: 10,
-                max_len: 4,
-                min_len: None,
-                max_sum: None,
-                face_ten: false,
-            }
+            RemovalRules::new(
+                RemovalKind::ContiguousSumMultiple {
+                    divisor: 10,
+                    max_len: 4,
+                },
+                &["tableau"],
+                "foundation",
+            )
         );
 
         let g = Game::new(r).unwrap();

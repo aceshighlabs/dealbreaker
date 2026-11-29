@@ -3066,6 +3066,15 @@ pub struct RemovalRules {
     /// The removal works only while the rules' latch is set.
     #[serde(default, skip_serializing_if = "is_false")]
     pub needs_latch: bool,
+    /// Minimum number of consecutive piles for [`RemovalKind::ContiguousSumMultiple`] (default: 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_len: Option<u8>,
+    /// Maximum rank sum for [`RemovalKind::ContiguousSumMultiple`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_sum: Option<u8>,
+    /// Count J/Q/K as 10 in [`RemovalKind::ContiguousSumMultiple`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub face_ten: bool,
 }
 
 impl RemovalRules {
@@ -3078,6 +3087,9 @@ impl RemovalRules {
             adjacent: None,
             exclude_ranks: Vec::new(),
             needs_latch: false,
+            min_len: None,
+            max_sum: None,
+            face_ten: false,
         }
     }
 }
@@ -3123,19 +3135,11 @@ pub enum RemovalKind {
     /// Remove `1..=max_len` consecutive non-empty piles in a group when the piles immediately
     /// before and after the run match in suit or rank.
     BetweenMatch { max_len: u8 },
-    /// Remove `min_len..=max_len` (default `min_len`: 1) consecutive non-empty piles in a group
-    /// when the sum of their ranks (with J/Q/K counting as 10 if `face_ten` is set) is a multiple
-    /// of `divisor` and at most `max_sum` (if set).
-    ContiguousSumMultiple {
-        divisor: u8,
-        max_len: u8,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        min_len: Option<u8>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        max_sum: Option<u8>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        face_ten: bool,
-    },
+    /// Remove `1..=max_len` (or `min_len..=max_len` when [`RemovalRules::min_len`] is set)
+    /// consecutive non-empty piles in a group when the sum of their ranks (with J/Q/K counting as
+    /// 10 if [`RemovalRules::face_ten`] is set) is a multiple of `divisor` (and at most
+    /// [`RemovalRules::max_sum`], if set).
+    ContiguousSumMultiple { divisor: u8, max_len: u8 },
     /// Remove two playable cards of the same rank when that rank is listed in `ranks`.
     SameRankIn { ranks: Vec<u8> },
     /// Remove two playable cards whose ranks differ by one of `distances` (Cheops: 0 or 1,
@@ -3539,7 +3543,6 @@ pub struct PokerPoints {
     pub royal_flush: u32,
 }
 
-#[cfg(feature = "json")]
 /// A move that draws out the second card of a pile, leaving the top card where it is.
 ///
 /// A pile of group `from` with at least two cards may send its second card to the first pile

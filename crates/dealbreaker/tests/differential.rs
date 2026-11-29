@@ -2207,9 +2207,6 @@ fn ribbon_replace_and_removals() {
             RemovalKind::ContiguousSumMultiple {
                 divisor: 5,
                 max_len: 3,
-                min_len: None,
-                max_sum: None,
-                face_ten: false,
             },
             10u16,
         ),
@@ -4251,17 +4248,18 @@ fn contiguous_sum_face_ten() {
     let mut st = StockRules::to("tableau");
     st.first_empty = true;
     r.stock = Some(st);
-    r.removal = vec![RemovalRules::new(
+    let mut rem = RemovalRules::new(
         RemovalKind::ContiguousSumMultiple {
             divisor: 10,
             max_len: 10,
-            min_len: Some(2),
-            max_sum: Some(30),
-            face_ten: true,
         },
         &["tableau"],
         "foundation",
-    )];
+    );
+    rem.min_len = Some(2);
+    rem.max_sum = Some(30);
+    rem.face_ten = true;
+    r.removal = vec![rem];
     r.win = WinRule::Count {
         group: "foundation".into(),
         cards: 12,

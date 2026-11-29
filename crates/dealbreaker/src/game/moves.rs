@@ -2939,17 +2939,12 @@ impl Game {
                         }
                     }
                 }
-                RemovalKind::ContiguousSumMultiple {
-                    divisor,
-                    max_len,
-                    min_len,
-                    max_sum,
-                    face_ten,
-                } => {
+                RemovalKind::ContiguousSumMultiple { divisor, max_len } => {
                     let div = *divisor as u32;
-                    let min_l = min_len.unwrap_or(1) as usize;
+                    let min_l = r.min_len.unwrap_or(1) as usize;
                     let max_l = *max_len as usize;
-                    let max_s = max_sum.map(|m| m as u32);
+                    let max_s = r.max_sum.map(|m| m as u32);
+                    let face_ten = r.face_ten;
                     let mut buf: Vec<u16> = Vec::with_capacity(max_l);
                     for (gi, g) in self.groups.iter().enumerate() {
                         if r.from & (1 << gi) == 0 {
@@ -2974,7 +2969,7 @@ impl Game {
                                 {
                                     break;
                                 }
-                                let val = if *face_ten && c.rank() > 10 {
+                                let val = if face_ten && c.rank() > 10 {
                                     10
                                 } else {
                                     c.rank() as u32
