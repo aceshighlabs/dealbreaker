@@ -34,6 +34,7 @@ One game's compiled rules. Create once, reuse across many positions.
 |---|---|
 | `constructor(rules: Rules \| string)` | Compile a game from a `Rules` object or rules JSON string. |
 | `static fromPreset(id: string): Solver` | Compile a built-in preset by id (see `presets()`). |
+| `static fromPresetWith(id: string, patch: Record<string, unknown> \| string): Solver` | Compile a built-in preset with an RFC 7396 JSON Merge Patch applied to its rules. |
 | `rules(): Rules` | The game's compiled rules. |
 | `deal(seed: number): StateData` | Deal a position from a seed (0 to 2^53). |
 | `dealMicrosoft(n: number): StateData` | Deal Microsoft FreeCell deal `n` (1 to 2^31 - 1). |
@@ -43,6 +44,14 @@ One game's compiled rules. Create once, reuse across many positions.
 | `best(state: StateData \| string, options?: SolveOptions \| string): MaxResult` | For games played for points: find the line of play that ends with the most points. |
 | `score(state: StateData \| string): number \| null` | Points for a position, or `null` for games not played for points. |
 | `hint(state: StateData \| string, options?: HintOptions \| string): Hint \| null` | Suggest a next step without peeking at face-down cards, or `null` if no win was found. |
+| `hints(state: StateData \| string, options?: HintOptions \| string): HintReport` | Suggest up to `max_candidates` ranked next steps without peeking at face-down cards. |
+| `grade(state: StateData \| string, options?: GradeOptions \| string): DealGrade` | Grade a single deal's solvability and difficulty. |
+| `findDeal(options?: FindDealOptions \| string): FoundDeal \| null` | Search sequentially for a solvable deal (optionally matching a target difficulty). |
+| `safeSteps(state: StateData \| string): Step[]` | Greedily collect provably safe forced moves without searching. |
+| `autocomplete(state: StateData \| string): AutoComplete` | Detect whether `state` can be auto-completed trivially and return the steps to play. |
+| `describeStep(state: StateData \| string, step: Step \| string): DescribeStepResult` | Play one step and return rich details (cards moved, destination card, flipped cards) + next state. |
+| `describeSteps(state: StateData \| string, steps: readonly Step[] \| string): StepDetails[]` | Replay a list of steps and return rich player-visible details for each step. |
+| `lastWinnable( state: StateData \| string, history: readonly Step[] \| string, options?: SolveOptions \| string, ): LastWinnable` | Find the most recent winnable position along `history` played from `state`. |
 | `legalSteps(state: StateData \| string): Step[]` | Every legal single step in this position. |
 | `playStep(state: StateData \| string, step: Step \| string): StateData` | Play one step and return the resulting position. Throws if the step is illegal. |
 | `isWon(state: StateData \| string): boolean` | Whether the position is won. |
@@ -52,21 +61,31 @@ One game's compiled rules. Create once, reuse across many positions.
 ## `class WorkerSolver` (`dealbreaker/worker`)
 
 Runs a Dealbreaker `Solver` inside a dedicated Web Worker so searches never block the UI thread.
-Call `terminate()` to stop the worker and cancel any in-flight search.
+Passing an `AbortSignal` (or `timeout_ms`) cancels an in-flight search and transparently respawns
+the worker on the next call. Call `terminate()` to permanently stop the worker.
 
 | Method | Description |
 |---|---|
 | `static fromPreset(id: string, wasmUrl?: URL \| string): Promise<WorkerSolver>` |  |
+| `static fromPresetWith( id: string, patch: Record<string, unknown> \| string, wasmUrl?: URL \| string, ): Promise<WorkerSolver>` |  |
 | `static fromRules(rules: Rules \| string, wasmUrl?: URL \| string): Promise<WorkerSolver>` |  |
 | `rules(): Promise<Rules>` |  |
 | `deal(seed: number): Promise<StateData>` |  |
 | `dealMicrosoft(n: number): Promise<StateData>` |  |
 | `dealOrdered(cards: readonly string[] \| string): Promise<StateData>` |  |
 | `validate(state: StateData \| string): Promise<void>` |  |
-| `solve(state: StateData \| string, options?: SolveOptions \| string): Promise<SolveResult>` |  |
-| `best(state: StateData \| string, options?: SolveOptions \| string): Promise<MaxResult>` |  |
+| `solve( state: StateData \| string, options?: SolveOptions \| string, callOptions?: WorkerCallOptions, ): Promise<SolveResult>` |  |
+| `best( state: StateData \| string, options?: SolveOptions \| string, callOptions?: WorkerCallOptions, ): Promise<MaxResult>` |  |
 | `score(state: StateData \| string): Promise<number \| null>` |  |
-| `hint(state: StateData \| string, options?: HintOptions \| string): Promise<Hint \| null>` |  |
+| `hint( state: StateData \| string, options?: HintOptions \| string, callOptions?: WorkerCallOptions, ): Promise<Hint \| null>` |  |
+| `hints( state: StateData \| string, options?: HintOptions \| string, callOptions?: WorkerCallOptions, ): Promise<HintReport>` |  |
+| `grade( state: StateData \| string, options?: GradeOptions \| string, callOptions?: WorkerCallOptions, ): Promise<DealGrade>` |  |
+| `findDeal( options?: FindDealOptions \| string, callOptions?: WorkerCallOptions, ): Promise<FoundDeal \| null>` |  |
+| `safeSteps(state: StateData \| string): Promise<Step[]>` |  |
+| `autocomplete(state: StateData \| string): Promise<AutoComplete>` |  |
+| `describeStep(state: StateData \| string, step: Step \| string): Promise<DescribeStepResult>` |  |
+| `describeSteps(state: StateData \| string, steps: readonly Step[] \| string): Promise<StepDetails[]>` |  |
+| `lastWinnable( state: StateData \| string, history: readonly Step[] \| string, options?: SolveOptions \| string, callOptions?: WorkerCallOptions, ): Promise<LastWinnable>` |  |
 | `legalSteps(state: StateData \| string): Promise<Step[]>` |  |
 | `playStep(state: StateData \| string, step: Step \| string): Promise<StateData>` |  |
 | `isWon(state: StateData \| string): Promise<boolean>` |  |
@@ -130,6 +149,8 @@ export interface HintOptions {
   samples?: number;
   solve?: SolveOptions;
   seed?: number;
+  /** Maximum ranked candidates returned by `hints()` (default 3). */
+  max_candidates?: number;
 }
 
 export interface Hint {
@@ -137,6 +158,93 @@ export interface Hint {
   wins: number;
   samples: number;
   score?: number;
+}
+
+export interface HintReport {
+  candidates: Hint[];
+  samples: number;
+  solved_samples: number;
+  unsolvable_samples: number;
+  gave_up_samples: number;
+}
+
+export type Difficulty = "easy" | "medium" | "hard";
+
+export interface DifficultyCutoffs {
+  easy_max: number;
+  medium_max: number;
+}
+
+export interface GradeOptions {
+  solve?: SolveOptions;
+  playouts?: number;
+  seed?: number;
+  cutoffs?: DifficultyCutoffs;
+}
+
+export type DealGrade =
+  | {
+      status: "solvable";
+      difficulty: Difficulty;
+      score: number;
+      playout_win_rate?: number;
+      playout_wins: number;
+      playouts: number;
+      states: number;
+      steps: number;
+    }
+  | { status: "unsolvable"; states: number }
+  | { status: "unknown"; states: number };
+
+export interface FindDealOptions {
+  start_seed?: number;
+  max_attempts?: number;
+  difficulty?: Difficulty;
+  grade?: GradeOptions;
+  compute_grade?: boolean;
+  include_solution?: boolean;
+}
+
+export interface FoundDeal {
+  seed: number;
+  state: StateData;
+  attempts: number;
+  grade?: DealGrade;
+  steps?: Step[];
+}
+
+export interface AutoComplete {
+  completes_game: boolean;
+  steps: Step[];
+}
+
+export interface FlippedCard {
+  pile: PileRef;
+  card: string;
+}
+
+export interface StepDetails {
+  step: Step;
+  cards?: string[];
+  onto?: string;
+  flipped?: FlippedCard[];
+  text: string;
+}
+
+export interface DescribeStepResult {
+  details: StepDetails;
+  state: StateData;
+}
+
+export interface LastWinnable {
+  index?: number;
+  undo_steps?: number;
+  states: number;
+}
+
+export interface WorkerCallOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export interface PresetInfo {

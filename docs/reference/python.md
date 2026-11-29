@@ -32,6 +32,10 @@ multiple threads can search concurrently, and respond to `Ctrl-C`
 
 Create a solver from a built-in preset id (see `presets()`).
 
+### `@classmethod from_preset_with(preset_id: str, patch: Mapping[str, Any] | str) -> Solver`
+
+Create a solver from a built-in preset with an RFC 7396 JSON Merge Patch applied.
+
 ### `rules() -> dict[str, Any]`
 
 Return this game's rules as a dictionary.
@@ -63,6 +67,38 @@ Find the highest-scoring line in a points game. Releases the GIL.
 ### `hint(state: StateData | Mapping[str, Any] | str, *, samples: int = 16, seed: int = 0, max_states: int = 100000, strategy: Literal['auto', 'depth_first', 'depth-first', 'dfs', 'best_first', 'best-first', 'bfs'] = 'auto', timeout_ms: int | None = None, autoplay: bool = True, shorten: bool = True, cancel: CancelToken | None = None) -> HintResult | None`
 
 Suggest a next step without peeking at face-down cards. Releases the GIL.
+
+### `hints(state: StateData | Mapping[str, Any] | str, *, samples: int = 16, seed: int = 0, max_candidates: int = 3, max_states: int = 100000, strategy: Literal['auto', 'depth_first', 'depth-first', 'dfs', 'best_first', 'best-first', 'bfs'] = 'auto', timeout_ms: int | None = None, autoplay: bool = True, shorten: bool = True, cancel: CancelToken | None = None) -> HintReport`
+
+Suggest ranked next steps without peeking at face-down cards. Releases the GIL.
+
+### `grade(state: StateData | Mapping[str, Any] | str, *, options: Mapping[str, Any] | str | None = None, cancel: CancelToken | None = None) -> DealGrade`
+
+Grade a single deal's solvability and difficulty. Releases the GIL.
+
+### `find_deal(*, options: Mapping[str, Any] | str | None = None, cancel: CancelToken | None = None) -> FoundDeal | None`
+
+Search sequentially for a solvable (or difficulty-targeted) deal. Releases the GIL.
+
+### `safe_steps(state: StateData | Mapping[str, Any] | str) -> list[Step]`
+
+Greedily collect provably safe forced moves without searching.
+
+### `autocomplete(state: StateData | Mapping[str, Any] | str) -> AutoComplete`
+
+Detect whether `state` can be auto-completed trivially and return the steps to play.
+
+### `describe_step(state: StateData | Mapping[str, Any] | str, step: Step | Mapping[str, Any] | str) -> DescribeStepResult`
+
+Play one step and return rich details (cards, onto, flipped, text) and the next state.
+
+### `describe_steps(state: StateData | Mapping[str, Any] | str, steps: Sequence[Step | Mapping[str, Any]] | str) -> list[StepDetails]`
+
+Replay a sequence of steps and return rich details for each step.
+
+### `last_winnable(state: StateData | Mapping[str, Any] | str, history: Sequence[Step | Mapping[str, Any]] | str, *, max_states: int = 2000000, strategy: Literal['auto', 'depth_first', 'depth-first', 'dfs', 'best_first', 'best-first', 'bfs'] = 'auto', timeout_ms: int | None = None, autoplay: bool = True, cancel: CancelToken | None = None) -> LastWinnable`
+
+Find the most recent winnable position along `history` played from `state`. Releases the GIL.
 
 ### `legal_steps(state: StateData | Mapping[str, Any] | str) -> list[Step]`
 
@@ -164,7 +200,8 @@ Serializable game position.
 | --- | --- | --- |
 | `redeals_used` | `int` | no |
 | `base_rank` | `int` | no |
-| `rng_state` | `int` | no |
+| `seed` | `int` | no |
+| `aux` | `list[int]` | no |
 | `piles` | `dict[str, list[list[str]]]` | yes |
 
 ### `SolveResult`
@@ -198,3 +235,91 @@ Result returned by `Solver.hint`.
 | `step` | `Step` | yes |
 | `wins` | `int` | yes |
 | `samples` | `int` | yes |
+
+### `HintReport`
+
+Result returned by `Solver.hints`.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `candidates` | `list[HintResult]` | yes |
+| `samples` | `int` | yes |
+| `solved_samples` | `int` | yes |
+| `unsolvable_samples` | `int` | yes |
+| `gave_up_samples` | `int` | yes |
+
+### `DealGrade`
+
+Result returned by `Solver.grade`.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `difficulty` | `Difficulty` | no |
+| `score` | `float` | no |
+| `playout_win_rate` | `float` | no |
+| `playout_wins` | `int` | no |
+| `playouts` | `int` | no |
+| `steps` | `int` | no |
+| `status` | `Literal['solvable', 'unsolvable', 'unknown']` | yes |
+| `states` | `int` | yes |
+
+### `FoundDeal`
+
+Result returned by `Solver.find_deal`.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `grade` | `DealGrade` | no |
+| `steps` | `list[Step]` | no |
+| `seed` | `int` | yes |
+| `state` | `StateData` | yes |
+| `attempts` | `int` | yes |
+
+### `AutoComplete`
+
+Result returned by `Solver.autocomplete`.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `completes_game` | `bool` | yes |
+| `steps` | `list[Step]` | yes |
+
+### `FlippedCard`
+
+A card turned face-up as a consequence of a step.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `pile` | `PileRef` | yes |
+| `card` | `str` | yes |
+
+### `StepDetails`
+
+Rich player-visible details for a single step.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `cards` | `list[str]` | no |
+| `onto` | `str` | no |
+| `flipped` | `list[FlippedCard]` | no |
+| `step` | `Step` | yes |
+| `text` | `str` | yes |
+
+### `DescribeStepResult`
+
+Result returned by `Solver.describe_step`.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `details` | `StepDetails` | yes |
+| `state` | `StateData` | yes |
+
+### `LastWinnable`
+
+Result returned by `Solver.last_winnable`.
+
+| Field | Type | Required |
+| --- | --- | --- |
+| `index` | `int` | no |
+| `undo_steps` | `int` | no |
+| `states` | `int` | yes |

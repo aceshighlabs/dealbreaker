@@ -3696,7 +3696,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Remove `min_len..=max_len` (default `min_len`: 1) consecutive non-empty piles in a group when the sum of their ranks (with J/Q/K counting as 10 if `face_ten` is set) is a multiple of `divisor` and at most `max_sum` (if set).",
+          "description": "Remove `1..=max_len` (or `min_len..=max_len` when [`RemovalRules::min_len`] is set) consecutive non-empty piles in a group when the sum of their ranks (with J/Q/K counting as 10 if [`RemovalRules::face_ten`] is set) is a multiple of `divisor` (and at most [`RemovalRules::max_sum`], if set).",
           "type": "object",
           "required": [
             "contiguous_sum_multiple"
@@ -3714,27 +3714,8 @@
                   "format": "uint8",
                   "minimum": 0.0
                 },
-                "face_ten": {
-                  "type": "boolean"
-                },
                 "max_len": {
                   "type": "integer",
-                  "format": "uint8",
-                  "minimum": 0.0
-                },
-                "max_sum": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "format": "uint8",
-                  "minimum": 0.0
-                },
-                "min_len": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
                   "format": "uint8",
                   "minimum": 0.0
                 }
@@ -3879,6 +3860,10 @@
             "minimum": 0.0
           }
         },
+        "face_ten": {
+          "description": "Count J/Q/K as 10 in [`RemovalKind::ContiguousSumMultiple`].",
+          "type": "boolean"
+        },
         "from": {
           "description": "Groups whose playable top cards may be removed.",
           "type": "array",
@@ -3888,6 +3873,24 @@
         },
         "kind": {
           "$ref": "#/definitions/RemovalKind"
+        },
+        "max_sum": {
+          "description": "Maximum rank sum for [`RemovalKind::ContiguousSumMultiple`].",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "min_len": {
+          "description": "Minimum number of consecutive piles for [`RemovalKind::ContiguousSumMultiple`] (default: 1).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0.0
         },
         "needs_latch": {
           "description": "The removal works only while the rules' latch is set.",

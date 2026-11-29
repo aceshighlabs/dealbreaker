@@ -14,6 +14,7 @@ Groups left out are empty.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `aux` | `array` \| `null` | — | The counters of games with counter rules. Left out, they start at the game's initial values. |
 | `base_rank` | `integer` \| `null` | — |  |
 | `piles` *(required)* | Record&lt;string, `string`[][]&gt; | — |  |
 | `redeals_used` | `integer` | — |  |
@@ -40,6 +41,31 @@ One step of a solution, as a player would make it. Automatic actions (turning up
 |---|---|---|---|
 | `piles` *(required)* | [PileRef](#step-pileref)[] | — |  |
 | `type` *(required)* | `"remove"` | — |  |
+
+- `{ "from", "index", "to", "type": "pick" }` — Move the single card at position `index` (0 = bottom) of `from` onto `to`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `from` *(required)* | [PileRef](#step-pileref) | — |  |
+| `index` *(required)* | `integer` | — |  |
+| `to` *(required)* | [PileRef](#step-pileref) | — |  |
+| `type` *(required)* | `"pick"` | — |  |
+
+- `{ "from", "to", "type": "deal_secondary" }` — Deal one card from a secondary stock `from` onto `to`.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `from` *(required)* | [PileRef](#step-pileref) | — |  |
+| `to` *(required)* | [PileRef](#step-pileref) | — |  |
+| `type` *(required)* | `"deal_secondary"` | — |  |
+
+- `{ "from", "to", "type": "extract" }` — Take the second card from the top of `from` and put it on `to`, leaving the top card.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `from` *(required)* | [PileRef](#step-pileref) | — |  |
+| `to` *(required)* | [PileRef](#step-pileref) | — |  |
+| `type` *(required)* | `"extract"` | — |  |
 
 
 ### PileRef {#step-pileref}
@@ -77,6 +103,7 @@ Hint settings.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `max_candidates` | `integer` | `3` | Maximum ranked candidates returned by [`hints`] (default 3). |
 | `samples` | `integer` | `16` | Random guesses at the hidden cards (ignored when nothing is hidden). |
 | `seed` | `integer` | `0` |  |
 | `solve` | [SolveOptions](#hint-solveoptions) | *standard default* | Search options for each guess. Its `max_states` is the budget for each guess. |

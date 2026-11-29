@@ -83,6 +83,14 @@ DealbreakerSolver *dealbreaker_solver_from_preset(const char *preset_id);
 
 Compile a solver from a built-in preset id. Returns NULL on error.
 
+### `dealbreaker_solver_from_preset_with`
+
+```c
+DealbreakerSolver *dealbreaker_solver_from_preset_with( const char *preset_id, const char *patch_json );
+```
+
+Compile a solver from a built-in preset id with an RFC 7396 JSON Merge Patch applied.
+
 ### `dealbreaker_solver_free`
 
 ```c
@@ -157,6 +165,80 @@ char *dealbreaker_solver_hint( const DealbreakerSolver *solver, const char *stat
 
 Compute a fair hint without peeking at face-down cards. `options_json` and `cancel` may be NULL.
 Returns JSON `{ "step", "wins", "samples", "score"? }` or `"null"`, or NULL on error.
+
+### `dealbreaker_solver_hints`
+
+```c
+char *dealbreaker_solver_hints( const DealbreakerSolver *solver, const char *state_json, const char *options_json, const DealbreakerCancel *cancel );
+```
+
+Compute ranked fair-hint recommendations without peeking at face-down cards.
+`options_json` and `cancel` may be NULL.
+Returns JSON `{ "candidates", "samples", "solved_samples", "unsolvable_samples", "gave_up_samples" }`.
+
+### `dealbreaker_solver_grade`
+
+```c
+char *dealbreaker_solver_grade( const DealbreakerSolver *solver, const char *state_json, const char *options_json, const DealbreakerCancel *cancel );
+```
+
+Grade a single deal's solvability and difficulty. `options_json` and `cancel` may be NULL.
+Returns JSON `{ "status": "solvable"|"unsolvable"|"unknown", ... }`, or NULL on error.
+
+### `dealbreaker_solver_find_deal`
+
+```c
+char *dealbreaker_solver_find_deal( const DealbreakerSolver *solver, const char *options_json, const DealbreakerCancel *cancel );
+```
+
+Search sequentially for a solvable deal (optionally matching a target difficulty).
+`options_json` and `cancel` may be NULL.
+Returns JSON `{ "seed", "state", "attempts", "grade"?, "steps"? }` or `"null"`, or NULL on error.
+
+### `dealbreaker_solver_safe_steps`
+
+```c
+char *dealbreaker_solver_safe_steps(const DealbreakerSolver *solver, const char *state_json);
+```
+
+Greedily collect provably safe forced moves as a JSON array of steps. Caller frees result.
+
+### `dealbreaker_solver_autocomplete`
+
+```c
+char *dealbreaker_solver_autocomplete(const DealbreakerSolver *solver, const char *state_json);
+```
+
+Detect whether `state_json` can be auto-completed trivially.
+Returns JSON `{ "completes_game", "steps" }`, or NULL on error. Caller frees result.
+
+### `dealbreaker_solver_describe_step`
+
+```c
+char *dealbreaker_solver_describe_step( const DealbreakerSolver *solver, const char *state_json, const char *step_json );
+```
+
+Play one step and return JSON `{ "details", "state" }` with cards moved, destination card,
+flipped cards, and human-readable text. Caller frees result.
+
+### `dealbreaker_solver_describe_steps`
+
+```c
+char *dealbreaker_solver_describe_steps( const DealbreakerSolver *solver, const char *state_json, const char *steps_json );
+```
+
+Replay a JSON array of steps from `state_json` and return a JSON array of `StepDetails`.
+Caller frees result.
+
+### `dealbreaker_solver_last_winnable`
+
+```c
+char *dealbreaker_solver_last_winnable( const DealbreakerSolver *solver, const char *state_json, const char *history_json, const char *options_json, const DealbreakerCancel *cancel );
+```
+
+Find the most recent winnable position along `history_json` played from `state_json`.
+`options_json` and `cancel` may be NULL.
+Returns JSON `{ "index"?, "undo_steps"?, "states" }`, or NULL on error. Caller frees result.
 
 ### `dealbreaker_solver_legal_steps`
 

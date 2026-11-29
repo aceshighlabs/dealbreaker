@@ -63,6 +63,28 @@
       }
     },
     {
+      "description": "Remove the top cards of these piles.",
+      "type": "object",
+      "required": [
+        "piles",
+        "type"
+      ],
+      "properties": {
+        "piles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PileRef"
+          }
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "remove"
+          ]
+        }
+      }
+    },
+    {
       "description": "Move the single card at position `index` (0 = bottom) of `from` onto `to`.",
       "type": "object",
       "required": [
@@ -87,28 +109,6 @@
           "type": "string",
           "enum": [
             "pick"
-          ]
-        }
-      }
-    },
-    {
-      "description": "Remove the top cards of these piles.",
-      "type": "object",
-      "required": [
-        "piles",
-        "type"
-      ],
-      "properties": {
-        "piles": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/PileRef"
-          }
-        },
-        "type": {
-          "type": "string",
-          "enum": [
-            "remove"
           ]
         }
       }

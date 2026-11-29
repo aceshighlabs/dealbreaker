@@ -20,6 +20,7 @@ USAGE:
     dealbreaker hint  <GAME> [DEAL] [SEARCH] [--samples N] [--json]
     dealbreaker replay <GAME> [DEAL] --steps FILE [--legal] [--json]
     dealbreaker best  <GAME> [DEAL] [SEARCH] [--json]
+    dealbreaker grade <GAME> [DEAL | --seeds A..B [--microsoft]] [--playouts N] [--cutoffs E,M] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker bench <GAME> --seeds A..B [--microsoft] [--best] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker serve <GAME> [--search JSON]
     dealbreaker --version
@@ -32,8 +33,9 @@ the position after each one; `--legal` adds every legal step at each position.
 `best` finds the highest score for games played for points; `bench --best` reports scores.
 
 `serve` loads GAME once, reads one JSON request per line from stdin (`deal`, `solve`, `best`,
-`hint`, `legal_steps`, `play_step`, `validate`, `is_won`, `score`, `rules`, `quit`), and writes
-one JSON response line per request to stdout.
+`hint`, `hints`, `grade`, `find_deal`, `safe_steps`, `autocomplete`, `describe_step`,
+`describe_steps`, `last_winnable`, `legal_steps`, `play_step`, `validate`, `is_won`, `score`,
+`rules`, `quit`), and writes one JSON response line per request to stdout.
 
 GAME is a preset id (see `list`), a path to a rules JSON file, or `-` for stdin.
 
@@ -61,7 +63,7 @@ SEARCH:
 | `rules` | — | `rules` |
 | `deal` | `seed` \| `ms` \| `cards` | `state` |
 | `validate` | `state` | — |
-| `solve` | `state`, `options?`, `steps?` | `outcome`, `states`, `steps?` (omitted when `steps: false`) |
+| `solve` | `state`, `options?` | `outcome`, `states`, `steps?` |
 | `best` | `state`, `options?` | `score`, `proven`, `states`, `steps` |
 | `hint` | `state`, `options?` | `hint` (or `null`) |
 | `legal_steps` | `state` | `steps` |
