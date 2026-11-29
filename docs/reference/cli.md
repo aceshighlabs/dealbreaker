@@ -61,7 +61,7 @@ SEARCH:
 | `rules` | — | `rules` |
 | `deal` | `seed` \| `ms` \| `cards` | `state` |
 | `validate` | `state` | — |
-| `solve` | `state`, `options?` | `outcome`, `states`, `steps?` |
+| `solve` | `state`, `options?`, `steps?` | `outcome`, `states`, `steps?` (omitted when `steps: false`) |
 | `best` | `state`, `options?` | `score`, `proven`, `states`, `steps` |
 | `hint` | `state`, `options?` | `hint` (or `null`) |
 | `legal_steps` | `state` | `steps` |

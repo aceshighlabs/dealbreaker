@@ -952,6 +952,7 @@ where
 
 /// Long-lived JSONL stdio loop: one JSON request per line, one JSON response per line.
 fn serve_io<R: BufRead, W: Write>(game: &Game, reader: R, mut writer: W) -> Result<(), String> {
+    let mut out_buf = Vec::with_capacity(256);
     for line in reader.lines() {
         let line = line.map_err(|e| format!("stdin read error: {e}"))?;
         let trimmed = line.trim();
@@ -959,10 +960,12 @@ fn serve_io<R: BufRead, W: Write>(game: &Game, reader: R, mut writer: W) -> Resu
             continue;
         }
         let (resp, quit) = handle_serve_line(game, trimmed);
-        serde_json::to_writer(&mut writer, &resp)
+        out_buf.clear();
+        serde_json::to_writer(&mut out_buf, &resp)
             .map_err(|e| format!("stdout write error: {e}"))?;
+        out_buf.push(b'\n');
         writer
-            .write_all(b"\n")
+            .write_all(&out_buf)
             .and_then(|()| writer.flush())
             .map_err(|e| format!("stdout write error: {e}"))?;
         if quit {
@@ -1072,14 +1075,22 @@ fn handle_serve_line(game: &Game, line: &str) -> (serde_json::Value, bool) {
                     .map_err(|e| format!("invalid options: {e}"))?,
                 None => SolveOptions::default(),
             };
+            let include_steps = match obj.get("steps") {
+                Some(v) => v
+                    .as_bool()
+                    .ok_or_else(|| "\"steps\" must be a boolean".to_string())?,
+                None => true,
+            };
             let r = solve(game, &s, &opts);
             let mut out = serde_json::json!({
                 "ok": true,
                 "outcome": r.outcome.label(),
                 "states": r.states,
             });
-            if let Outcome::Solved(moves) = &r.outcome {
-                out["steps"] = serde_json::json!(game.steps(&s, moves));
+            if include_steps {
+                if let Outcome::Solved(moves) = &r.outcome {
+                    out["steps"] = serde_json::json!(game.steps(&s, moves));
+                }
             }
             Ok(out)
         })(),
@@ -1651,5 +1662,27 @@ mod tests {
             .is_empty());
         assert_eq!(extra_lines[6]["details"].as_array().unwrap().len(), 1);
         assert!(extra_lines[7]["states"].is_u64());
+
+        // `solve` with `"steps": false` omits steps; non-boolean `"steps"` errors.
+        let steps_opt_in = format!(
+            "{{\"id\":1,\"cmd\":\"solve\",\"state\":{state_json},\"options\":{{\"max_states\":50000,\"shorten\":false}},\"steps\":false}}\n\
+             {{\"id\":2,\"cmd\":\"solve\",\"state\":{state_json},\"steps\":\"no\"}}\n"
+        );
+        let mut steps_opt_out = Vec::new();
+        serve_io(&fc, steps_opt_in.as_bytes(), &mut steps_opt_out).unwrap();
+        let steps_opt_lines: Vec<serde_json::Value> = String::from_utf8(steps_opt_out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(steps_opt_lines.len(), 2);
+        assert_eq!(steps_opt_lines[0]["ok"], true);
+        assert_eq!(steps_opt_lines[0]["outcome"], "solved");
+        assert!(steps_opt_lines[0].get("steps").is_none());
+        assert_eq!(steps_opt_lines[1]["ok"], false);
+        assert!(steps_opt_lines[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("boolean"));
     }
 }
