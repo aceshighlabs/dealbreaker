@@ -1,0 +1,487 @@
+//! Lookup-table compilation: build-fit bitmasks, autoplay, symmetry classes, and move-gen tables.
+
+use crate::card::{Card, FACES, JOKER, REAL_FACES};
+use crate::rules::*;
+
+use super::super::{EffectFlags, Game};
+
+impl Game {
+    pub(super) fn compile_fits(&mut self) {
+        for p in 0..self.pile_rules.len() {
+            let mut t = [0u64; FACES];
+            let pr = &self.pile_rules[p];
+            let excluded = self.groups[self.pile_group[p] as usize].exclude_suit;
+            for (u, row) in t.iter_mut().enumerate() {
+                if u < JOKER as usize && excluded == Some(Card::from_face(u as u8).suit()) {
+                    continue;
+                }
+                for o in 0..FACES {
+                    if pr.admits >> o & 1 != 0
+                        && self.fits(
+                            &pr.build,
+                            Card::from_face(u as u8),
+                            Card::from_face(o as u8),
+                        )
+                    {
+                        *row |= 1 << o;
+                    }
+                }
+            }
+            self.pile_rules[p].fits = t;
+        }
+        for gi in 0..self.groups.len() {
+            let builds = self
+                .rules
+                .groups
+                .get(gi)
+                .map_or_else(Vec::new, |g| g.move_runs_by.clone());
+            let mut tables = Vec::new();
+            for b in &builds {
+                let mut t = [0u64; FACES];
+                for (u, row) in t.iter_mut().enumerate().take(JOKER as usize) {
+                    for o in 0..JOKER as usize {
+                        if self.fits(b, Card::from_face(u as u8), Card::from_face(o as u8)) {
+                            *row |= 1 << o;
+                        }
+                    }
+                }
+                tables.push(t);
+            }
+            self.groups[gi].move_fits = tables;
+        }
+        let win_build = match &self.rules.win {
+            WinRule::RowsBuilt { build, .. } => Some(build),
+            WinRule::PilesBuilt { build: Some(b), .. } => Some(b),
+            _ => None,
+        };
+        if let Some(b) = win_build {
+            let mut t = [0u64; FACES];
+            for (u, row) in t.iter_mut().enumerate() {
+                for o in 0..FACES {
+                    if self.fits(b, Card::from_face(u as u8), Card::from_face(o as u8)) {
+                        *row |= 1 << o;
+                    }
+                }
+            }
+            self.row_win_fits = Some(t);
+        }
+    }
+
+    pub(super) fn compile_autoplay_and_dependents(&mut self) {
+        // Disable autoplay on any foundation pile that can compete for the same faces with
+        // another foundation pile having a different build/empty/admits rule (e.g. an Up and a
+        // Down foundation of the same suit whose reachable rank sets overlap).
+        let foundation_reachable = |p: usize| -> u64 {
+            let pr = &self.pile_rules[p];
+            if pr.max_accept == 0 || pr.max_cards == 0 {
+                return 0;
+            }
+            let real = pr.admits & REAL_FACES;
+            let start_mask = match &pr.empty {
+                EmptyRule::None => 0,
+                EmptyRule::Any
+                | EmptyRule::DealtBase
+                | EmptyRule::DealtBaseOffset(_)
+                | EmptyRule::SameBase => {
+                    return real;
+                }
+                EmptyRule::Rank(r) => real & self.rank_faces[*r as usize],
+                EmptyRule::Ranks(rs) => rs
+                    .iter()
+                    .fold(0u64, |m, &r| m | (real & self.rank_faces[r as usize])),
+                EmptyRule::ExceptRanks(rs) => {
+                    let excluded = rs
+                        .iter()
+                        .fold(0u64, |m, &r| m | self.rank_faces[r as usize]);
+                    real & !excluded
+                }
+                EmptyRule::AfterLeft { .. }
+                | EmptyRule::AfterNeighbor { .. }
+                | EmptyRule::AfterRing { .. }
+                | EmptyRule::AfterPile { .. }
+                | EmptyRule::AfterPileBottom { .. } => return real,
+            };
+            let mut cur = start_mask;
+            if let Some(es) = pr.empty_suit {
+                cur &= self.suit_faces[es as usize];
+            }
+            let mut seen = cur;
+            let steps = (pr.max_cards as usize)
+                .saturating_sub(1)
+                .min(self.nranks as usize);
+            for _ in 0..steps {
+                let mut next = 0u64;
+                let mut m = cur;
+                while m != 0 {
+                    let f = m.trailing_zeros() as usize;
+                    next |= pr.fits[f] & REAL_FACES;
+                    m &= m - 1;
+                }
+                cur = next & !seen;
+                seen |= next;
+                if cur == 0 {
+                    break;
+                }
+            }
+            seen
+        };
+        let found_piles: Vec<usize> = (0..self.num_piles())
+            .filter(|&p| self.pile_kind(p as u16) == PileKind::Foundation)
+            .collect();
+        let found_reach: Vec<u64> = found_piles
+            .iter()
+            .map(|&p| foundation_reachable(p))
+            .collect();
+        if self.effects.contains(EffectFlags::DISABLES_SAFE_AUTOPLAY) {
+            for r in &mut self.pile_rules {
+                r.autoplay = false;
+            }
+        }
+        for (i, &p) in found_piles.iter().enumerate() {
+            let gi = self.pile_group[p];
+            if self
+                .groups
+                .iter()
+                .any(|gr| gr.face_down_while_same_index_non_empty == Some(gi))
+            {
+                self.pile_rules[p].autoplay = false;
+            }
+            let rp = found_reach[i];
+            let conflicts = found_piles.iter().enumerate().any(|(j, &q)| {
+                i != j
+                    && (rp & found_reach[j]) != 0
+                    && !self.pile_rules[p].same_foundation_policy(&self.pile_rules[q])
+            });
+            if conflicts {
+                self.pile_rules[p].competing_foundation = true;
+                self.pile_rules[p].autoplay = false;
+            }
+        }
+
+        // Which faces can be built on which, outside foundations: used to decide when playing
+        // a card to a foundation can never hurt. Unrestricted dump piles (any card on any card,
+        // empty accepts any, no card cap) never create a reason to hold a card off a foundation.
+        let mut all_real_in_pack = 0u64;
+        for (f, &present) in self.in_pack.iter().enumerate().take(JOKER as usize) {
+            if present {
+                all_real_in_pack |= 1 << f;
+            }
+        }
+        let is_dump_pile: Vec<bool> = (0..self.num_piles())
+            .map(|p| {
+                let pr = &self.pile_rules[p];
+                let gr = &self.groups[self.pile_group[p] as usize];
+                pr.build.by == BuildBy::Any
+                    && pr.build.dir == Dir::Any
+                    && pr.build.blocked_ranks.is_empty()
+                    && pr.build.gap_ranks.is_empty()
+                    && pr.build.extra_pairs.is_empty()
+                    && pr.build.extra_over.is_empty()
+                    && pr.build.not_over.is_empty()
+                    && pr.empty == EmptyRule::Any
+                    && pr.empty_suit.is_none()
+                    && pr.max_cards == u16::MAX
+                    && pr.empty_max_accept >= pr.max_accept
+                    && pr.non_empty_max_accept >= pr.max_accept
+                    && gr.can_accept_cond.is_none()
+                    && gr.can_empty_accept_cond.is_none()
+                    && !gr.requires_rank_on_prev
+                    && gr.staged_empty.is_none()
+                    && gr.even_segments.is_none()
+                    && !gr.accept_any_on_single
+                    && gr.empty_match_suit_of.is_none()
+                    && !pr.wild_permissive
+                    && pr.min_accept <= 1
+                    && gr.from_pile_map.is_none()
+                    && gr.from_pile_sets.is_none()
+                    && gr.flush_at_len.is_none()
+                    && !gr.match_depth_suit
+                    && !gr.match_longest_rank
+                    && gr.max_same_rank.is_none()
+                    && gr.sum_limit.is_none()
+                    && (pr.admits & all_real_in_pack) == all_real_in_pack
+            })
+            .collect();
+        self.any_autoplay = self.pile_rules.iter().any(|r| r.autoplay);
+        for f in 0..FACES {
+            for o in 0..FACES {
+                if !self.in_pack[f] || !self.in_pack[o] {
+                    continue;
+                }
+                let dep = (0..self.num_piles()).any(|p| {
+                    self.pile_kind(p as u16) != PileKind::Foundation
+                        && !is_dump_pile[p]
+                        && self.pile_rules[p].fits[f] >> o & 1 != 0
+                });
+                if dep {
+                    self.dependents[f].push(o as u8);
+                }
+            }
+        }
+    }
+
+    /// Equivalence-class symmetry for groups that are non-uniform only because of per-pile
+    /// overrides (e.g. foundations with both up and down sub-sets, or paired suit piles).
+    pub(super) fn compile_sym_classes(&mut self, is_refill_source: &[bool]) {
+        let mut next_sym_class = 0u16;
+        for gi in 0..self.groups.len() {
+            let gr = &self.groups[gi];
+            if gr.symmetric
+                || gr.symmetric_when_no_stock
+                || gr.symmetric_when_no_redeal
+                || gr.count <= 1
+                || gr.hidden
+                || gr.columns.is_some()
+                || gr.has_positional_rules()
+                || matches!(
+                    self.pile_rules[gr.start as usize].empty,
+                    EmptyRule::AfterRing { .. }
+                )
+                || is_refill_source[gi]
+                || self
+                    .redeal
+                    .as_ref()
+                    .is_some_and(|rd| rd.group as usize == gi || rd.refill == Some(gi as u16))
+                || self.stock.as_ref().is_some_and(|st| {
+                    (st.target as usize == gi
+                        && st.target_kind != PileKind::Waste
+                        && st.target_kind != PileKind::Foundation)
+                        || st.final_to == Some(gi as u16)
+                        || st.skip_when_same_index_full == Some(gi as u16)
+                        || st.drop_to_before_deal == Some(gi as u16)
+                        || st.redeal_from_groups.contains(&(gi as u16))
+                        || st.bookend == Some(gi as u16)
+                        || st.top_up_group_to.is_some_and(|(t, _)| t as usize == gi)
+                        || st.redeal_switch_to_auto_refill == Some(gi as u16)
+                        || st.sweep_to_discard_round1 == Some(gi as u16)
+                        || st.sweep_group_on_waste == Some(gi as u16)
+                        || st.fan_rows == Some(gi as u16)
+                        || st
+                            .bonus_redeals
+                            .as_ref()
+                            .is_some_and(|br| br.groups.contains(&(gi as u16)))
+                })
+                || gr.piles().any(|p| !self.covered_by[p as usize].is_empty())
+            {
+                continue;
+            }
+            let mut classes: Vec<Vec<u16>> = Vec::new();
+            for p in gr.piles() {
+                if let Some(cls) = classes.iter_mut().find(|c| {
+                    self.pile_rules[c[0] as usize].same_policy(&self.pile_rules[p as usize])
+                }) {
+                    cls.push(p);
+                } else {
+                    classes.push(vec![p]);
+                }
+            }
+            if classes.iter().any(|c| c.len() > 1) {
+                for cls in &classes {
+                    if cls.len() > 1 && (next_sym_class as usize) < 64 {
+                        for &p in cls {
+                            self.pile_sym_class[p as usize] = next_sym_class;
+                        }
+                        next_sym_class += 1;
+                    }
+                }
+                self.groups[gi].sym_classes = classes;
+            }
+        }
+        self.num_sym_classes = next_sym_class as usize;
+    }
+
+    pub(super) fn compile_move_gen_tables(&mut self) {
+        // `RemovalKind::LowerOfSuit` is soundly forced when nothing can build on non-foundation
+        // piles, there is only one removal rule, no redeal/jokers/score, and emptying a pile
+        // cannot block or alter a stock deal or trigger a refill/compaction.
+        self.force_lower_of_suit = !self.effects.contains(EffectFlags::DISABLES_SAFE_AUTOPLAY)
+            && self.score.is_none()
+            && self.removal.len() == 1
+            && matches!(self.removal[0].kind, RemovalKind::LowerOfSuit)
+            && self
+                .stock
+                .as_ref()
+                .is_none_or(|st| st.redeal_from_groups.is_empty())
+            && self.groups.iter().all(|gr| {
+                gr.kind == PileKind::Foundation
+                    || (!gr.needs_settle()
+                        && gr
+                            .piles()
+                            .all(|p| self.pile_rules[p as usize].build.by == BuildBy::None))
+            });
+
+        // Precompute movable sources and valid target piles per source group for fast move-gen.
+        self.has_supermove = self
+            .pile_rules
+            .iter()
+            .any(|r| r.moves == MoveUnit::Supermove);
+        self.pick_piles = (0..self.num_piles() as u16)
+            .filter(|&p| self.pile_rules[p as usize].moves == MoveUnit::AnySingle)
+            .collect();
+        self.movable_piles = (0..self.num_piles() as u16)
+            .filter(|&p| self.pile_rules[p as usize].moves != MoveUnit::None)
+            .collect();
+        let ngroups = self.groups.len();
+        let npiles = self.num_piles() as u16;
+        self.targets_for_group = (0..ngroups)
+            .map(|fg| {
+                let from_kind = self.groups[fg].kind;
+                (0..npiles)
+                    .filter(|&to| {
+                        let tgi = self.pile_group[to as usize] as usize;
+                        let tg = &self.groups[tgi];
+                        let tr = &self.pile_rules[to as usize];
+                        let allowed_from = tg.accepts_from
+                            | tg.empty_accepts_from
+                            | tg.unrestricted_from
+                            | tg.final_from_same_index.map_or(0, |r| 1u64 << r);
+                        if (tg.kind == PileKind::Stock
+                            && tr.empty == EmptyRule::None
+                            && tr.build.by == BuildBy::None)
+                            || allowed_from & (1 << fg) == 0
+                        {
+                            return false;
+                        }
+                        if from_kind == PileKind::Foundation && tg.kind == PileKind::Foundation {
+                            return false;
+                        }
+                        if tg.reach.is_some() && tgi != fg {
+                            return false;
+                        }
+                        tr.complete_runs
+                            || !tg.rank_sequence.is_empty()
+                            || !tg.push_off_to.is_empty()
+                            || tg.unrestricted_from & (1 << fg) != 0
+                            || tg.accept_any_on_single
+                            || ((tr.wild_permissive || tr.joker_anywhere) && self.jokers > 0)
+                            || tr.empty != EmptyRule::None
+                            || tr.build.by != BuildBy::None
+                    })
+                    .collect()
+            })
+            .collect();
+        let any_swap = self
+            .groups
+            .iter()
+            .any(|g| g.swap_bases.is_some() || g.swap_on_waste_match.is_some());
+        let game_simple_movable = self.choose_base.is_none() && self.hooks.is_none();
+        let game_simple_accept = self.hooks.is_none()
+            && self.jokers == 0
+            && self.aux.is_none()
+            && self.choose_base.is_none()
+            && self.rounds.is_none()
+            && !self.has_covers
+            && !any_swap;
+        for g in &mut self.groups {
+            g.simple_movable = game_simple_movable
+                && g.can_leave_cond.is_none()
+                && !g.move_face_down_top
+                && g.move_from_frontier.is_none()
+                && !g.freeze_when_built;
+            g.simple_accept = game_simple_accept
+                && g.kind != PileKind::Stock
+                && g.can_accept_cond.is_none()
+                && g.can_empty_accept_cond.is_none()
+                && g.sum_limit.is_none()
+                && g.unrestricted_from == 0
+                && g.final_from_same_index.is_none()
+                && g.reach.is_none()
+                && g.first_round_bans.is_empty()
+                && !g.run_must_fit_build
+                && !g.accept_whole_from_group
+                && !g.grid_bottom_open
+                && g.one_way_split.is_none()
+                && g.staging.is_none()
+                && !g.require_valid_base
+                && !g.no_build_single_while_stock
+                && g.replace_on_drop.is_none()
+                && g.push_off_to.is_empty()
+                && g.from_pile_map.is_none()
+                && g.from_pile_sets.is_none()
+                && g.tiered_set.is_none()
+                && !g.accept_on_face_down
+                && !g.accept_any_on_single
+                && g.repeat_rank.is_none()
+                && g.rank_sequence.is_empty()
+                && !g.lock_build_dir
+                && !g.lock_pile_dir
+                && g.empty_match_suit_of.is_none()
+                && g.staged_empty.is_none()
+                && g.even_segments.is_none()
+                && g.max_same_rank.is_none()
+                && !g.requires_rank_on_prev
+                && !g.match_longest_rank
+                && !g.match_depth_suit;
+        }
+        self.simple_talon_filter = self.compress_talon
+            && self.simple_settle
+            && self.hooks.is_none()
+            && self.jokers == 0
+            && self.removal.is_empty()
+            && !self.any_secondary_stock
+            && self.extract.is_none()
+            && self.pick_piles.is_empty()
+            && self.aux.is_none()
+            && self.choose_base.is_none()
+            && self.rounds.is_none()
+            && self.stock.as_ref().is_some_and(|st| {
+                st.drop_to_before_deal.is_none()
+                    && st.final_to.is_none()
+                    && st.final_split_to.is_none()
+                    && st.final_also_to.is_none()
+                    && st.redeal_from_groups.is_empty()
+                    && !st.redeal_waste_onto_group
+                    && st.bookend.is_none()
+                    && st.sweep_to_discard_round1.is_none()
+                    && st.sweep_group_on_waste.is_none()
+                    && st.deal_after_play_to.is_none()
+                    && st.redeal_bottom_count_from.is_none()
+                    && !st.fill_empty_or_reshuffle
+                    && st.fan_rows.is_none()
+                    && st.divert_ranks.is_empty()
+            })
+            && self.waste.is_some_and(|w| {
+                let wgi = self.pile_group[w as usize] as usize;
+                self.groups[wgi].simple_movable
+                    && self.targets_for_group[wgi].iter().all(|&to| {
+                        let tgi = self.pile_group[to as usize] as usize;
+                        self.groups[tgi].simple_accept
+                            && !self.pile_rules[to as usize].complete_runs
+                    })
+            });
+        let never_accepts = |p: usize| -> bool {
+            let pr = &self.pile_rules[p];
+            let gr = &self.groups[self.pile_group[p] as usize];
+            pr.build.by == BuildBy::None
+                && pr.empty == EmptyRule::None
+                && !pr.complete_runs
+                && gr.unrestricted_from == 0
+                && gr.rank_sequence.is_empty()
+                && !gr.accept_any_on_single
+                && gr.swap_bases.is_none()
+                && gr.push_off_to.is_empty()
+                && gr.final_from_same_index.is_none()
+        };
+        self.free_draw1_talon = self.compress_talon
+            && self.score.is_none()
+            && self.redeal.is_none()
+            && self.stock.as_ref().is_some_and(|st| {
+                st.redeals == u32::MAX
+                    && st.count == 1
+                    && st.count_per_round.is_empty()
+                    && st.max_deals.is_none()
+                    && st.can_deal_cond.is_none()
+                    && !st.skip_empty
+                    && !st.first_empty
+                    && !st.redeal_gather_only
+                    && !st.redeal_shuffle
+                    && !st.redeal_deal_all_alternating
+                    && !st.redeal_flip_stock
+                    && !st.redeal_reverse
+                    && never_accepts(st.pile as usize)
+            })
+            && self.waste.is_some_and(|w| {
+                self.pile_rules[w as usize].moves == MoveUnit::Top && never_accepts(w as usize)
+            });
+    }
+}

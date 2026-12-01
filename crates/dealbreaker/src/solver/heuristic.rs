@@ -87,384 +87,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         let g = self.g;
         let wt = &self.search;
         let pw = wt.progress_weight;
-        let mut h = 0u32;
-        match &g.rules().win {
-            WinRule::AllOnFoundations => {
-                h += pw * g.cards_to_home().saturating_sub(g.cards_home(s)) as u32;
-            }
-            _ => {
-                if let crate::game::Win::Empty(gs) = &g.win {
-                    for &gi in gs {
-                        for p in g.groups[gi as usize].piles() {
-                            h += pw * s.piles[p as usize].len() as u32;
-                        }
-                    }
-                }
-                if let crate::game::Win::PilesEmpty(gi, piles, gs) = &g.win {
-                    let start = g.groups[*gi as usize].start;
-                    for &i in piles {
-                        h += pw * s.piles[(start + i) as usize].len() as u32;
-                    }
-                    for &eg in gs {
-                        for p in g.groups[eg as usize].piles() {
-                            h += pw * s.piles[p as usize].len() as u32;
-                        }
-                    }
-                }
-                if let crate::game::Win::RingRuns(gi, _runs, len) = g.win {
-                    let gr = &g.groups[gi as usize];
-                    let n = gr.count as usize;
-                    let base = gr.start as usize;
-                    for i in 0..n {
-                        let Some(&a) = s.piles[base + i].last() else {
-                            continue;
-                        };
-                        if !a.is_face_up() || a.is_joker() || a.rank() as u16 >= len {
-                            continue;
-                        }
-                        let next_ok = s.piles[base + (i + 1) % n].last().is_some_and(|&b| {
-                            b.is_face_up()
-                                && !b.is_joker()
-                                && b.suit() == a.suit()
-                                && b.rank() == a.rank() + 1
-                        });
-                        if !next_ok {
-                            h += pw;
-                        }
-                    }
-                }
-                if let crate::game::Win::ColorSplit(gi, red) = g.win {
-                    let gr = &g.groups[gi as usize];
-                    for (i, p) in gr.piles().enumerate() {
-                        let want = if (i as u16) < red {
-                            crate::card::Color::Red
-                        } else {
-                            crate::card::Color::Black
-                        };
-                        let wrong = s.piles[p as usize]
-                            .iter()
-                            .filter(|c| !c.is_joker() && c.color() != want)
-                            .count();
-                        h += pw * wrong as u32;
-                    }
-                }
-                if let crate::game::Win::PackOrder(gi) = g.win {
-                    let n = g.nranks as usize;
-                    let (suits, ranks) = (&g.rules().pack.suits, &g.rules().pack.ranks);
-                    let use_grid = g.groups[gi as usize].columns.is_some() && n > 0;
-                    for (i, p) in g.groups[gi as usize].piles().enumerate() {
-                        let ok = matches!(
-                            s.piles[p as usize].as_slice(),
-                            [c] if !c.is_joker()
-                                && c.suit() == suits[i / n]
-                                && c.rank() == ranks[i % n]
-                        );
-                        if !ok {
-                            h += pw;
-                            if use_grid {
-                                if let [c] = s.piles[p as usize].as_slice() {
-                                    if !c.is_joker() {
-                                        let ri = g.rank_idx[c.rank() as usize] as usize;
-                                        if ri < n && ri != i % n {
-                                            h += 1;
-                                        }
-                                        if let Some(si) =
-                                            suits.iter().position(|&su| su == c.suit())
-                                        {
-                                            if si != i / n {
-                                                h += 1;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if let crate::game::Win::Rows(gi, len, _) = g.win {
-                    let gr = &g.groups[gi as usize];
-                    let cols = gr.columns.unwrap_or(gr.count);
-                    let rows = gr.count / cols;
-                    let win_fits = g
-                        .row_win_fits
-                        .as_ref()
-                        .unwrap_or(&g.pile_rules[gr.start as usize].fits);
-                    // For sliding-grid row puzzles, assign suits to distinct rows to minimize
-                    // total Manhattan distance: this is 0 iff every card is in its winning slot,
-                    // avoiding local-minimum traps where breaking a finished row looks too costly.
-                    let sliding_manh = if gr.reach_grid {
-                        gr.row_start.and_then(|start_rank| {
-                            let start_ri = g.rank_idx[start_rank as usize] as usize;
-                            let n_rows = rows as usize;
-                            if n_rows == 0 || n_rows > 4 {
-                                return None;
-                            }
-                            let mut col_dist = 0u32;
-                            let mut suit_row_counts = [[0u16; 4]; 4];
-                            #[allow(clippy::needless_range_loop)]
-                            for row in 0..n_rows {
-                                let base = gr.start as usize + row * cols as usize;
-                                for col in 0..cols as usize {
-                                    let Some(&c) = s.piles[base + col].last() else {
-                                        continue;
-                                    };
-                                    if !c.is_face_up() || c.is_joker() {
-                                        continue;
-                                    }
-                                    let ri = g.rank_idx[c.rank() as usize] as usize;
-                                    if ri >= start_ri && ri - start_ri < len as usize {
-                                        col_dist += col.abs_diff(ri - start_ri) as u32;
-                                        suit_row_counts[c.suit() as usize][row] += 1;
-                                    }
-                                }
-                            }
-                            let mut cost = [[0u32; 4]; 4];
-                            for (su, cost_row) in cost.iter_mut().enumerate() {
-                                for (target_row, slot) in
-                                    cost_row.iter_mut().enumerate().take(n_rows)
-                                {
-                                    let mut d = 0u32;
-                                    for (r, &cnt) in
-                                        suit_row_counts[su][..n_rows].iter().enumerate()
-                                    {
-                                        d += cnt as u32 * r.abs_diff(target_row) as u32;
-                                    }
-                                    *slot = d;
-                                }
-                            }
-                            fn best_assignment(
-                                depth: usize,
-                                n: usize,
-                                perm: &mut [usize; 4],
-                                cost: &[[u32; 4]; 4],
-                                best: &mut u32,
-                            ) {
-                                if depth == n {
-                                    let mut total = 0u32;
-                                    for su in 0..n {
-                                        total += cost[su][perm[su]];
-                                    }
-                                    *best = (*best).min(total);
-                                    return;
-                                }
-                                for i in depth..n {
-                                    perm.swap(depth, i);
-                                    best_assignment(depth + 1, n, perm, cost, best);
-                                    perm.swap(depth, i);
-                                }
-                            }
-                            let mut perm = [0usize, 1, 2, 3];
-                            let mut best_row_dist = u32::MAX;
-                            best_assignment(0, n_rows, &mut perm, &cost, &mut best_row_dist);
-                            Some(col_dist + best_row_dist)
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(manh) = sliding_manh {
-                        h += pw * manh;
-                        for row in 0..rows {
-                            let pref = g.row_prefix(s, gi, row);
-                            h += wt.disorder_weight * (len as u32).saturating_sub(pref as u32);
-                        }
-                    } else {
-                        for row in 0..rows {
-                            let pref = g.row_prefix(s, gi, row);
-                            h += pw * (len as u32).saturating_sub(pref as u32);
-                            let base = gr.start as usize + row as usize * cols as usize;
-                            for col in pref.max(1)..cols as usize {
-                                let right = match s.piles[base + col].last() {
-                                    Some(&c) if c.is_face_up() && !c.is_joker() => c,
-                                    _ => continue,
-                                };
-                                let ok = s.piles[base + col - 1].last().is_some_and(|&left| {
-                                    left.is_face_up()
-                                        && !left.is_joker()
-                                        && (win_fits[left.face() as usize] >> right.face()) & 1 != 0
-                                });
-                                if !ok {
-                                    h += wt.disorder_weight;
-                                }
-                            }
-                        }
-                    }
-                }
-                if let crate::game::Win::AtMostPiles(gi, n) = g.win {
-                    let used = g.groups[gi as usize]
-                        .piles()
-                        .filter(|&p| !s.piles[p as usize].is_empty())
-                        .count();
-                    h += pw * (used as u32).saturating_sub(n as u32);
-                    if let Some(st) = &g.stock {
-                        h += pw * s.piles[st.pile as usize].len() as u32;
-                    }
-                }
-                if let crate::game::Win::CountAndEmpty(_, _, gs) = &g.win {
-                    for &gi in gs {
-                        for p in g.groups[gi as usize].piles() {
-                            h += pw * s.piles[p as usize].len() as u32;
-                        }
-                    }
-                }
-                if let crate::game::Win::Count(gi, n)
-                | crate::game::Win::CountAndEmpty(gi, n, _)
-                | crate::game::Win::CountAndSpread(gi, n, _) = g.win
-                {
-                    let have: usize = g.groups[gi as usize]
-                        .piles()
-                        .map(|p| s.piles[p as usize].len())
-                        .sum();
-                    h += pw * (n as u32).saturating_sub(have as u32);
-                }
-                if let crate::game::Win::CountAndSpread(_, _, spread) = g.win {
-                    for p in g.groups[spread as usize].piles() {
-                        h += pw * s.piles[p as usize].len().saturating_sub(1) as u32;
-                    }
-                }
-                if let crate::game::Win::TargetCard { discard, cards, .. } = g.win {
-                    let target = s.aux[0];
-                    let mut have = 0usize;
-                    let mut discarded_target = false;
-                    for p in g.groups[discard as usize].piles() {
-                        let pile = &s.piles[p as usize];
-                        have += pile.len();
-                        if !discarded_target
-                            && pile
-                                .iter()
-                                .any(|c| !c.is_joker() && i16::from(c.face()) == target)
-                        {
-                            discarded_target = true;
-                        }
-                    }
-                    h += pw * (cards as u32).saturating_sub(have as u32);
-                    if discarded_target {
-                        h += 10_000;
-                    }
-                }
-                if let crate::game::Win::AllFull(gi) = g.win {
-                    for p in g.groups[gi as usize].piles() {
-                        let pile = &s.piles[p as usize];
-                        let want = g.rule(p).max_cards as usize;
-                        let good = if pile.first().is_some_and(|&c| g.empty_accepts(p, c, s)) {
-                            pile.len().min(want)
-                        } else {
-                            0
-                        };
-                        h += pw * (want - good) as u32;
-                    }
-                }
-                if let crate::game::Win::PilesBuilt {
-                    group,
-                    length,
-                    has_build,
-                    empty,
-                    pile,
-                    bottom,
-                    ..
-                } = &g.win
-                {
-                    for &eg in empty {
-                        for p in g.groups[eg as usize].piles() {
-                            h += pw * s.piles[p as usize].len() as u32;
-                        }
-                    }
-                    if let Some(pi) = pile {
-                        let p = (g.groups[*group as usize].start + *pi) as usize;
-                        let want = length.unwrap_or(g.total_cards) as usize;
-                        h += pw * want.saturating_sub(s.piles[p].len()) as u32;
-                    } else if *has_build {
-                        let fits = g.row_win_fits.as_ref().unwrap();
-                        let mut bad = 0u32;
-                        let mut complete_cards = 0usize;
-                        let mut open_piles = 0u32;
-                        for p in g.groups[*group as usize].piles() {
-                            let cards = &s.piles[p as usize];
-                            if cards.is_empty() {
-                                continue;
-                            }
-                            let mut pile_bad = 0u32;
-                            if !cards[0].is_face_up() || !g.empty_accepts(p, cards[0], s) {
-                                pile_bad += 1;
-                            }
-                            for w in cards.windows(2) {
-                                if !(w[0].is_face_up()
-                                    && w[1].is_face_up()
-                                    && fits[w[0].face() as usize] >> w[1].face() & 1 != 0)
-                                {
-                                    pile_bad += 1;
-                                }
-                            }
-                            if length.is_some_and(|want| cards.len() == want as usize)
-                                && pile_bad == 0
-                            {
-                                complete_cards += cards.len();
-                            } else {
-                                bad += pile_bad;
-                                open_piles += 1;
-                            }
-                        }
-                        if length.is_some() {
-                            h += pw * g.total_cards.saturating_sub(complete_cards as u16) as u32;
-                        }
-                        let bad_w = if self.stock_deals_to_building {
-                            wt.disorder_weight
-                        } else {
-                            pw
-                        };
-                        h += bad_w * (bad + open_piles);
-                    } else if let Some(want) = *length {
-                        let want = want as usize;
-                        for p in g.groups[*group as usize].piles() {
-                            let cards = &s.piles[p as usize];
-                            let len = cards.len();
-                            if len == 0 {
-                                continue;
-                            }
-                            let bad_bottom = bottom.is_some_and(|b| cards[0].rank() != b);
-                            if len == want && !bad_bottom {
-                                continue;
-                            }
-                            // Concave distance to nearest goal boundary (0 or `want`): strictly
-                            // improves whenever a card moves from a shorter pile to a longer one.
-                            // Use half progress weight when `empty` groups still hold cards so
-                            // placing a card from stock/waste onto a short pile still improves h.
-                            let dist = if len < want {
-                                len.min(want - len)
-                            } else {
-                                len - want
-                            };
-                            let dw = if empty.is_empty() {
-                                pw
-                            } else {
-                                (pw / 2).max(1)
-                            };
-                            h += dw * dist as u32;
-                            if bad_bottom {
-                                h += pw * 2;
-                            }
-                        }
-                    }
-                }
-                if let crate::game::Win::AllIsolated { group, empty } = &g.win {
-                    for &eg in empty {
-                        for p in g.groups[eg as usize].piles() {
-                            h += pw * s.piles[p as usize].len() as u32;
-                        }
-                    }
-                    let gr = &g.groups[*group as usize];
-                    let cols = gr.columns.unwrap_or(gr.count);
-                    for p in gr.piles() {
-                        let i = p - gr.start;
-                        if i + cols < gr.count
-                            && !s.piles[p as usize].is_empty()
-                            && !s.piles[(p + cols) as usize].is_empty()
-                        {
-                            h += pw;
-                        }
-                    }
-                }
-            }
-        }
+        let mut h = self.heuristic_win_progress(s);
         for &gi in &self.clear_cell_groups {
             let gr = &g.groups[gi as usize];
             if gr.clear_same_rank {
@@ -508,144 +131,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             _ => None,
         };
         for (p, pile) in s.piles.iter().enumerate() {
-            let ph = self.pile_heur[p];
-            if ph.kind == PileKind::Stock {
-                if self.needs_empty_stock {
-                    h += pw * pile.len() as u32;
-                } else if self.stock_deals_to_gated_reserve {
-                    h += (pw / 2).max(1) * pile.len() as u32;
-                } else if self.stock_deals_to_building {
-                    h += wt.stock_weight * pile.len() as u32;
-                }
-                continue;
-            }
-            if ph.kind == PileKind::Foundation {
-                if ph.is_free_step_found {
-                    if let Some(&top) = pile.last() {
-                        if !top.is_joker() {
-                            let ri = g.rank_idx[top.rank() as usize] as u32;
-                            let n = g.nranks as u32;
-                            if ri < n {
-                                let skipped = match g.pile_rules[p].build.dir {
-                                    crate::rules::Dir::DownAny => {
-                                        (n - 1 - ri).saturating_sub(pile.len() as u32 - 1)
-                                    }
-                                    crate::rules::Dir::UpAny => {
-                                        ri.saturating_sub(pile.len() as u32 - 1)
-                                    }
-                                    _ => 0,
-                                };
-                                h += (pw / 2).max(1) * skipped;
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            if pile.is_empty() {
-                if ph.check_valid_base {
-                    h += pw;
-                }
-                continue;
-            }
-            // Face-down cards are unknowns to dig out.
-            let down = if !pile[0].is_face_up() {
-                pile.iter().take_while(|c| !c.is_face_up()).count()
-            } else {
-                0
-            };
-            h += wt.down_weight * down as u32;
-            if ph.kind == PileKind::Cell {
-                if ph.is_clear_cell {
-                    continue;
-                }
-                h += wt.cell_weight * pile.len() as u32;
-                if !ph.is_stacking_cell {
-                    continue;
-                }
-            }
-            if ph.kind == PileKind::Reserve {
-                // Only penalize cards buried in a stacked reserve; single-card reserve slots
-                // (e.g. a bouquet) are exposed and act like free cards unless the stock requires
-                // the reserve group to be emptied before dealing again.
-                if ph.is_empty_gated_reserve {
-                    h += (pw / 2).max(1) * pile.len() as u32;
-                } else {
-                    h += wt.down_weight * (pile.len() - 1) as u32;
-                }
-            }
-            if ph.kind == PileKind::Waste {
-                if self.needs_empty_waste {
-                    h += pw * pile.len() as u32;
-                } else if let Some(max_r) = self.stock_finite_redeals {
-                    if s.redeals_used >= max_r || !self.has_tableau {
-                        // On the final pass (or in talon-only games with finite passes), cards
-                        // buried below the top of the waste cost a pass or must be dug out.
-                        h += (pile.len() - 1) as u32;
-                    }
-                }
-            }
-            // Cards out of sequence in a building pile.
-            if ph.is_free_cell_tab {
-                // Non-refilling single-card tableau slots act as free cells.
-                h += wt.cell_weight * pile.len() as u32;
-            } else if ph.is_supply_tab {
-                // Cards buried below the top of a non-building supply row must be dug out.
-                h += wt.down_weight * (pile.len() - 1) as u32;
-            }
-            if ph.check_valid_base && !g.empty_accepts(p as u16, pile[0], s) {
-                h += pw;
-            }
-            if ph.builds && piles_built_group != Some(g.pile_group[p]) {
-                if ph.kind == PileKind::Tableau {
-                    h += wt.disorder_weight;
-                }
-                let pr = &g.pile_rules[p];
-                for w in pile[down..].windows(2) {
-                    if pr.fits[w[0].face() as usize] >> w[1].face() & 1 == 0
-                        || (ph.suit_runs && w[0].suit() != w[1].suit())
-                    {
-                        h += wt.disorder_weight;
-                    } else if ph.alt_color_runs && w[0].color() == w[1].color() {
-                        h += (wt.disorder_weight / 2).max(1);
-                    }
-                }
-            }
-            // A card resting on a card that its foundation needs sooner is in the way.
-            if let Some(need) = &need {
-                let mut soonest = u8::MAX;
-                let cards = if self.visible_only {
-                    &pile[down..]
-                } else {
-                    pile.as_slice()
-                };
-                if ph.is_dump {
-                    let mut prev_n = u8::MAX;
-                    for c in cards {
-                        let n = need[c.face() as usize];
-                        if n > soonest {
-                            h += wt.blocker_weight + (n - soonest) as u32;
-                        }
-                        if n > prev_n {
-                            h += wt.blocker_weight;
-                        }
-                        soonest = soonest.min(n);
-                        prev_n = n;
-                    }
-                } else {
-                    for c in cards {
-                        let n = need[c.face() as usize];
-                        if n > soonest {
-                            h += wt.blocker_weight;
-                            if self.needs_empty_stock && soonest == 0 {
-                                h += pw;
-                            }
-                        } else {
-                            soonest = n;
-                        }
-                    }
-                }
-            }
+            h += self.heuristic_pile_penalty(s, p, pile, piles_built_group, need);
         }
         // Penalize consuming finite redeals so best-first doesn't burn passes early.
         if let Some(st) = &g.stock {
@@ -656,6 +142,569 @@ impl<'g, 'c> Ctx<'g, 'c> {
         } else if let Some(rd) = &g.redeal {
             if rd.times != u32::MAX && s.redeals_used > 0 {
                 h += pw * s.redeals_used;
+            }
+        }
+        h
+    }
+
+    #[inline]
+    fn heuristic_win_progress(&self, s: &State) -> u32 {
+        let g = self.g;
+        let pw = self.search.progress_weight;
+        if matches!(g.rules().win, WinRule::AllOnFoundations) {
+            return pw * g.cards_to_home().saturating_sub(g.cards_home(s)) as u32;
+        }
+        let mut h = 0u32;
+        if let crate::game::Win::Empty(gs) = &g.win {
+            for &gi in gs {
+                for p in g.groups[gi as usize].piles() {
+                    h += pw * s.piles[p as usize].len() as u32;
+                }
+            }
+        }
+        if let crate::game::Win::PilesEmpty(gi, piles, gs) = &g.win {
+            let start = g.groups[*gi as usize].start;
+            for &i in piles {
+                h += pw * s.piles[(start + i) as usize].len() as u32;
+            }
+            for &eg in gs {
+                for p in g.groups[eg as usize].piles() {
+                    h += pw * s.piles[p as usize].len() as u32;
+                }
+            }
+        }
+        if let crate::game::Win::RingRuns(gi, _runs, len) = g.win {
+            let gr = &g.groups[gi as usize];
+            let n = gr.count as usize;
+            let base = gr.start as usize;
+            for i in 0..n {
+                let Some(&a) = s.piles[base + i].last() else {
+                    continue;
+                };
+                if !a.is_face_up() || a.is_joker() || a.rank() as u16 >= len {
+                    continue;
+                }
+                let next_ok = s.piles[base + (i + 1) % n].last().is_some_and(|&b| {
+                    b.is_face_up()
+                        && !b.is_joker()
+                        && b.suit() == a.suit()
+                        && b.rank() == a.rank() + 1
+                });
+                if !next_ok {
+                    h += pw;
+                }
+            }
+        }
+        if let crate::game::Win::ColorSplit(gi, red) = g.win {
+            let gr = &g.groups[gi as usize];
+            for (i, p) in gr.piles().enumerate() {
+                let want = if (i as u16) < red {
+                    crate::card::Color::Red
+                } else {
+                    crate::card::Color::Black
+                };
+                let wrong = s.piles[p as usize]
+                    .iter()
+                    .filter(|c| !c.is_joker() && c.color() != want)
+                    .count();
+                h += pw * wrong as u32;
+            }
+        }
+        if let crate::game::Win::PackOrder(gi) = g.win {
+            let n = g.nranks as usize;
+            let (suits, ranks) = (&g.rules().pack.suits, &g.rules().pack.ranks);
+            let use_grid = g.groups[gi as usize].columns.is_some() && n > 0;
+            for (i, p) in g.groups[gi as usize].piles().enumerate() {
+                let ok = matches!(
+                    s.piles[p as usize].as_slice(),
+                    [c] if !c.is_joker()
+                        && c.suit() == suits[i / n]
+                        && c.rank() == ranks[i % n]
+                );
+                if !ok {
+                    h += pw;
+                    if use_grid {
+                        if let [c] = s.piles[p as usize].as_slice() {
+                            if !c.is_joker() {
+                                let ri = g.rank_idx[c.rank() as usize] as usize;
+                                if ri < n && ri != i % n {
+                                    h += 1;
+                                }
+                                if let Some(si) = suits.iter().position(|&su| su == c.suit()) {
+                                    if si != i / n {
+                                        h += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let crate::game::Win::Rows(gi, len, _) = g.win {
+            h += self.heuristic_rows_win(s, gi, len);
+        }
+        if let crate::game::Win::AtMostPiles(gi, n) = g.win {
+            let used = g.groups[gi as usize]
+                .piles()
+                .filter(|&p| !s.piles[p as usize].is_empty())
+                .count();
+            h += pw * (used as u32).saturating_sub(n as u32);
+            if let Some(st) = &g.stock {
+                h += pw * s.piles[st.pile as usize].len() as u32;
+            }
+        }
+        if let crate::game::Win::CountAndEmpty(_, _, gs) = &g.win {
+            for &gi in gs {
+                for p in g.groups[gi as usize].piles() {
+                    h += pw * s.piles[p as usize].len() as u32;
+                }
+            }
+        }
+        if let crate::game::Win::Count(gi, n)
+        | crate::game::Win::CountAndEmpty(gi, n, _)
+        | crate::game::Win::CountAndSpread(gi, n, _) = g.win
+        {
+            let have: usize = g.groups[gi as usize]
+                .piles()
+                .map(|p| s.piles[p as usize].len())
+                .sum();
+            h += pw * (n as u32).saturating_sub(have as u32);
+        }
+        if let crate::game::Win::CountAndSpread(_, _, spread) = g.win {
+            for p in g.groups[spread as usize].piles() {
+                h += pw * s.piles[p as usize].len().saturating_sub(1) as u32;
+            }
+        }
+        if let crate::game::Win::TargetCard { discard, cards, .. } = g.win {
+            let target = s.aux[0];
+            let mut have = 0usize;
+            let mut discarded_target = false;
+            for p in g.groups[discard as usize].piles() {
+                let pile = &s.piles[p as usize];
+                have += pile.len();
+                if !discarded_target
+                    && pile
+                        .iter()
+                        .any(|c| !c.is_joker() && i16::from(c.face()) == target)
+                {
+                    discarded_target = true;
+                }
+            }
+            h += pw * (cards as u32).saturating_sub(have as u32);
+            if discarded_target {
+                h += 10_000;
+            }
+        }
+        if let crate::game::Win::AllFull(gi) = g.win {
+            for p in g.groups[gi as usize].piles() {
+                let pile = &s.piles[p as usize];
+                let want = g.rule(p).max_cards as usize;
+                let good = if pile.first().is_some_and(|&c| g.empty_accepts(p, c, s)) {
+                    pile.len().min(want)
+                } else {
+                    0
+                };
+                h += pw * (want - good) as u32;
+            }
+        }
+        if let crate::game::Win::PilesBuilt {
+            group,
+            length,
+            has_build,
+            empty,
+            pile,
+            bottom,
+            ..
+        } = &g.win
+        {
+            h += self
+                .heuristic_piles_built_win(s, *group, *length, *has_build, empty, *pile, *bottom);
+        }
+        if let crate::game::Win::AllIsolated { group, empty } = &g.win {
+            for &eg in empty {
+                for p in g.groups[eg as usize].piles() {
+                    h += pw * s.piles[p as usize].len() as u32;
+                }
+            }
+            let gr = &g.groups[*group as usize];
+            let cols = gr.columns.unwrap_or(gr.count);
+            for p in gr.piles() {
+                let i = p - gr.start;
+                if i + cols < gr.count
+                    && !s.piles[p as usize].is_empty()
+                    && !s.piles[(p + cols) as usize].is_empty()
+                {
+                    h += pw;
+                }
+            }
+        }
+        h
+    }
+
+    fn heuristic_rows_win(&self, s: &State, gi: u16, len: u16) -> u32 {
+        let g = self.g;
+        let wt = &self.search;
+        let pw = wt.progress_weight;
+        let gr = &g.groups[gi as usize];
+        let cols = gr.columns.unwrap_or(gr.count);
+        let rows = gr.count / cols;
+        let win_fits = g
+            .row_win_fits
+            .as_ref()
+            .unwrap_or(&g.pile_rules[gr.start as usize].fits);
+        // For sliding-grid row puzzles, assign suits to distinct rows to minimize
+        // total Manhattan distance: this is 0 iff every card is in its winning slot,
+        // avoiding local-minimum traps where breaking a finished row looks too costly.
+        let mut h = 0u32;
+        if let Some(manh) = self.sliding_grid_manhattan(s, gi, rows, cols, len) {
+            h += pw * manh;
+            for row in 0..rows {
+                let pref = g.row_prefix(s, gi, row);
+                h += wt.disorder_weight * (len as u32).saturating_sub(pref as u32);
+            }
+        } else {
+            for row in 0..rows {
+                let pref = g.row_prefix(s, gi, row);
+                h += pw * (len as u32).saturating_sub(pref as u32);
+                let base = gr.start as usize + row as usize * cols as usize;
+                for col in pref.max(1)..cols as usize {
+                    let right = match s.piles[base + col].last() {
+                        Some(&c) if c.is_face_up() && !c.is_joker() => c,
+                        _ => continue,
+                    };
+                    let ok = s.piles[base + col - 1].last().is_some_and(|&left| {
+                        left.is_face_up()
+                            && !left.is_joker()
+                            && (win_fits[left.face() as usize] >> right.face()) & 1 != 0
+                    });
+                    if !ok {
+                        h += wt.disorder_weight;
+                    }
+                }
+            }
+        }
+        h
+    }
+
+    fn sliding_grid_manhattan(
+        &self,
+        s: &State,
+        gi: u16,
+        rows: u16,
+        cols: u16,
+        len: u16,
+    ) -> Option<u32> {
+        let g = self.g;
+        let gr = &g.groups[gi as usize];
+        if !gr.reach_grid {
+            return None;
+        }
+        let start_rank = gr.row_start?;
+        let start_ri = g.rank_idx[start_rank as usize] as usize;
+        let n_rows = rows as usize;
+        if n_rows == 0 || n_rows > 4 {
+            return None;
+        }
+        let mut col_dist = 0u32;
+        let mut suit_row_counts = [[0u16; 4]; 4];
+        #[allow(clippy::needless_range_loop)]
+        for row in 0..n_rows {
+            let base = gr.start as usize + row * cols as usize;
+            for col in 0..cols as usize {
+                let Some(&c) = s.piles[base + col].last() else {
+                    continue;
+                };
+                if !c.is_face_up() || c.is_joker() {
+                    continue;
+                }
+                let ri = g.rank_idx[c.rank() as usize] as usize;
+                if ri >= start_ri && ri - start_ri < len as usize {
+                    col_dist += col.abs_diff(ri - start_ri) as u32;
+                    suit_row_counts[c.suit() as usize][row] += 1;
+                }
+            }
+        }
+        let mut cost = [[0u32; 4]; 4];
+        for (su, cost_row) in cost.iter_mut().enumerate() {
+            for (target_row, slot) in cost_row.iter_mut().enumerate().take(n_rows) {
+                let mut d = 0u32;
+                for (r, &cnt) in suit_row_counts[su][..n_rows].iter().enumerate() {
+                    d += cnt as u32 * r.abs_diff(target_row) as u32;
+                }
+                *slot = d;
+            }
+        }
+        fn best_assignment(
+            depth: usize,
+            n: usize,
+            perm: &mut [usize; 4],
+            cost: &[[u32; 4]; 4],
+            best: &mut u32,
+        ) {
+            if depth == n {
+                let mut total = 0u32;
+                for su in 0..n {
+                    total += cost[su][perm[su]];
+                }
+                *best = (*best).min(total);
+                return;
+            }
+            for i in depth..n {
+                perm.swap(depth, i);
+                best_assignment(depth + 1, n, perm, cost, best);
+                perm.swap(depth, i);
+            }
+        }
+        let mut perm = [0usize, 1, 2, 3];
+        let mut best_row_dist = u32::MAX;
+        best_assignment(0, n_rows, &mut perm, &cost, &mut best_row_dist);
+        Some(col_dist + best_row_dist)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn heuristic_piles_built_win(
+        &self,
+        s: &State,
+        group: u16,
+        length: Option<u16>,
+        has_build: bool,
+        empty: &[u16],
+        pile: Option<u16>,
+        bottom: Option<u8>,
+    ) -> u32 {
+        let g = self.g;
+        let wt = &self.search;
+        let pw = wt.progress_weight;
+        let mut h = 0u32;
+        for &eg in empty {
+            for p in g.groups[eg as usize].piles() {
+                h += pw * s.piles[p as usize].len() as u32;
+            }
+        }
+        if let Some(pi) = pile {
+            let p = (g.groups[group as usize].start + pi) as usize;
+            let want = length.unwrap_or(g.total_cards) as usize;
+            h += pw * want.saturating_sub(s.piles[p].len()) as u32;
+        } else if has_build {
+            let fits = g.row_win_fits.as_ref().unwrap();
+            let mut bad = 0u32;
+            let mut complete_cards = 0usize;
+            let mut open_piles = 0u32;
+            for p in g.groups[group as usize].piles() {
+                let cards = &s.piles[p as usize];
+                if cards.is_empty() {
+                    continue;
+                }
+                let mut pile_bad = 0u32;
+                if !cards[0].is_face_up() || !g.empty_accepts(p, cards[0], s) {
+                    pile_bad += 1;
+                }
+                for w in cards.windows(2) {
+                    if !(w[0].is_face_up()
+                        && w[1].is_face_up()
+                        && fits[w[0].face() as usize] >> w[1].face() & 1 != 0)
+                    {
+                        pile_bad += 1;
+                    }
+                }
+                if length.is_some_and(|want| cards.len() == want as usize) && pile_bad == 0 {
+                    complete_cards += cards.len();
+                } else {
+                    bad += pile_bad;
+                    open_piles += 1;
+                }
+            }
+            if length.is_some() {
+                h += pw * g.total_cards.saturating_sub(complete_cards as u16) as u32;
+            }
+            let bad_w = if self.stock_deals_to_building {
+                wt.disorder_weight
+            } else {
+                pw
+            };
+            h += bad_w * (bad + open_piles);
+        } else if let Some(want) = length {
+            let want = want as usize;
+            for p in g.groups[group as usize].piles() {
+                let cards = &s.piles[p as usize];
+                let len = cards.len();
+                if len == 0 {
+                    continue;
+                }
+                let bad_bottom = bottom.is_some_and(|b| cards[0].rank() != b);
+                if len == want && !bad_bottom {
+                    continue;
+                }
+                // Concave distance to nearest goal boundary (0 or `want`): strictly
+                // improves whenever a card moves from a shorter pile to a longer one.
+                // Use half progress weight when `empty` groups still hold cards so
+                // placing a card from stock/waste onto a short pile still improves h.
+                let dist = if len < want {
+                    len.min(want - len)
+                } else {
+                    len - want
+                };
+                let dw = if empty.is_empty() {
+                    pw
+                } else {
+                    (pw / 2).max(1)
+                };
+                h += dw * dist as u32;
+                if bad_bottom {
+                    h += pw * 2;
+                }
+            }
+        }
+        h
+    }
+
+    #[inline]
+    fn heuristic_pile_penalty(
+        &self,
+        s: &State,
+        p: usize,
+        pile: &[Card],
+        piles_built_group: Option<u16>,
+        need: Option<&[u8; FACES]>,
+    ) -> u32 {
+        let g = self.g;
+        let wt = &self.search;
+        let pw = wt.progress_weight;
+        let ph = self.pile_heur[p];
+        if ph.kind == PileKind::Stock {
+            if self.needs_empty_stock {
+                return pw * pile.len() as u32;
+            } else if self.stock_deals_to_gated_reserve {
+                return (pw / 2).max(1) * pile.len() as u32;
+            } else if self.stock_deals_to_building {
+                return wt.stock_weight * pile.len() as u32;
+            }
+            return 0;
+        }
+        if ph.kind == PileKind::Foundation {
+            if ph.is_free_step_found {
+                if let Some(&top) = pile.last() {
+                    if !top.is_joker() {
+                        let ri = g.rank_idx[top.rank() as usize] as u32;
+                        let n = g.nranks as u32;
+                        if ri < n {
+                            let skipped = match g.pile_rules[p].build.dir {
+                                crate::rules::Dir::DownAny => {
+                                    (n - 1 - ri).saturating_sub(pile.len() as u32 - 1)
+                                }
+                                crate::rules::Dir::UpAny => {
+                                    ri.saturating_sub(pile.len() as u32 - 1)
+                                }
+                                _ => 0,
+                            };
+                            return (pw / 2).max(1) * skipped;
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
+        if pile.is_empty() {
+            return if ph.check_valid_base { pw } else { 0 };
+        }
+        let mut h = 0u32;
+        // Face-down cards are unknowns to dig out.
+        let down = if !pile[0].is_face_up() {
+            pile.iter().take_while(|c| !c.is_face_up()).count()
+        } else {
+            0
+        };
+        h += wt.down_weight * down as u32;
+        if ph.kind == PileKind::Cell {
+            if ph.is_clear_cell {
+                return h;
+            }
+            h += wt.cell_weight * pile.len() as u32;
+            if !ph.is_stacking_cell {
+                return h;
+            }
+        }
+        if ph.kind == PileKind::Reserve {
+            // Only penalize cards buried in a stacked reserve; single-card reserve slots
+            // (e.g. a bouquet) are exposed and act like free cards unless the stock requires
+            // the reserve group to be emptied before dealing again.
+            if ph.is_empty_gated_reserve {
+                h += (pw / 2).max(1) * pile.len() as u32;
+            } else {
+                h += wt.down_weight * (pile.len() - 1) as u32;
+            }
+        }
+        if ph.kind == PileKind::Waste {
+            if self.needs_empty_waste {
+                h += pw * pile.len() as u32;
+            } else if let Some(max_r) = self.stock_finite_redeals {
+                if s.redeals_used >= max_r || !self.has_tableau {
+                    // On the final pass (or in talon-only games with finite passes), cards
+                    // buried below the top of the waste cost a pass or must be dug out.
+                    h += (pile.len() - 1) as u32;
+                }
+            }
+        }
+        // Cards out of sequence in a building pile.
+        if ph.is_free_cell_tab {
+            // Non-refilling single-card tableau slots act as free cells.
+            h += wt.cell_weight * pile.len() as u32;
+        } else if ph.is_supply_tab {
+            // Cards buried below the top of a non-building supply row must be dug out.
+            h += wt.down_weight * (pile.len() - 1) as u32;
+        }
+        if ph.check_valid_base && !g.empty_accepts(p as u16, pile[0], s) {
+            h += pw;
+        }
+        if ph.builds && piles_built_group != Some(g.pile_group[p]) {
+            if ph.kind == PileKind::Tableau {
+                h += wt.disorder_weight;
+            }
+            let pr = &g.pile_rules[p];
+            for w in pile[down..].windows(2) {
+                if pr.fits[w[0].face() as usize] >> w[1].face() & 1 == 0
+                    || (ph.suit_runs && w[0].suit() != w[1].suit())
+                {
+                    h += wt.disorder_weight;
+                } else if ph.alt_color_runs && w[0].color() == w[1].color() {
+                    h += (wt.disorder_weight / 2).max(1);
+                }
+            }
+        }
+        // A card resting on a card that its foundation needs sooner is in the way.
+        if let Some(need) = &need {
+            let mut soonest = u8::MAX;
+            let cards = if self.visible_only {
+                &pile[down..]
+            } else {
+                pile
+            };
+            if ph.is_dump {
+                let mut prev_n = u8::MAX;
+                for c in cards {
+                    let n = need[c.face() as usize];
+                    if n > soonest {
+                        h += wt.blocker_weight + (n - soonest) as u32;
+                    }
+                    if n > prev_n {
+                        h += wt.blocker_weight;
+                    }
+                    soonest = soonest.min(n);
+                    prev_n = n;
+                }
+            } else {
+                for c in cards {
+                    let n = need[c.face() as usize];
+                    if n > soonest {
+                        h += wt.blocker_weight;
+                        if self.needs_empty_stock && soonest == 0 {
+                            h += pw;
+                        }
+                    } else {
+                        soonest = n;
+                    }
+                }
             }
         }
         h
