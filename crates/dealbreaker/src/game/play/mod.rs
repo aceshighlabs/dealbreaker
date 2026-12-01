@@ -241,7 +241,7 @@ impl Game {
     }
 
     /// Undo moves recorded in `j` back to `mark`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn undo(&self, s: &mut State, j: &mut Vec<Op>, mark: usize) {
         self.undo_to(s, j, mark);
     }

@@ -36,7 +36,7 @@ impl EffectFlags {
         self.0 |= other.0;
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     #[inline]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -230,7 +230,7 @@ pub(crate) enum CondHook {
 
 impl CompiledCond {
     /// Summarize the state dependencies and solver-pruning implications of this condition.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn effects(
         &self,
         self_group: Option<u16>,
@@ -602,7 +602,7 @@ pub(crate) enum LeaveCheck {
         stock_pile: Option<u16>,
         waste_pile: Option<u16>,
     },
-    MoveFromFrontier(#[allow(dead_code)] Frontier),
+    MoveFromFrontier(Frontier),
     FreezeWhenBuilt,
     MoveFaceDownTop,
     ChooseBaseLock,

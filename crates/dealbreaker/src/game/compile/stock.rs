@@ -901,7 +901,6 @@ pub(super) fn compile_stock(
                 redeal_bottom_count_from,
                 deal_after_play_to,
                 can_deal_cond,
-                deal_checks,
                 only_when_target_empty,
                 effects: stock_effects,
             };

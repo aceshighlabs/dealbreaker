@@ -290,14 +290,10 @@ pub(crate) struct Group {
     pub flip_cond: Option<ir::CompiledCond>,
     pub refill_cond: Option<ir::CompiledCond>,
     pub compact_cond: Option<ir::CompiledCond>,
-    /// Lowered IR checks and settle effects (used for `EffectFlags` now and runtime in Phase 3A).
-    #[allow(dead_code)]
+    /// Lowered IR checks and settle effects driving runtime move/settle checks and `EffectFlags`.
     pub leave_checks: Vec<ir::LeaveCheck>,
-    #[allow(dead_code)]
     pub place_checks: Vec<ir::PlaceCheck>,
-    #[allow(dead_code)]
     pub empty_checks: Vec<ir::EmptyCheck>,
-    #[allow(dead_code)]
     pub settle_effects: Vec<ir::SettleEffect>,
     pub effects: ir::EffectFlags,
     /// Precomputed fast-path flag: `movable()` can skip all rare move-gating checks.
@@ -730,8 +726,6 @@ pub(crate) struct Stock {
     pub wrap_mid_deal: bool,
     pub bonus_redeals: Option<CompiledBonusRedeals>,
     pub can_deal_cond: Option<ir::CompiledCond>,
-    #[allow(dead_code)]
-    pub deal_checks: Vec<ir::DealCheck>,
     /// True if `can_deal_cond` solely gates on the stock's target (waste) being empty.
     pub only_when_target_empty: bool,
     pub effects: ir::EffectFlags,
