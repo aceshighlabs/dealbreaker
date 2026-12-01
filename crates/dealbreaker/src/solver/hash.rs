@@ -1,5 +1,5 @@
 use crate::card::Card;
-use crate::game::State;
+use crate::game::{Board, Game, State};
 use crate::rules::PileKind;
 
 use super::Ctx;
@@ -133,10 +133,90 @@ impl std::hash::Hasher for PassThrough {
     }
 }
 
+trait PileView {
+    fn num_piles(&self) -> usize;
+    fn pile(&self, i: usize) -> &[Card];
+    fn redeals_used(&self) -> u32;
+    fn base_rank(&self) -> Option<u8>;
+    fn aux(&self) -> [i16; 2];
+}
+
+impl PileView for State {
+    #[inline]
+    fn num_piles(&self) -> usize {
+        self.piles.len()
+    }
+    #[inline]
+    fn pile(&self, i: usize) -> &[Card] {
+        &self.piles[i]
+    }
+    #[inline]
+    fn redeals_used(&self) -> u32 {
+        self.redeals_used
+    }
+    #[inline]
+    fn base_rank(&self) -> Option<u8> {
+        self.base_rank
+    }
+    #[inline]
+    fn aux(&self) -> [i16; 2] {
+        self.aux
+    }
+}
+
+impl PileView for Board {
+    #[inline]
+    fn num_piles(&self) -> usize {
+        Board::num_piles(self)
+    }
+    #[inline]
+    fn pile(&self, i: usize) -> &[Card] {
+        Board::pile(self, i)
+    }
+    #[inline]
+    fn redeals_used(&self) -> u32 {
+        self.redeals_used
+    }
+    #[inline]
+    fn base_rank(&self) -> Option<u8> {
+        self.base_rank
+    }
+    #[inline]
+    fn aux(&self) -> [i16; 2] {
+        self.aux
+    }
+}
+
+#[inline]
+fn is_group_symmetric_view<P: PileView>(g: &Game, gi: usize, pos: &P) -> bool {
+    let grp = &g.groups[gi];
+    if grp.symmetric {
+        return true;
+    }
+    if grp.symmetric_when_no_stock {
+        if let Some(st) = &g.stock {
+            if pos.pile(st.pile as usize).is_empty()
+                && st.redeals != u32::MAX
+                && pos.redeals_used() >= st.redeals
+            {
+                return true;
+            }
+        }
+    }
+    if grp.symmetric_when_no_redeal {
+        if let Some(rd) = &g.redeal {
+            if rd.times != u32::MAX && pos.redeals_used() >= rd.times {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 impl<'g, 'c> Ctx<'g, 'c> {
     #[inline]
-    fn rehash_pile(&mut self, s: &State, i: usize) {
-        let p = &s.piles[i];
+    fn rehash_pile_view<P: PileView>(&mut self, pos: &P, i: usize) {
+        let p = pos.pile(i);
         let ph = if p.is_empty() {
             EMPTY_PILE_HASH
         } else if self.g.pile_rules[i].sink && p.len() > 1 {
@@ -145,6 +225,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
         } else if !self.use_prefix {
             hash_pile_fast(p)
         } else {
+            if self.prefix.is_empty() {
+                self.prefix = vec![vec![PREFIX_SEED]; self.g.num_piles()];
+            }
             let pre = &mut self.prefix[i];
             pre.truncate(p.len() + 1);
             while pre.len() <= p.len() {
@@ -157,11 +240,11 @@ impl<'g, 'c> Ctx<'g, 'c> {
         self.pile_hash_valid[i] = true;
     }
 
-    pub(super) fn hash(&mut self, s: &State) -> u128 {
+    fn hash_view<P: PileView>(&mut self, pos: &P) -> u128 {
         if self.all_dirty {
-            for i in 0..s.piles.len() {
+            for i in 0..pos.num_piles() {
                 if !self.pile_hash_valid[i] {
-                    self.rehash_pile(s, i);
+                    self.rehash_pile_view(pos, i);
                 }
             }
             self.all_dirty = false;
@@ -171,7 +254,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             for &p in &dirty {
                 let i = p as usize;
                 if !self.pile_hash_valid[i] {
-                    self.rehash_pile(s, i);
+                    self.rehash_pile_view(pos, i);
                 }
             }
             dirty.clear();
@@ -184,7 +267,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 continue;
             }
             let r = gr.start as usize..(gr.start + gr.count) as usize;
-            if g.is_group_symmetric(gi, s) && gr.count > 1 {
+            if is_group_symmetric_view(g, gi, pos) && gr.count > 1 {
                 let mut sum = 0u128;
                 for &ph in &self.pile_hashes[r] {
                     sum = sum.wrapping_add(ph);
@@ -214,17 +297,59 @@ impl<'g, 'c> Ctx<'g, 'c> {
             let sp = g.stock.as_ref().unwrap().pile as usize;
             let wp = g.waste.unwrap() as usize;
             let mut sum = 0u128;
-            for &c in s.piles[sp].iter().chain(s.piles[wp].iter()) {
+            for &c in pos.pile(sp).iter().chain(pos.pile(wp).iter()) {
                 sum = sum.wrapping_add(prefix_step(PREFIX_SEED, c.face()));
             }
             h.write_u128(sum);
-            h.write_u128((s.piles[sp].len() + s.piles[wp].len()) as u128);
+            h.write_u128((pos.pile(sp).len() + pos.pile(wp).len()) as u128);
         }
-        h.write_u128(s.redeals_used as u128);
-        h.write_u128(s.base_rank.unwrap_or(0) as u128);
+        h.write_u128(pos.redeals_used() as u128);
+        h.write_u128(pos.base_rank().unwrap_or(0) as u128);
         if self.g.uses_aux() {
-            h.write_u128(((s.aux[0] as u16 as u128) << 16) | s.aux[1] as u16 as u128);
+            let aux = pos.aux();
+            h.write_u128(((aux[0] as u16 as u128) << 16) | aux[1] as u16 as u128);
         }
         h.finish()
+    }
+
+    pub(super) fn hash(&mut self, s: &State) -> u128 {
+        self.hash_view(s)
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn hash_board(&mut self, board: &Board) -> u128 {
+        self.hash_view(board)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::presets;
+    use crate::solver::{SolveOptions, Stop};
+
+    #[test]
+    fn hash_matches_hash_board_across_presets() {
+        for preset in [
+            presets::freecell(),
+            presets::klondike1(),
+            presets::canfield(),
+            presets::spider(4),
+        ] {
+            let g = Game::new(preset).unwrap();
+            let s = g.deal(7);
+            let b = Board::from_state(&s);
+            let opts = SolveOptions::default();
+
+            let mut c1 = Ctx::new(&g, &opts, Stop::none());
+            let mut c2 = Ctx::new(&g, &opts, Stop::none());
+            assert_eq!(c1.hash(&s), c2.hash_board(&b), "game={}", g.name());
+
+            c1.use_prefix = false;
+            c2.use_prefix = false;
+            c1.forget_all();
+            c2.forget_all();
+            assert_eq!(c1.hash(&s), c2.hash_board(&b), "game={} fast", g.name());
+        }
     }
 }

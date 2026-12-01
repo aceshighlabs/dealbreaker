@@ -29,7 +29,7 @@ use crate::card::FACES;
 use crate::game::{Action, Game, Move, Op, State};
 use crate::rules::{BuildBy, PileKind};
 
-use hash::{BuildU128, PREFIX_SEED};
+use hash::BuildU128;
 use heuristic::{effective_search, PileHeur};
 
 pub use analysis::{
@@ -448,14 +448,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
             .iter()
             .any(|r| r.complete_runs && r.build.by == BuildBy::Suit);
         let search = effective_search(g, &ordered_foundations);
-        let builds: Vec<bool> = g
-            .pile_rules
-            .iter()
-            .map(|r| r.build.by != BuildBy::None)
-            .collect();
         let stock_deals_to_building = g.stock.as_ref().is_some_and(|st| {
             st.target_kind == PileKind::Tableau
-                && st.targets.first().is_some_and(|&tp| builds[tp as usize])
+                && st
+                    .targets
+                    .first()
+                    .is_some_and(|&tp| g.pile_rules[tp as usize].build.by != BuildBy::None)
         });
         let stock_group = g.stock_pile.map(|sp| g.pile_group[sp as usize]);
         let waste_group = g.waste.map(|wp| g.pile_group[wp as usize]);
@@ -487,7 +485,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 let gi = g.pile_group[p] as usize;
                 let gr = &g.groups[gi];
                 let pr = &g.pile_rules[p];
-                let b = builds[p];
+                let b = pr.build.by != BuildBy::None;
                 PileHeur {
                     kind: gr.kind,
                     builds: b,
@@ -526,7 +524,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             pile_hash_valid: vec![false; g.num_piles()],
             dirty_piles: Vec::new(),
             all_dirty: true,
-            prefix: vec![vec![PREFIX_SEED]; g.num_piles()],
+            prefix: Vec::new(),
             use_prefix: true,
             disturbed: vec![0; g.num_piles()],
             touched: Vec::new(),
@@ -597,7 +595,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         for p in self.touched.drain(..) {
             let p_idx = p as usize;
             let d = std::mem::take(&mut self.disturbed[p_idx]) as usize;
-            if self.use_prefix {
+            if self.use_prefix && !self.prefix.is_empty() {
                 let keep = s.piles[p_idx].len().saturating_sub(d) + 1;
                 self.prefix[p_idx].truncate(keep.max(1));
             }
@@ -617,7 +615,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
     }
 
     fn forget_all(&mut self) {
-        if self.use_prefix {
+        if self.use_prefix && !self.prefix.is_empty() {
             for v in &mut self.prefix {
                 v.truncate(1);
             }

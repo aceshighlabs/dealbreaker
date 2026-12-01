@@ -3,9 +3,132 @@ use std::collections::BinaryHeap;
 use std::sync::atomic::AtomicBool;
 
 use crate::card::Card;
-use crate::game::{Action, Game, Move, State};
+use crate::game::{Action, Board, Game, Move, State};
 
 use super::{Ctx, Outcome, SolveOptions, SolveResult, Stop};
+
+/// Contiguous slab-backed arena of position snapshots (`Card` slices + per-pile lengths + metadata).
+///
+/// Stores cards in a single `Vec<Card>` and pile lengths in a single `Vec<u16>`, so pushing and
+/// restoring snapshots use pure `memcpy` (`extend_from_slice`) with zero per-node heap
+/// allocations and zero per-card byte conversion.
+struct BoardSnapshot {
+    cards_start: u32,
+    redeals_used: u32,
+    aux: [i16; 2],
+    base_rank: Option<u8>,
+}
+
+pub(super) struct BoardArena {
+    num_piles: usize,
+    cards: Vec<Card>,
+    lens: Vec<u16>,
+    snaps: Vec<BoardSnapshot>,
+}
+
+impl BoardArena {
+    pub(super) fn new(num_piles: usize) -> Self {
+        Self {
+            num_piles,
+            cards: Vec::new(),
+            lens: Vec::new(),
+            snaps: Vec::new(),
+        }
+    }
+
+    pub(super) fn with_capacity(num_piles: usize, cap_nodes: usize, total_cards: usize) -> Self {
+        Self {
+            num_piles,
+            cards: Vec::with_capacity(cap_nodes * total_cards),
+            lens: Vec::with_capacity(cap_nodes * num_piles),
+            snaps: Vec::with_capacity(cap_nodes),
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.cards.clear();
+        self.lens.clear();
+        self.snaps.clear();
+    }
+
+    #[inline]
+    pub(super) fn push_state(&mut self, s: &State) -> u32 {
+        let id = self.snaps.len() as u32;
+        let cards_start = self.cards.len() as u32;
+        for p in &s.piles {
+            self.lens.push(p.len() as u16);
+            self.cards.extend_from_slice(p);
+        }
+        self.snaps.push(BoardSnapshot {
+            cards_start,
+            redeals_used: s.redeals_used,
+            aux: s.aux,
+            base_rank: s.base_rank,
+        });
+        id
+    }
+
+    #[inline]
+    pub(super) fn restore_into(&self, id: u32, s: &mut State) {
+        let idx = id as usize;
+        let snap = &self.snaps[idx];
+        let mut off = snap.cards_start as usize;
+        let len_start = idx * self.num_piles;
+        let lens = &self.lens[len_start..len_start + self.num_piles];
+        for (p, &len) in s.piles.iter_mut().zip(lens) {
+            let len = len as usize;
+            p.clear();
+            p.extend_from_slice(&self.cards[off..off + len]);
+            off += len;
+        }
+        s.redeals_used = snap.redeals_used;
+        s.base_rank = snap.base_rank;
+        s.aux = snap.aux;
+    }
+
+    #[inline]
+    pub(super) fn copy_from(&mut self, other: &BoardArena, id: u32) -> u32 {
+        let idx = id as usize;
+        let snap = &other.snaps[idx];
+        let len_start = idx * self.num_piles;
+        let lens = &other.lens[len_start..len_start + self.num_piles];
+        let total: usize = lens.iter().map(|&l| l as usize).sum();
+        let src_start = snap.cards_start as usize;
+        let dst_id = self.snaps.len() as u32;
+        let dst_start = self.cards.len() as u32;
+        self.lens.extend_from_slice(lens);
+        self.cards
+            .extend_from_slice(&other.cards[src_start..src_start + total]);
+        self.snaps.push(BoardSnapshot {
+            cards_start: dst_start,
+            redeals_used: snap.redeals_used,
+            aux: snap.aux,
+            base_rank: snap.base_rank,
+        });
+        dst_id
+    }
+
+    #[inline]
+    pub(super) fn eq_state(&self, id: u32, s: &State) -> bool {
+        let idx = id as usize;
+        let snap = &self.snaps[idx];
+        if snap.redeals_used != s.redeals_used || snap.base_rank != s.base_rank || snap.aux != s.aux
+        {
+            return false;
+        }
+        let mut off = snap.cards_start as usize;
+        let len_start = idx * self.num_piles;
+        let lens = &self.lens[len_start..len_start + self.num_piles];
+        for (p, &len) in s.piles.iter().zip(lens) {
+            let len = len as usize;
+            if p.as_slice() != &self.cards[off..off + len] {
+                return false;
+            }
+            off += len;
+        }
+        true
+    }
+}
 
 impl<'g, 'c> Ctx<'g, 'c> {
     pub(super) fn best_first(
@@ -27,11 +150,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
             parent: u32,
             mv: Move,
             depth: u32,
-            enc_start: u32,
-            enc_len: u16,
+            snap: u32,
         }
         let mut nodes: Vec<Node> = Vec::new();
-        let mut enc_arena: Vec<u8> = Vec::new();
+        let mut arena = BoardArena::new(g.num_piles());
         let mut heap: BinaryHeap<Reverse<(u64, u32)>> = BinaryHeap::new();
         let root_h = self.hash(start);
         self.seen.insert(root_h);
@@ -41,15 +163,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 states: 1,
             };
         }
-        let root_start = enc_arena.len() as u32;
-        encode_into(start, &mut enc_arena);
-        let root_len = (enc_arena.len() as u32 - root_start) as u16;
+        let root_snap = arena.push_state(start);
         nodes.push(Node {
             parent: u32::MAX,
             mv: Move::new(Action::Deal),
             depth: 0,
-            enc_start: root_start,
-            enc_len: root_len,
+            snap: root_snap,
         });
         heap.push(Reverse((0, 0)));
         let mut states = 1u64;
@@ -64,9 +183,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 };
             }
             let node = &nodes[idx as usize];
-            let es = node.enc_start as usize;
-            let el = node.enc_len as usize;
-            decode_into(&enc_arena[es..es + el], &mut s);
+            arena.restore_into(node.snap, &mut s);
             self.forget_all();
             let depth = node.depth;
             let mut won_mv: Option<Move> = None;
@@ -86,17 +203,14 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     best_h = h;
                     last_improve = states;
                 }
-                let enc_start = enc_arena.len() as u32;
-                encode_into(st, &mut enc_arena);
-                let enc_len = (enc_arena.len() as u32 - enc_start) as u16;
+                let snap = arena.push_state(st);
                 let n = nodes.len() as u32;
                 let d = depth + 1;
                 nodes.push(Node {
                     parent: idx,
                     mv,
                     depth: d,
-                    enc_start,
-                    enc_len,
+                    snap,
                 });
                 let pri = if weighted {
                     // Weighted A*: f = 2*h + depth, tie-broken by h and talon offset.
@@ -177,30 +291,25 @@ impl<'g, 'c> Ctx<'g, 'c> {
         }
         struct BeamEntry {
             node_idx: u32,
-            enc_start: u32,
-            enc_len: u16,
+            snap: u32,
         }
         struct Candidate {
             pri: u64,
             h: u32,
             parent: u32,
             mv: Move,
-            enc_start: u32,
-            enc_len: u16,
+            snap: u32,
         }
         let mut tree: Vec<TreeNode> = vec![TreeNode {
             parent: u32::MAX,
             mv: Move::new(Action::Deal),
         }];
-        let mut cur_arena: Vec<u8> = Vec::new();
-        let mut next_arena: Vec<u8> = Vec::new();
-        let root_start = cur_arena.len() as u32;
-        encode_into(start, &mut cur_arena);
-        let root_len = (cur_arena.len() as u32 - root_start) as u16;
+        let mut cur_arena = BoardArena::new(g.num_piles());
+        let mut next_arena = BoardArena::new(g.num_piles());
+        let root_snap = cur_arena.push_state(start);
         let mut frontier: Vec<BeamEntry> = vec![BeamEntry {
             node_idx: 0,
-            enc_start: root_start,
-            enc_len: root_len,
+            snap: root_snap,
         }];
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut states = 1u64;
@@ -220,9 +329,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         states,
                     };
                 }
-                let es = entry.enc_start as usize;
-                let el = entry.enc_len as usize;
-                decode_into(&cur_arena[es..es + el], &mut s);
+                cur_arena.restore_into(entry.snap, &mut s);
                 self.forget_all();
                 let parent_idx = entry.node_idx;
                 self.visit_children(&mut s, |ctx, st, mv, need| {
@@ -236,9 +343,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         return true;
                     }
                     let h = ctx.heuristic_with_need(st, need);
-                    let c_start = next_arena.len() as u32;
-                    encode_into(st, &mut next_arena);
-                    let c_len = (next_arena.len() as u32 - c_start) as u16;
+                    let snap = next_arena.push_state(st);
                     // Primary key: heuristic h, then smaller talon skip, then low bits of hash
                     // for diversity across flat plateaus.
                     let pri = ((h.min(0x00ff_ffff) as u64) << 40)
@@ -249,8 +354,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         h,
                         parent: parent_idx,
                         mv,
-                        enc_start: c_start,
-                        enc_len: c_len,
+                        snap,
                     });
                     if states >= budget || ctx.stop.should_stop(states) {
                         hit_budget = true;
@@ -302,66 +406,14 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     parent: c.parent,
                     mv: c.mv,
                 });
-                let dst_start = cur_arena.len() as u32;
-                let src = c.enc_start as usize..(c.enc_start as usize + c.enc_len as usize);
-                cur_arena.extend_from_slice(&next_arena[src]);
-                frontier.push(BeamEntry {
-                    node_idx,
-                    enc_start: dst_start,
-                    enc_len: c.enc_len,
-                });
+                let snap = cur_arena.copy_from(&next_arena, c.snap);
+                frontier.push(BeamEntry { node_idx, snap });
             }
         }
         SolveResult {
             outcome: Outcome::GaveUp,
             states,
         }
-    }
-}
-
-/// Compact position encoding: per pile, its length then its cards; then the counters.
-pub(super) fn encode_into(s: &State, v: &mut Vec<u8>) {
-    for p in &s.piles {
-        v.push(p.len() as u8);
-        v.extend(p.iter().map(|c| c.to_byte()));
-    }
-    v.extend_from_slice(&s.redeals_used.to_le_bytes());
-    v.push(s.base_rank.unwrap_or(0));
-    v.extend_from_slice(&s.aux[0].to_le_bytes());
-    v.extend_from_slice(&s.aux[1].to_le_bytes());
-}
-
-pub(super) fn encode(s: &State) -> Box<[u8]> {
-    let n: usize = s.piles.iter().map(|p| p.len() + 1).sum();
-    let mut v = Vec::with_capacity(n + 9);
-    encode_into(s, &mut v);
-    v.into_boxed_slice()
-}
-
-pub(super) fn decode_into(b: &[u8], s: &mut State) {
-    let mut i = 0;
-    for p in &mut s.piles {
-        let n = b[i] as usize;
-        i += 1;
-        p.clear();
-        p.extend(b[i..i + n].iter().map(|&x| card_from_byte(x)));
-        i += n;
-    }
-    s.redeals_used = u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-    s.base_rank = if b[i + 4] == 0 { None } else { Some(b[i + 4]) };
-    s.aux = [
-        i16::from_le_bytes([b[i + 5], b[i + 6]]),
-        i16::from_le_bytes([b[i + 7], b[i + 8]]),
-    ];
-    // `seed` never changes during play, so it isn't encoded; `s` keeps the start's.
-}
-
-fn card_from_byte(x: u8) -> Card {
-    let c = Card::from_face(x & 0x3f);
-    if x & 0x80 != 0 {
-        c.down()
-    } else {
-        c
     }
 }
 
@@ -407,16 +459,22 @@ pub(crate) fn run_playouts(
         st.redeal_shuffle || st.fill_empty_or_reshuffle || st.reshuffle_at_counter.is_some()
     });
 
-    let mut nodes: Vec<Box<[u8]>> = Vec::with_capacity(PLAYOUT_BUDGET as usize);
+    let start_board = Board::from_state(start);
+    let mut arena = BoardArena::with_capacity(
+        game.num_piles(),
+        PLAYOUT_BUDGET as usize,
+        game.total_cards as usize,
+    );
     let mut heap: BinaryHeap<Reverse<(u32, u32)>> =
         BinaryHeap::with_capacity(PLAYOUT_BUDGET as usize);
+    let mut s = start.clone();
     let mut work = start.clone();
 
     for _ in 0..count {
         if stop.is_stopped_now() {
             break;
         }
-        let mut s = start.clone();
+        start_board.sync_to_state(&mut s);
         if random_future {
             s.seed = rng.next_u64();
         }
@@ -427,13 +485,13 @@ pub(crate) fn run_playouts(
         ctx.seen.clear();
         ctx.journal.clear();
         ctx.forget_all();
-        nodes.clear();
+        arena.clear();
         heap.clear();
 
         let root = ctx.hash(&s);
         ctx.seen.insert(root);
-        nodes.push(encode(&s));
-        heap.push(Reverse((0, 0)));
+        let root_id = arena.push_state(&s);
+        heap.push(Reverse((0, root_id)));
 
         let mut expanded = 0u64;
         let mut won_this = false;
@@ -442,7 +500,10 @@ pub(crate) fn run_playouts(
                 break;
             }
             expanded += 1;
-            decode_into(&nodes[id as usize], &mut work);
+            arena.restore_into(id, &mut work);
+            if random_future {
+                work.seed = s.seed;
+            }
             ctx.forget_all();
             ctx.visit_children(&mut work, |c, st, _mv, need| {
                 if c.g.is_won(st) {
@@ -455,8 +516,7 @@ pub(crate) fn run_playouts(
                 }
                 let h = c.heuristic_with_need(st, need);
                 let jitter = (rng.next_u64() & 3) as u32;
-                let nid = nodes.len() as u32;
-                nodes.push(encode(st));
+                let nid = arena.push_state(st);
                 heap.push(Reverse((h.saturating_add(jitter), nid)));
                 false
             });
