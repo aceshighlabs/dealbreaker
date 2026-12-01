@@ -214,7 +214,7 @@ fn rules_errors_are_reported() {
     assert!(Game::new(r).is_err());
     let mut r = presets::klondike1();
     r.deal.pop(); // leaves the stock cards undealt
-    assert!(Game::new(r).unwrap_err().0.contains("undealt"));
+    assert!(Game::new(r).unwrap_err().message.contains("undealt"));
     assert!(Rules::from_json(r#"{"name":"x","groups":[],"bogus":1}"#).is_err());
 }
 

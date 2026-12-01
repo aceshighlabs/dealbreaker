@@ -326,12 +326,12 @@ fn adversarial_rules_and_options_never_panic_or_hang() {
     // 1. Cyclic refill_from (self-cycle and 2-group cycle) must be rejected.
     let mut self_cycle = presets::freecell();
     self_cycle.groups[2].refill_from = vec!["tableau".into()];
-    assert!(Game::new(self_cycle).unwrap_err().0.contains("cycle"));
+    assert!(Game::new(self_cycle).unwrap_err().message.contains("cycle"));
 
     let mut two_cycle = presets::freecell();
     two_cycle.groups[0].refill_from = vec!["tableau".into()];
     two_cycle.groups[2].refill_from = vec!["cell".into()];
-    assert!(Game::new(two_cycle).unwrap_err().0.contains("cycle"));
+    assert!(Game::new(two_cycle).unwrap_err().message.contains("cycle"));
 
     // 2. Out-of-range ranks in EmptyRule variants must be rejected.
     for bad_empty in [
@@ -344,7 +344,7 @@ fn adversarial_rules_and_options_never_panic_or_hang() {
     ] {
         let mut r = presets::freecell();
         r.groups[2].empty = Some(bad_empty);
-        assert!(Game::new(r).unwrap_err().0.contains("1..=13"));
+        assert!(Game::new(r).unwrap_err().message.contains("1..=13"));
     }
 
     // 3. Out-of-range base_rank in StateData must be rejected.
@@ -364,19 +364,22 @@ fn adversarial_rules_and_options_never_panic_or_hang() {
     // 5. Excessive pile counts (and redeal scratch pile at boundary) must be rejected.
     let mut huge = presets::freecell();
     huge.groups[2].count = 2000;
-    assert!(Game::new(huge).unwrap_err().0.contains("too many piles"));
+    assert!(Game::new(huge)
+        .unwrap_err()
+        .message
+        .contains("too many piles"));
 
     let mut boundary_redeal = presets::la_belle_lucie();
     boundary_redeal.groups[1].count = 1020; // 4 foundations + 1020 tableau + 1 scratch > 1024
     assert!(Game::new(boundary_redeal)
         .unwrap_err()
-        .0
+        .message
         .contains("too many piles"));
 
     // 6. Scored games with >2 jokers in Cribbage or non-monotone Poker must be rejected.
     let mut crib = presets::cribbage_squares();
     crib.pack.jokers = 3;
-    assert!(Game::new(crib).unwrap_err().0.contains("jokers"));
+    assert!(Game::new(crib).unwrap_err().message.contains("jokers"));
 
     let mut poker = presets::poker_squares();
     poker.pack.jokers = 3;
@@ -386,7 +389,7 @@ fn adversarial_rules_and_options_never_panic_or_hang() {
         pts.two_pair = 1; // non-monotone
         sc.hands = Hands::Poker(PokerTable::Points(pts));
     }
-    assert!(Game::new(poker).unwrap_err().0.contains("jokers"));
+    assert!(Game::new(poker).unwrap_err().message.contains("jokers"));
 
     // 7. Large CribbagePoints must not overflow during compile_score / score / maximize.
     let mut big_crib = presets::cribbage_squares();

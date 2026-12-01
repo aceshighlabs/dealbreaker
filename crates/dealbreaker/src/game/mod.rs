@@ -3,6 +3,7 @@
 mod compile;
 mod counters;
 mod deal;
+mod error;
 mod moves;
 mod play;
 
@@ -11,21 +12,8 @@ use std::fmt;
 use crate::card::{Card, FACES};
 use crate::rules::*;
 
-/// Why a [`Rules`] value can't be used.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RulesError(pub String);
-
-impl fmt::Display for RulesError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid rules: {}", self.0)
-    }
-}
-
-impl std::error::Error for RulesError {}
-
-fn err<T>(msg: impl Into<String>) -> Result<T, RulesError> {
-    Err(RulesError(msg.into()))
-}
+pub(crate) use error::err_at;
+pub use error::{RulesError, RulesErrorKind};
 
 /// A position: the cards on every pile, bottom first, plus the bits of game state that aren't
 /// cards. Piles are numbered across groups in the order the rules list them.
