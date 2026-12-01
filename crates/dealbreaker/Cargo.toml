@@ -33,3 +33,7 @@ required-features = ["schema"]
 [[bench]]
 name = "solver"
 harness = false
+
+[[bench]]
+name = "micro"
+harness = false

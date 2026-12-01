@@ -960,7 +960,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   ],
   "stock": {
     "to": "tableau",
-    "require_no_empty": true
+    "can_deal_if": {
+      "non_empty": {
+        "all_in": "tableau"
+      }
+    }
   },
   "deal": [
     {
@@ -1046,7 +1050,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   ],
   "stock": {
     "to": "tableau",
-    "require_no_empty": true
+    "can_deal_if": {
+      "non_empty": {
+        "all_in": "tableau"
+      }
+    }
   },
   "deal": [
     {
@@ -1122,7 +1130,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   ],
   "stock": {
     "to": "tableau",
-    "require_no_empty": true
+    "can_deal_if": {
+      "non_empty": {
+        "all_in": "tableau"
+      }
+    }
   },
   "deal": [
     {
@@ -1192,7 +1204,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   ],
   "stock": {
     "to": "tableau",
-    "require_no_empty": true
+    "can_deal_if": {
+      "non_empty": {
+        "all_in": "tableau"
+      }
+    }
   },
   "deal": [
     {
@@ -2997,7 +3013,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   ],
   "stock": {
     "to": "waste",
-    "only_when_empty": true
+    "can_deal_if": {
+      "empty": {
+        "all_in": "waste"
+      }
+    }
   },
   "deal": [
     {
@@ -3075,7 +3095,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   ],
   "stock": {
     "to": "waste",
-    "only_when_empty": true
+    "can_deal_if": {
+      "empty": {
+        "all_in": "waste"
+      }
+    }
   },
   "deal": [
     {
@@ -3623,7 +3647,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   "stock": {
     "to": "waste",
     "auto": true,
-    "only_when_empty": true
+    "can_deal_if": {
+      "empty": {
+        "all_in": "waste"
+      }
+    }
   },
   "deal": [
     {
@@ -3688,7 +3716,11 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
   "stock": {
     "to": "waste",
     "auto": true,
-    "only_when_empty": true
+    "can_deal_if": {
+      "empty": {
+        "all_in": "waste"
+      }
+    }
   },
   "deal": [
     {

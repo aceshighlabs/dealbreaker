@@ -36,6 +36,8 @@ pub use analysis::{
     autocomplete, last_winnable, last_winnable_with_cancel, safe_steps, AutoComplete, LastWinnable,
 };
 pub(crate) use best_first::run_playouts;
+#[doc(hidden)]
+pub use best_first::BoardArena;
 pub use maximize::{maximize, maximize_with_cancel, maximize_with_clock, MaxResult};
 pub use shorten::shorten;
 
@@ -1249,6 +1251,34 @@ impl<'g, 'c> Ctx<'g, 'c> {
             }
         }
         c
+    }
+}
+
+/// Internal position hasher wrapper for benchmarks and fuzz tests.
+#[doc(hidden)]
+pub struct BenchHasher<'g>(Ctx<'g, 'static>);
+
+impl<'g> BenchHasher<'g> {
+    pub fn new(game: &'g Game) -> Self {
+        Self(Ctx::new(game, &SolveOptions::default(), Stop::none()))
+    }
+
+    pub fn set_use_prefix(&mut self, use_prefix: bool) {
+        self.0.use_prefix = use_prefix;
+    }
+
+    pub fn forget_all(&mut self) {
+        self.0.forget_all();
+    }
+
+    #[inline]
+    pub fn hash_state(&mut self, s: &State) -> u128 {
+        self.0.hash(s)
+    }
+
+    #[inline]
+    pub fn hash_board(&mut self, board: &crate::game::Board) -> u128 {
+        self.0.hash_board(board)
     }
 }
 

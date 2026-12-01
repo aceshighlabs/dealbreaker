@@ -79,24 +79,21 @@ One group of identical piles.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `accept_any_on_single` | `boolean` | — | When the destination pile holds a single card, accept any single card regardless of `build` rules. |
-| `accept_first_round_only` | `boolean` | — | This group accepts cards only while `redeals_used == 0`. |
 | `accept_on_face_down` | `boolean` | — | A pile whose top card is face down takes any cards at all (Blind Patience). |
-| `accept_only_when_empty` | `boolean` | — | Accept cards only when the destination pile is empty (even if `build` is set for moving runs). |
-| `accept_when_piles_full` | [PilesFull](#pilesfull) \| `null` | — | Cards are accepted only while the listed piles of another group are all full. |
-| `accept_when_same_index_empty` | `string` \| `null` | — | Pile `i` of this group accepts cards only while pile `i` of the named group is empty, except cards coming from that very pile (the groups must have the same pile count). |
-| `accept_when_stock_empty` | `boolean` | — | Accept cards only when the stock pile is empty. |
-| `accept_when_waste_empty` | `boolean` | — | Accept cards only when the waste pile is empty as well (with `accept_when_stock_empty`: Zodiac's foundations wait until the whole deal is played). |
 | `accept_whole_from_group` | `boolean` | — | Cards from piles of this same group are taken only as the whole pile (Dutchess). |
 | `accepts_from` | `array` \| `null` | — | Only cards coming from these groups are accepted (default: any group). |
 | `auto_foundation_rank` | `integer` \| `null` | — | Whenever the top card of a pile of this group is face up and of this rank (1 = ace), play it to the first foundation that takes it, whatever that foundation's other conditions (Strategy +: aces leave the talon by themselves). Rank 0 means any rank (Q.C.: every waste card that fits a foundation goes there). |
 | `build` | [Build](#build) \| `null` | — | What may be placed on a pile's top card. Default: foundations build up in suit; every other kind accepts nothing on a non-empty pile. |
+| `can_accept_if` | [Cond](#cond) \| `null` | — | Condition that must hold for a pile in this group to accept a move. |
+| `can_empty_accept_if` | [Cond](#cond) \| `null` | — | Condition that must hold for an empty pile in this group to accept a move. |
+| `can_leave_if` | [Cond](#cond) \| `null` | — | Condition that must hold for cards to leave a pile in this group. |
 | `clear_same_rank` | `boolean` | — | With `clear_when_full`: clear only when every pile's bottom card has the same rank (Foursome's four reserves). |
 | `clear_tops` | [ClearTops](#cleartops) \| `null` | — | See [`ClearTops`]. |
 | `clear_when_full` | `string` \| `null` | — | As soon as every pile of this group holds a card, move all their cards to the first pile of the named group (Elevens' reserves going to the discard). |
 | `color` | [Color](#color) \| `null` | — | Piles accept only cards of this colour. |
 | `compact` | `boolean` | — | Keep the group packed: whenever a pile empties, the piles after it slide forward. |
 | `compact_face_up` | `boolean` | — | When a pile in this group becomes empty, shift the movable face-up run from the next pile into it, leaving any face-down cards behind. |
-| `compact_when_stock_empty` | `boolean` | — | With `compact`: close gaps only once the stock is empty; until then they are refilled from it (Quatorze). |
+| `compact_if` | [Cond](#cond) \| `null` | — | Condition that must hold for `compact` to close gaps in this group. |
 | `complete_runs` | `boolean` | — | Foundation only accepts a whole suit sequence at once, moved together (Spider). |
 | `count` | `integer` | — |  |
 | `cyclic_ranks` | `boolean` | — | The bottom cards of this group's piles must always have different ranks forming one run of consecutive ranks that may wrap round the pack (Triple Alliance's reserves). |
@@ -105,11 +102,8 @@ One group of identical piles.
 | `empty_accepts_from` | `array` \| `null` | — | Only cards coming from these groups are accepted onto an empty pile (default: same as `accepts_from`). |
 | `empty_match_suit_of` | `string` \| `null` | — | Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the named group is non-empty and the incoming card's suit matches that pile's bottom card's suit. |
 | `empty_max_accept` | `integer` \| `null` | — | Most cards that may be placed onto an empty pile in one move. Default: same as `max_accept`. |
-| `empty_needs_first_full` | `boolean` | — | Empty piles of this group take nothing until the group's first pile is full (The Plot's foundations after the first). |
-| `empty_needs_group_empty` | `string` \| `null` | — | Empty piles take cards from the waste only while every pile of this named group is empty (Dutchess: an empty row takes a waste card once the reserves are gone). |
 | `empty_open_after_bases` | `integer` \| `null` | — | With an `empty` rule of one rank: once this many piles of the group start with a card of that rank, empty piles accept any card (Scorpion Towers). |
 | `empty_open_when_full` | `string` \| `null` | — | Empty piles take any card once the first pile of the named group is full (The Plot: once the first foundation holds a whole suit the empty rows are open). |
-| `empty_requires_same_index_non_empty` | `string` \| `null` | — | Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the named group is non-empty. |
 | `empty_suit` | [Suit](#suit) \| `null` | — | Empty piles accept only cards of this suit (non-empty piles follow `build` as usual). |
 | `even_segments` | `integer` \| `null` | — | In a grid of single-card piles, an empty cell accepts a card only if at least one of its eight neighbours is occupied, no two cards of rank `>= separator_from` are orthogonally adjacent, and every completed orthogonal run of cards with rank `< separator_from` (bounded by separators or grid edges, with no empty cells inside) has an even rank sum. |
 | `exclude_suit` | [Suit](#suit) \| `null` | — | Piles accept no card of this suit, and nothing may be built on one. |
@@ -117,18 +111,12 @@ One group of identical piles.
 | `final_from_same_index` | `string` \| `null` | — | When a pile is one card shy of `max_cards`, its final card must come from the pile at the same index within this group (overriding `accepts_from`). |
 | `first_round_bans` | [FirstRoundBan](#firstroundban)[] | — | While no redeal has happened yet, these bans apply. |
 | `fission_shift` | `boolean` | — | When a move empties pile `i` in this grid group, count contiguous non-empty piles directly above `i` (`k` piles) and shift the bottom `k / 2` of them down by one row. |
-| `flip_after_prev_empty` | `boolean` | — | A face-down top card turns up only once the previous pile of this group is empty (the first pile always qualifies). |
+| `flip_if` | [Cond](#cond) \| `null` | — | Condition that must hold for an exposed face-down top card in this group to flip face up. |
 | `flip_only_last` | `boolean` | — | Only automatically turn a pile's face-down top card face up when it is the sole card left in the pile. |
-| `flip_when_all_at_most` | `integer` \| `null` | — | Only turn a face-down top card up once every pile of this group holds at most this many cards (Striptease: the turned card waits until the reserves are down to two). |
-| `flip_when_any_empty` | `string` \| `null` | — | A face-down top card turns up only while some pile of the named group is empty. |
-| `flip_when_dealt_out` | `boolean` | — | A face-down top card is turned up only once the stock and the waste are both empty (Last Chance's reserve). |
-| `flip_when_same_index_full` | `string` \| `null` | — | Auto-flip the top card of pile `i` in this group once pile `i` of the named group reaches its `max_cards` capacity (overrides `no_flip`). |
-| `flip_when_same_index_non_empty` | `string` \| `null` | — | Auto-flip the top card of pile `i` in this group once pile `i` of the named group is non-empty (overrides `no_flip`). |
 | `flush_at_len` | [FlushAtLen](#flushatlen) \| `null` | — | See [`FlushAtLen`]. |
 | `freeze_when_built` | `boolean` | — | A pile holding `max_cards` cards that all follow its build rule is closed: no card may be moved from it. |
 | `from_pile_map` | [FromPileMap](#frompilemap) \| `null` | — | See [`FromPileMap`]. |
 | `from_pile_sets` | [FromPileSets](#frompilesets) \| `null` | — | See [`FromPileSets`]. |
-| `from_requires_left_empty` | `boolean` | — | Only accept a card from a pile `p` in a grid group (with `cols` columns) when `p % cols > 0` and pile `p - 1` in that same source group is empty. |
 | `joker_anywhere` | `boolean` | — | A joker (or a unit starting with one) may be placed on any pile of this group, empty or not, whatever the build and empty rules say. Capacity limits still apply, and nothing else is let onto a joker by this. |
 | `joker_bomb` | `boolean` | — | Moving a joker off the top of a pile of this group sends every card left in that pile, face down, back to the stock, which is then reshuffled (deterministically from the game's seed). Needs a stock. |
 | `joker_only` | `boolean` | — | This group takes jokers only; no real card is ever admitted. |
@@ -142,17 +130,11 @@ One group of identical piles.
 | `max_cards` | `integer` \| `null` | — | Most cards the pile may hold. Default: 1 for cells, unlimited otherwise. |
 | `max_same_rank` | `integer` \| `null` | — | Most consecutive face-up cards of the same rank allowed at the top of a pile. |
 | `min_accept` | `integer` \| `null` | — | Fewest cards accepted in a single move onto a pile of this group. |
-| `min_accept_len` | `integer` \| `null` | — | A pile in this group accepts cards only when it already holds at least `n` cards. |
 | `min_cards` | `integer` \| `null` | — | Fewest cards that must remain on the pile (cards at or below this depth cannot leave). |
 | `move_face_down_top` | `boolean` | — | A face-down top card may be moved: it turns face up as it goes (Blind Patience, where the player turns a card over by hand and then plays it). |
 | `move_from_frontier` | [Frontier](#frontier) \| `null` | — | Cards may leave only the first or last non-empty pile of this group. |
 | `move_runs_by` | [Build](#build)[] | — | With `moves: run`: cards leave a pile as a run only if each adjacent pair fits at least one of these builds, instead of the pile's own build (which then governs only what the pile accepts). Without jokers. |
 | `moves` | [MoveUnit](#moveunit) \| `null` | — | Which cards may leave a pile. Default: one card for tableaux, cells, reserves and the waste; none for foundations and the stock. |
-| `moves_when_any_empty` | `string` \| `null` | — | Cards may leave piles of this group only once at least one pile in the named group is empty. |
-| `moves_when_group_cards_at_least` | `array` \| `null` | — | Cards in this group may only be moved out when the total number of cards across all piles of the named group is at least `n`. |
-| `moves_when_same_index_empty` | `string` \| `null` | — | Cards may leave pile `i` of this group only once pile `i` of the named group is empty. |
-| `moves_when_slice_empty` | `string` \| `null` | — | Cards may leave pile `i` of this group only once every pile of the `i`-th equal slice of the named group is empty (that group's pile count must be a multiple of this group's). |
-| `moves_when_stock_empty` | `boolean` | — | Cards may leave piles of this group only once the stock pile is empty. |
 | `name` *(required)* | `string` | — | Name used in deal steps, solutions and states, e.g. "tableau". |
 | `no_build_single_while_stock` | `boolean` | — | While the stock is non-empty, forbid building onto a single-card pile in this group and forbid moving a card from a single-card pile in this group onto another non-empty pile of this group. |
 | `no_flip` | `boolean` | — | Never automatically turn face-down cards in this group face up (cards may still be drawn face up by `refill_from`). |
@@ -172,20 +154,16 @@ One group of identical piles.
 | `refill_first_face_down` | `boolean` | — | When refilling an emptied pile from the stock with `refill_count > 1`, deal the first card face down unless it is the last card in the stock, and the remaining cards face up. |
 | `refill_from` | `string`[] | — | When a pile in this group empties, refill it automatically with the top card of the first non-empty pile of these groups, tried in order (Canfield's tableau from its reserve; many games from the waste, then the stock). Stock cards are turned face up. Groups to try in order; a group name or a list. |
 | `refill_group_on_leave` | [LeaveRefill](#leaverefill) \| `null` | — | When a move takes the last card from a pile of this group, every empty pile of another group is refilled from the stock. See [`LeaveRefill`]. |
+| `refill_if` | [Cond](#cond) \| `null` | — | Condition that must hold for emptied piles in this group to automatically refill. |
 | `refill_largest` | `boolean` | — | When refilling from a multi-pile group in `refill_from`, take from the pile with the most cards (ties broken by lowest index) rather than the first non-empty pile. |
 | `refill_nearest` | `boolean` | — | When refilling an emptied pile from `refill_from`, take from the pile at index `i % m` within the source group (where `m` is the source group's size), falling back to the nearest non-empty pile (`+1`, `-1`, `+2`, `-2`, ...). |
 | `refill_on_empty` | `boolean` | — | Refill a pile in this group only when a move just emptied it, rather than also filling pre-existing empty piles when a refill source later receives a card. |
 | `refill_same_index` | `boolean` | — | When refilling an emptied pile from `refill_from`, take from the pile at the same index within the source group rather than the first non-empty pile. |
 | `refill_self_on_leave` | `boolean` | — | Whenever cards leave a pile of this group, the pile is topped up at once with the stock's top card, face up (if the stock has any), even when cards are left in it. |
-| `refill_when_empty` | `string` \| `null` | — | Refill emptied piles only while every pile of the named group is empty (Elevens Too: rows are refilled only when the reserves are empty). |
-| `refill_when_stock_at_most` | `integer` \| `null` | — | Refill empty piles of this group only while the stock pile holds at most this many cards. |
 | `repeat_rank` | `integer` \| `null` | — | A pile takes this many cards of one rank in a row, then goes on to the next rank of the pack, wrapping round (Four by Four). Use with `build: any/any` so nothing is ruled out before the pile itself is looked at. |
 | `replace_on_drop` | `string` \| `null` | — | When a card is placed on a non-empty pile of this group, first move the destination pile's existing cards to this group's first pile. |
 | `require_valid_base` | `boolean` | — | Only allow building onto a non-empty pile if its bottom card satisfies the pile's `empty` rule. |
-| `requires_prev_non_empty` | `boolean` | — | Each pile after the first may only be started (while empty) once the previous pile in the group is non-empty. |
 | `requires_rank_on_prev` | `boolean` | — | Each pile after the first only accepts a card whose rank is already present on the previous pile in the group (when empty, it must match the previous pile's bottom card). |
-| `requires_same_index_groups_non_empty` | `string`[] | — | Pile `i` of this group accepts cards only while pile `i % other.len()` is non-empty in every listed group. |
-| `requires_same_index_non_empty` | `string` \| `null` | — | Cards may be added to pile `i` of this group only once pile `i` of the named group is non-empty (the groups must have the same pile count). |
 | `row_start` | `integer` \| `null` | — | For a win by rows on a group whose `empty` rule is not `after_left`: the rank each row starts with (Rectangular Rovers). |
 | `run_len` | `integer` \| `null` | — | With `complete_runs`: how many cards make a complete run (default: the number of ranks). Simplex: four of a kind. |
 | `run_must_fit_build` | `boolean` | — | A run of several cards put on a pile of this group must also be a valid run under that pile's own build rule (a descending run cannot go on a pile that builds up). |
@@ -217,6 +195,53 @@ What a group of piles is for. The kind sets defaults and tells the solver how to
 - `"reserve"` — Cards that may be played from but not onto.
 - `"stock"` — The face-down stock. At most one pile.
 - `"waste"` — Where the stock deals to. At most one pile.
+
+### Cond {#cond}
+
+A boolean condition evaluated against the game state and move/pile context.
+
+- `{ "empty": ... }` ([Target](#target)) — Target pile(s) hold zero cards.
+- `{ "non_empty": ... }` ([Target](#target)) — Target pile(s) hold at least one card.
+- `{ "full": ... }` ([Target](#target)) — Target pile(s) are full (`min(max_cards, nranks)` or `max_cards`).
+- `{ "card_count": ... }` (`object`) — Card count of `target` satisfies `count <cmp> n`.
+- `{ "max_pile_len": ... }` (`object`) — Maximum pile length across all piles of `group` satisfies `max_len <cmp> n`.
+- `{ "round": ... }` (`object`) — Redeal / round counter (`redeals_used`) satisfies `redeals_used <cmp> n`.
+- `{ "stock_cards": ... }` (`object`) — Number of cards remaining in the stock satisfies `stock_len <cmp> n`.
+- `{ "aux": ... }` (`object`) — Auxiliary counter `slot` satisfies `aux[slot] <cmp> n`.
+- `"latch"` — The rules' latch (`Rules::latch_group`) is currently set.
+- `{ "from": ... }` ([Target](#target)) — The move's source pile matches `Target`.
+- `{ "pile_index": ... }` (`object`) — The 0-based local index of `SelfPile` within its group satisfies `idx <cmp> n`.
+- `{ "not": ... }` ([Cond](#cond)) — Logical negation.
+- `{ "all": ... }` ([Cond](#cond)[]) — Logical conjunction (all sub-conditions hold).
+- `{ "any": ... }` ([Cond](#cond)[]) — Logical disjunction (at least one sub-condition holds).
+
+### Target {#target}
+
+Pile or group target referenced by a [`Cond`] predicate.
+
+- `"self_pile"` — The pile currently being evaluated (destination for accept/empty, source for leave, target pile for flip/refill/compact).
+- `"prev_pile"` — The pile immediately before `SelfPile` in the same group (`index - 1`).
+- `"next_pile"` — The pile immediately after `SelfPile` in the same group (`index + 1`).
+- `"stock"` — The stock pile (if present).
+- `"waste"` — The waste pile (if present).
+- `"source_left"` — The pile immediately to the left of the move's source pile in a grid group (`col > 0`).
+- `{ "group": ... }` (`string`) — The named group as a whole (aggregate card count).
+- `{ "any_in": ... }` (`string`) — Any pile in the named group (existential quantifier).
+- `{ "all_in": ... }` (`string`) — Every pile in the named group (universal quantifier).
+- `{ "same_index": ... }` (`string`) — Pile `i % other.count` in the named group.
+- `{ "slice": ... }` (`string`) — Every pile of the `i`-th equal-sized slice in the named group.
+- `{ "pile": ... }` (`object`) — Specific 0-based pile index within a named group.
+
+### Cmp {#cmp}
+
+Comparison operator used in [`Cond`] predicates.
+
+- `"eq"`
+- `"ne"`
+- `"lt"`
+- `"le"`
+- `"gt"`
+- `"ge"`
 
 ### Build {#build}
 
@@ -274,8 +299,8 @@ What an empty pile accepts.
 - `"any"` — Any card (or any movable unit).
 - `{ "rank": ... }` (`integer`) — Only a card of this rank (13 for "kings only").
 - `{ "ranks": ... }` (`integer`[]) — Only a card whose rank is in this list (e.g. `[1, 13]` for Ace or King).
-- `"dealt_base"` — Only a card of the rank turned up by the deal (Canfield). See [`DealStep::set_base`].
-- `{ "dealt_base_offset": ... }` (`integer`) — Only the card this many places after the rank turned up by the deal, going round the pack's ranks: `-1` is the rank below the base (Penguin's columns, which take the card that would sit under the foundations' base). See [`DealStep::set_base`].
+- `"dealt_base"` — Only a card of the rank turned up by the deal (Canfield). See [`DealStep::set_base`](super::DealStep::set_base).
+- `{ "dealt_base_offset": ... }` (`integer`) — Only the card this many places after the rank turned up by the deal, going round the pack's ranks: `-1` is the rank below the base (Penguin's columns, which take the card that would sit under the foundations' base). See [`DealStep::set_base`](super::DealStep::set_base).
 - `{ "after_left": ... }` (`object`) — In a grid: a card that could be built (by this pile's build rule) on the top card of the pile to the left; in the first column, a card of rank `first` (Montana's gaps).
 - `{ "after_neighbor": ... }` (`object`) — In a grid: like [`EmptyRule::AfterLeft`], or a card that the top card of the pile to the right (if any) could be built on. When `first == 0`, column 0 has no fixed base rank and only accepts a card matching its right neighbour.
 - `{ "after_pile": ... }` (`object`) — A card whose rank is `offset` places after the top card of the pile at the same index in `group`, wrapping around the pack's rank sequence.
@@ -342,6 +367,7 @@ How the stock deals.
 | `auto_for_empty` | `string` \| `null` | — | With `auto`: deal to the empty waste by itself only right after a move empties a pile of this named group, once, and let that pile (with a `refill_on_empty` refill from the waste) take the card if it stays (Q.C.: a card that fits a foundation goes there, and the row stays empty). |
 | `bonus_redeals` | [BonusRedeals](#bonusredeals) \| `null` | — | Extra redeals earned dynamically from card counts in paired piles across groups. |
 | `bookend` | `string` \| `null` | — | For a multi-pile target: bracket each deal with this group's first and last piles. A deal puts one card on the first pile, then one on each pile of `to`, then one on the last pile (cards permitting), except in the final round (after every redeal has been used), which deals to `to` alone. On redeal this group's piles are gathered (each from its top, in pile order) after the target's. |
+| `can_deal_if` | [Cond](#cond) \| `null` | — | Condition that must hold for the stock to deal from a non-empty stock. |
 | `count` | `integer` | — | Cards per deal (or rounds per deal for multi-pile targets). |
 | `count_per_round` | `integer`[] | — | Cards per deal on each round (0-indexed by redeals used). When non-empty, overrides `count`; rounds past the end reuse the last entry. |
 | `deal_after_play_to` | `string` \| `null` | — | For a waste-dealing stock: after a card goes from the waste onto a pile of this group, the stock acts by itself, as if the player had dealt (or turned the waste back, if that is all it can do). Does nothing if the stock can't act. |
@@ -351,7 +377,7 @@ How the stock deals.
 | `divert_ranks` | `integer`[] | — | When dealing to a multi-pile target, divert cards of these ranks to the first accepting foundation and keep dealing until a non-diverted card lands on the current target pile. |
 | `drop_to_before_deal` | `string` \| `null` | — | Before dealing to a multi-pile target, move the top card of each non-empty target pile `i` onto pile `i` of the named group. |
 | `face_up` | `boolean` | — | Keep the top card of the stock turned face up so it may be played or removed directly. |
-| `fan_rows` | `string` \| `null` | — | Fan deal: `to` is a group of fan slots and this names a group of piles (one per rank, the ace's first). Counter 0 of [`Rules::aux`] (required, start it at -1) holds the open pile, or -1 for none. A deal first puts every fan card back on the open pile (slot by slot, each from its top). Then, with cards in the stock, it turns the stock's top card face up onto the first slot, opens the pile its rank names, and lays that pile's cards out on the other slots, bottom card on the second slot and so on up; a pile too tall for them sends its top cards to the last slot, the one before it and so on first. With the stock empty and redeals left, it instead gathers the piles of the named group face down into the stock (last pile first, each from its top) and deals them out again by the opening deal step that sets cards aside for that group, closing the open pile. Piles of the named group and the fan are not symmetric. |
+| `fan_rows` | `string` \| `null` | — | Fan deal: `to` is a group of fan slots and this names a group of piles (one per rank, the ace's first). Counter 0 of [`super::Rules::aux`] (required, start it at -1) holds the open pile, or -1 for none. A deal first puts every fan card back on the open pile (slot by slot, each from its top). Then, with cards in the stock, it turns the stock's top card face up onto the first slot, opens the pile its rank names, and lays that pile's cards out on the other slots, bottom card on the second slot and so on up; a pile too tall for them sends its top cards to the last slot, the one before it and so on first. With the stock empty and redeals left, it instead gathers the piles of the named group face down into the stock (last pile first, each from its top) and deals them out again by the opening deal step that sets cards aside for that group, closing the open pile. Piles of the named group and the fan are not symmetric. |
 | `fill_empty_or_reshuffle` | `boolean` | — | For a multi-pile target: if the stock has cards and some target pile is empty, deal `count` cards face up to each empty pile in turn (the stock deals only to gaps); otherwise (no gap, or the stock is out) use up one of the `redeals`: gather every target pile back into the stock, face down, shuffle it, and deal `count` cards to each pile in turn (Forest Glade). |
 | `fill_grid_holes_repeat` | `boolean` | — | With `fill_grid_holes_then_row`: both phases repeat, and the hole fill works within the first `n` rows, where `n` is the most cards in any one column (at least 1). The deal adds a new row instead when the top row is full and every column holds the same number of cards. Phase 1 repeats passes that put a card directly above each column's first card, until none can. Phase 2 repeats passes that put a card in each column's first remaining hole, until none can or the stock runs out. |
 | `fill_grid_holes_then_row` | `boolean` | — | For a grid target group: deal either into a new row below when the grid is empty or all columns are full to the same height with a full top row, or run a two-phase hole fill within the occupied rows. |
@@ -361,8 +387,6 @@ How the stock deals.
 | `final_to` | `string` \| `null` | — | For a multi-pile target: when the remaining stock has at most as many cards as this group has piles, deal one card to each pile of this group instead of `to`. |
 | `first_empty` | `boolean` | — | For a multi-pile target: deal `count` cards into the first empty pile instead of one to every pile (Accordion). |
 | `max_deals` | `integer` \| `null` | — | The most times the stock may deal (a limit on draws, not on turning a waste back). |
-| `only_when_empty` | `boolean` | — | Deal only when the target pile is empty: each card must be played before the next is turned (Calculation, Sir Tommy). |
-| `only_when_empty_first_round` | `boolean` | — | In round 1 (`redeals_used == 0`), dealing requires `to` to be empty; in later rounds, normal stock dealing is allowed even when `to` is non-empty. |
 | `open_next_on_rank` | `integer` \| `null` | — | For a multi-pile target: deal one card at a time; if its rank equals this rank, deal it to the first empty target pile (falling back to the last non-empty pile, or the first pile if all are empty); otherwise deal it to the last non-empty target pile (or the first pile if all are empty). |
 | `piles` | `array` \| `null` | — | Specific piles of `to` to deal to (indices within the group). Default: all piles. |
 | `piles_per_round` | `integer`[][] | — | Target pile indices within `to` for each round (0-indexed by redeals used). When non-empty, overrides `piles`; rounds past the end reuse the last entry. |
@@ -377,10 +401,7 @@ How the stock deals.
 | `redeal_switch_to_auto_refill` | `string` \| `null` | — | On the first redeal (`0 -> 1`), deal 1 face-up card to `to[0]` and 1 to each pile of the named group; thereafter manual deals are disabled and any emptied pile of `to[0]` or the named group automatically refills 1 face-up card from stock. |
 | `redeal_waste_onto_group` | `boolean` | — | With `redeal_from_groups` and a waste target: on redeal, instead of turning the waste over as the bottom of the new stock, its top card is first put on the first pile of the first swept group, and the groups are then swept (last pile first, each pile from its top) into the stock. Any further waste cards stay where they are. |
 | `redeals` | `integer` | — | Times the waste may be turned back into the stock. |
-| `require_group_empty` | `string` \| `null` | — | The stock may deal only while every pile of this named group is empty (The Lucky Number's reserves). |
-| `require_no_empty` | `boolean` | — | The stock may not deal while any pile of the target group is empty (Spider). |
-| `require_no_empty_group` | `string` \| `null` | — | The stock may not deal while any pile of this named group is empty. |
-| `reshuffle_at_counter` | `integer` \| `null` | — | For a multi-pile target: when counter 0 of [`Rules::aux`] (required) has reached this value, the next deal first uses up one of the `redeals`: every target pile is gathered back into the stock, face down, and the stock is shuffled. Then it deals as usual. Once the redeals are gone no deal is possible at that point. The aux updates are expected to count deals, and to reset the counter on that deal. |
+| `reshuffle_at_counter` | `integer` \| `null` | — | For a multi-pile target: when counter 0 of [`super::Rules::aux`] (required) has reached this value, the next deal first uses up one of the `redeals`: every target pile is gathered back into the stock, face down, and the stock is shuffled. Then it deals as usual. Once the redeals are gone no deal is possible at that point. The aux updates are expected to count deals, and to reset the counter on that deal. |
 | `skip_built_from` | `integer` \| `null` | — | A deal passes over every target pile that is a whole built run from this rank (1 = ace) down to its last card, face up (Churchill: finished king piles). Nothing deals when every pile is passed over. |
 | `skip_empty` | `boolean` | — | For a multi-pile target: deal only to non-empty piles (or to the first pile if all are empty). |
 | `skip_run_with_rank` | `integer` \| `null` | — | A deal passes over every target pile whose top built run (face up, as far as the pile's build rule goes) includes a card of this rank (Fechter's Game: a king run on top). |
@@ -450,7 +471,7 @@ Cards come off the shuffled pack in order. With `count` or `counts`, they are de
 | `retry_after_divert` | `boolean` | — | With `divert_ranks` or `auto_foundation`: a card sent to a foundation does not use up its turn; the same pile gets the next card instead (Dieppe: cards go to the foundations until one does not fit, and that one goes to the row). |
 | `route` | [DealRoute](#dealroute) \| `null` | — | With `rest`: send each card to the selected pile its rank or suit names instead of dealing round-robin (Lady of the Manor's reserves by rank, Four Colours' rows by suit). |
 | `set_aside` | [SetAside](#setaside) \| `null` | — | Deal `count` rounds of one card to each selected pile (face up), taking further cards off the pack and setting them aside, face down, as the rules say. The deal stops as soon as the pack runs out. The cards set aside go back on the pack's remaining cards, the last one set aside on top (the stock deals from there). |
-| `set_base` | `boolean` | — | The first card this step deals sets the base rank for [`EmptyRule::DealtBase`]. |
+| `set_base` | `boolean` | — | The first card this step deals sets the base rank for [`super::EmptyRule::DealtBase`]. |
 | `skip_ranks` | `integer`[] | — | Cards of these ranks met while dealing this step are passed over and put at the bottom of the pack instead (Doublets' kings). |
 | `split_after` | `boolean` | — | With `split_on_rank`: advance to the next pile after placing a card of that rank (on any pile) instead of before placing it on a non-empty pile. |
 | `split_on_rank` | `integer` \| `null` | — | With `rest`: deal sequentially into each selected pile, advancing to the next pile whenever a card of this rank is dealt to a non-empty pile. |
@@ -817,15 +838,6 @@ Part of [`GroupRules::pair_flush`]: a two-card pile whose bottom card has a rank
 | `bottom_ranks` *(required)* | `integer`[] | — | Ranks of the bottom card that trigger this flush. |
 | `first` | `integer` \| `null` | — | If set, the card of this rank ends up underneath the other whichever way round the pair lay; otherwise the pair keeps its order. |
 | `to` *(required)* | `string` | — | Group receiving the pair. |
-
-### PilesFull {#pilesfull}
-
-A condition on piles of another group being full. A pile is full when it holds one card per rank of the pack, or its `max_cards` if that is lower.
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `group` *(required)* | `string` | — | The group whose piles are checked. |
-| `piles` | `integer`[] | — | Pile indices within `group`; every pile of the group if empty. |
 
 ### RoundRules {#roundrules}
 

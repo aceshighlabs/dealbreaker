@@ -32,6 +32,8 @@ const char *dealbreaker_last_error(void);
 ```
 
 Return the last error message on the current thread, or NULL if none.
+Rules validation errors include an RFC 6901 JSON Pointer path when applicable
+(e.g. `"invalid rules at /groups/0/count: ..."`).
 The returned pointer is owned by Dealbreaker and valid until the next FFI call on this thread.
 Do NOT pass it to `dealbreaker_string_free`.
 
@@ -65,7 +67,26 @@ Free a cancellation flag. Passing NULL is a no-op.
 char *dealbreaker_presets(void);
 ```
 
-Return built-in presets as JSON: `[{"id":"...","name":"..."}, ...]`. Caller frees result.
+Return built-in presets as JSON: `[{"id":"...","name":"..."}, ...]`. Returns NULL on error. Caller frees result.
+
+### `dealbreaker_migrate_rules`
+
+```c
+char *dealbreaker_migrate_rules(const char *rules_json);
+```
+
+Migrate a v1 rules JSON string into v2 format.
+Returns a newly allocated JSON string, or NULL on error (see `dealbreaker_last_error`).
+Caller frees result with `dealbreaker_string_free`.
+
+### `dealbreaker_format_step`
+
+```c
+char *dealbreaker_format_step(const char *step_json);
+```
+
+Format a single step JSON object as human-readable text (e.g. `"tableau 4 -> cell 1"`).
+Returns NULL on error (see `dealbreaker_last_error`). Caller frees result.
 
 ### `dealbreaker_solver_new`
 
@@ -81,7 +102,7 @@ Compile a solver from rules JSON. Returns NULL on error (see `dealbreaker_last_e
 DealbreakerSolver *dealbreaker_solver_from_preset(const char *preset_id);
 ```
 
-Compile a solver from a built-in preset id. Returns NULL on error.
+Compile a solver from a built-in preset id. Returns NULL on error (see `dealbreaker_last_error`).
 
 ### `dealbreaker_solver_from_preset_with`
 
@@ -90,6 +111,7 @@ DealbreakerSolver *dealbreaker_solver_from_preset_with( const char *preset_id, c
 ```
 
 Compile a solver from a built-in preset id with an RFC 7396 JSON Merge Patch applied.
+Returns NULL on error (see `dealbreaker_last_error`).
 
 ### `dealbreaker_solver_free`
 
@@ -105,7 +127,7 @@ Free a solver handle. Passing NULL is a no-op.
 char *dealbreaker_solver_rules(const DealbreakerSolver *solver);
 ```
 
-Return this game's rules as JSON. Caller frees result.
+Return this game's rules as JSON, or NULL on error. Caller frees result.
 
 ### `dealbreaker_solver_deal`
 
@@ -113,7 +135,7 @@ Return this game's rules as JSON. Caller frees result.
 char *dealbreaker_solver_deal(const DealbreakerSolver *solver, uint64_t seed);
 ```
 
-Deal a seeded position as JSON. Caller frees result.
+Deal a seeded position as JSON, or NULL on error. Caller frees result.
 
 ### `dealbreaker_solver_deal_microsoft`
 
@@ -129,7 +151,7 @@ Deal Microsoft FreeCell deal `n` as JSON. Returns NULL on error. Caller frees re
 char *dealbreaker_solver_deal_ordered(const DealbreakerSolver *solver, const char *cards_json);
 ```
 
-Deal an explicit card order from a JSON array of card strings. Returns NULL on error.
+Deal an explicit card order from a JSON array of card strings. Returns NULL on error. Caller frees result.
 
 ### `dealbreaker_solver_validate`
 

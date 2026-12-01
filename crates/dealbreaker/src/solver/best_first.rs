@@ -19,7 +19,8 @@ struct BoardSnapshot {
     base_rank: Option<u8>,
 }
 
-pub(super) struct BoardArena {
+#[doc(hidden)]
+pub struct BoardArena {
     num_piles: usize,
     cards: Vec<Card>,
     lens: Vec<u16>,
@@ -27,7 +28,7 @@ pub(super) struct BoardArena {
 }
 
 impl BoardArena {
-    pub(super) fn new(num_piles: usize) -> Self {
+    pub fn new(num_piles: usize) -> Self {
         Self {
             num_piles,
             cards: Vec::new(),
@@ -36,7 +37,7 @@ impl BoardArena {
         }
     }
 
-    pub(super) fn with_capacity(num_piles: usize, cap_nodes: usize, total_cards: usize) -> Self {
+    pub fn with_capacity(num_piles: usize, cap_nodes: usize, total_cards: usize) -> Self {
         Self {
             num_piles,
             cards: Vec::with_capacity(cap_nodes * total_cards),
@@ -45,14 +46,14 @@ impl BoardArena {
         }
     }
 
-    pub(super) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.cards.clear();
         self.lens.clear();
         self.snaps.clear();
     }
 
     #[inline]
-    pub(super) fn push_state(&mut self, s: &State) -> u32 {
+    pub fn push_state(&mut self, s: &State) -> u32 {
         let id = self.snaps.len() as u32;
         let cards_start = self.cards.len() as u32;
         for p in &s.piles {
@@ -69,7 +70,7 @@ impl BoardArena {
     }
 
     #[inline]
-    pub(super) fn restore_into(&self, id: u32, s: &mut State) {
+    pub fn restore_into(&self, id: u32, s: &mut State) {
         let idx = id as usize;
         let snap = &self.snaps[idx];
         let mut off = snap.cards_start as usize;
@@ -87,7 +88,7 @@ impl BoardArena {
     }
 
     #[inline]
-    pub(super) fn copy_from(&mut self, other: &BoardArena, id: u32) -> u32 {
+    pub fn copy_from(&mut self, other: &BoardArena, id: u32) -> u32 {
         let idx = id as usize;
         let snap = &other.snaps[idx];
         let len_start = idx * self.num_piles;
