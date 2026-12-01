@@ -1,6 +1,6 @@
 use crate::game::{Game, Move, State};
 
-use super::best_first::{encode, encode_into};
+use super::best_first::BoardArena;
 use super::hash::BuildU128;
 use super::{Ctx, SolveOptions, Stop};
 
@@ -16,21 +16,22 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
         },
         Stop::none(),
     );
-    let mut buf = Vec::new();
+    let mut arena = BoardArena::new(game.num_piles());
+    let mut index: std::collections::HashMap<u128, usize, BuildU128> =
+        std::collections::HashMap::with_capacity_and_hasher(line.len() + 1, BuildU128);
     loop {
         // Exact positions along the line, indexed by 128-bit state hash for fast lookup and
-        // verified by exact encoding on hit.
+        // verified by exact comparison on hit.
         let mut s = start.clone();
         ctx.forget_all();
-        let mut encoded: Vec<Box<[u8]>> = Vec::with_capacity(line.len() + 1);
-        let mut index: std::collections::HashMap<u128, usize, BuildU128> =
-            std::collections::HashMap::with_capacity_and_hasher(line.len() + 1, BuildU128);
-        encoded.push(encode(&s));
+        arena.clear();
+        index.clear();
+        arena.push_state(&s);
         index.insert(ctx.hash(&s), 0);
         for (i, &m) in line.iter().enumerate() {
             let mark = ctx.play(&mut s, m);
             ctx.journal.truncate(mark);
-            encoded.push(encode(&s));
+            arena.push_state(&s);
             index.insert(ctx.hash(&s), i + 1);
         }
         let mut out = Vec::with_capacity(line.len());
@@ -42,12 +43,9 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
             ctx.visit_children(&mut s, |c, st, m, _| {
                 let h = c.hash(st);
                 if let Some(&k) = index.get(&h) {
-                    if k > i + 1 && best.is_none_or(|(b, _)| k > b) {
-                        buf.clear();
-                        encode_into(st, &mut buf);
-                        if buf.as_slice() == encoded[k].as_ref() {
-                            best = Some((k, m));
-                        }
+                    if k > i + 1 && best.is_none_or(|(b, _)| k > b) && arena.eq_state(k as u32, st)
+                    {
+                        best = Some((k, m));
                     }
                 }
                 false

@@ -90,7 +90,8 @@ fn maximize_inner(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_
     let mut proven = false;
     let mut slack = 1u32;
     while states < budget && !stop.is_stopped_now() {
-        let mut ctx = Ctx::new(game, opts, stop);
+        ctx.journal.clear();
+        ctx.forget_all();
         let p = ctx.bounded_dfs(start, lo.saturating_add(1), slack, budget - states, false);
         states += p.states;
         if let Some((v, m)) = p.found {
@@ -127,6 +128,7 @@ pub(super) fn reach_score(
     } else {
         0
     };
+    let mut ctx = Ctx::new(game, opts, stop);
     loop {
         if stop.is_stopped_now() {
             return SolveResult {
@@ -134,7 +136,8 @@ pub(super) fn reach_score(
                 states,
             };
         }
-        let mut ctx = Ctx::new(game, opts, stop);
+        ctx.journal.clear();
+        ctx.forget_all();
         let p = ctx.bounded_dfs(start, target, slack, budget - states, true);
         states += p.states;
         if let Some((_, line)) = p.found {
@@ -202,7 +205,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         let mark = self.journal.len();
         let mut k: u16 = 0;
         let mut redeals_seen = 0u32;
-        let mut buf = Vec::new();
+        let mut buf = std::mem::take(&mut self.talon_buf);
         loop {
             if !g.can_deal(s) || k == u16::MAX {
                 break;
@@ -225,6 +228,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 action: m.action,
             }));
         }
+        self.talon_buf = buf;
         self.unplay(s, mark);
     }
 
