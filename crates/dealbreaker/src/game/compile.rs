@@ -4,16 +4,20 @@ use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
 use super::{
-    err, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledLeaveRefill,
+    err_at, CompiledChooseBase, CompiledFlushAtLen, CompiledFromPileMap, CompiledLeaveRefill,
     CompiledPairFlush, CompiledSecondaryStock, CompiledStaging, CompiledTieredSet, Game, Group,
-    PileRules, Redeal, Removal, Rounds, RulesError, Stock, Win,
+    PileRules, Redeal, Removal, Rounds, RulesError, RulesErrorKind, Stock, Win,
 };
 
 const MAX_PILES: u16 = 1024;
 
-fn validate_rank(ctx: &str, r: u8) -> Result<(), RulesError> {
+fn validate_rank(path: &str, ctx: &str, r: u8) -> Result<(), RulesError> {
     if !(1..=13).contains(&r) {
-        return err(format!("{ctx}: rank {r} is not 1..=13"));
+        return err_at(
+            path,
+            RulesErrorKind::InvalidValue,
+            format!("{ctx}: rank {r} is not 1..=13"),
+        );
     }
     Ok(())
 }
@@ -34,7 +38,11 @@ fn check_refill_cycles(groups: &[Group]) -> Result<(), RulesError> {
     }
     for i in 0..groups.len() {
         if state[i] == 0 && dfs(i, groups, &mut state) {
-            return err("refill_from cannot contain cycles");
+            return err_at(
+                format!("/groups/{i}/refill_from"),
+                RulesErrorKind::IncompatibleRules,
+                "refill_from cannot contain cycles",
+            );
         }
     }
     Ok(())
@@ -55,7 +63,11 @@ fn check_push_off_cycles(groups: &[Group]) -> Result<(), RulesError> {
     }
     for i in 0..groups.len() {
         if state[i] == 0 && dfs(i, groups, &mut state) {
-            return err("push_off_to cannot contain cycles");
+            return err_at(
+                format!("/groups/{i}/push_off_to"),
+                RulesErrorKind::IncompatibleRules,
+                "push_off_to cannot contain cycles",
+            );
         }
     }
     Ok(())
@@ -73,16 +85,42 @@ struct CompiledPack {
 }
 
 fn compile_pack(pack: &Pack) -> Result<CompiledPack, RulesError> {
-    if pack.copies == 0 || pack.suits.is_empty() || pack.ranks.is_empty() {
-        return err("the pack is empty");
+    if pack.copies == 0 {
+        return err_at(
+            "/pack/copies",
+            RulesErrorKind::InvalidCount,
+            "the pack is empty",
+        );
+    }
+    if pack.suits.is_empty() {
+        return err_at(
+            "/pack/suits",
+            RulesErrorKind::InvalidCount,
+            "the pack is empty",
+        );
+    }
+    if pack.ranks.is_empty() {
+        return err_at(
+            "/pack/ranks",
+            RulesErrorKind::InvalidCount,
+            "the pack is empty",
+        );
     }
     let mut rank_idx = [255u8; 14];
     for (i, &r) in pack.ranks.iter().enumerate() {
         if !(1..=13).contains(&r) {
-            return err(format!("rank {r} is not 1..=13"));
+            return err_at(
+                format!("/pack/ranks/{i}"),
+                RulesErrorKind::InvalidValue,
+                format!("rank {r} is not 1..=13"),
+            );
         }
         if rank_idx[r as usize] != 255 {
-            return err(format!("rank {r} listed twice"));
+            return err_at(
+                format!("/pack/ranks/{i}"),
+                RulesErrorKind::InvalidValue,
+                format!("rank {r} listed twice"),
+            );
         }
         rank_idx[r as usize] = i as u8;
     }
@@ -103,7 +141,7 @@ fn compile_pack(pack: &Pack) -> Result<CompiledPack, RulesError> {
     let nranks = pack.ranks.len() as u8;
     let total = pack.len();
     if total > u16::MAX as usize || pack.copies as usize * pack.suits.len() > 255 {
-        return err("pack too large");
+        return err_at("/pack", RulesErrorKind::CapacityExceeded, "pack too large");
     }
     let first_rank = pack.ranks[0];
     let last_rank = *pack.ranks.last().expect("pack.ranks is non-empty");
@@ -126,24 +164,54 @@ fn compile_rounds(
     stock_pile: Option<u16>,
 ) -> Result<Rounds, RulesError> {
     if stock_pile.is_none() || rules.stock.is_none() {
-        return err("rounds need stock rules");
+        return err_at(
+            "/rounds",
+            RulesErrorKind::IncompatibleRules,
+            "rounds need stock rules",
+        );
     }
     if rules.aux.is_some() || rules.redeal.is_some() {
-        return err("rounds can't be combined with aux or redeal rules");
+        return err_at(
+            "/rounds",
+            RulesErrorKind::IncompatibleRules,
+            "rounds can't be combined with aux or redeal rules",
+        );
     }
     if rr.hands.is_empty() || rr.hands.len() > 2 {
-        return err("rounds need one or two hands");
+        return err_at(
+            "/rounds/hands",
+            RulesErrorKind::InvalidCount,
+            "rounds need one or two hands",
+        );
     }
-    let crib = find_group(rules, &rr.crib)?;
+    let crib = find_group(rules, &rr.crib, "/rounds/crib")?;
     let mut hands = Vec::new();
-    for n in &rr.hands {
-        hands.push(find_group(rules, n)?);
+    for (i, n) in rr.hands.iter().enumerate() {
+        hands.push(find_group(rules, n, &format!("/rounds/hands/{i}"))?);
     }
-    let starter_gi = find_group(rules, &rr.starter)?;
-    let discard_gi = find_group(rules, &rr.discard)?;
+    let starter_gi = find_group(rules, &rr.starter, "/rounds/starter")?;
+    let discard_gi = find_group(rules, &rr.discard, "/rounds/discard")?;
     let single = |gi: u16| groups[gi as usize].count == 1;
-    if !single(starter_gi) || !single(discard_gi) || starter_gi == discard_gi {
-        return err("rounds: starter and discard need one pile each");
+    if !single(starter_gi) {
+        return err_at(
+            "/rounds/starter",
+            RulesErrorKind::InvalidCount,
+            "rounds: starter and discard need one pile each",
+        );
+    }
+    if !single(discard_gi) {
+        return err_at(
+            "/rounds/discard",
+            RulesErrorKind::InvalidCount,
+            "rounds: starter and discard need one pile each",
+        );
+    }
+    if starter_gi == discard_gi {
+        return err_at(
+            "/rounds/discard",
+            RulesErrorKind::IncompatibleRules,
+            "rounds: starter and discard need one pile each",
+        );
     }
     let mut all = vec![crib, starter_gi, discard_gi];
     all.extend(&hands);
@@ -151,30 +219,62 @@ fn compile_rounds(
     seen.sort_unstable();
     seen.dedup();
     if seen.len() != all.len() {
-        return err("rounds: crib, hands, starter and discard must be different groups");
+        return err_at(
+            "/rounds",
+            RulesErrorKind::IncompatibleRules,
+            "rounds: crib, hands, starter and discard must be different groups",
+        );
     }
     if all
         .iter()
         .any(|&gi| groups[gi as usize].kind == PileKind::Stock)
     {
-        return err("rounds: groups can't be the stock");
+        return err_at(
+            "/rounds",
+            RulesErrorKind::IncompatibleRules,
+            "rounds: groups can't be the stock",
+        );
     }
     let crib_count = groups[crib as usize].count;
     if rr.crib_down > crib_count {
-        return err("rounds: crib_down is more than the crib holds");
+        return err_at(
+            "/rounds/crib_down",
+            RulesErrorKind::InvalidCount,
+            "rounds: crib_down is more than the crib holds",
+        );
     }
     for &h in &hands {
         let n = groups[h as usize].count;
-        if rr.hand_size == 0 || rr.hand_size > n || rr.keep == 0 || rr.keep > rr.hand_size {
-            return err("rounds: hand_size and keep must fit each hand");
+        if rr.hand_size == 0 || rr.hand_size > n {
+            return err_at(
+                "/rounds/hand_size",
+                RulesErrorKind::InvalidCount,
+                "rounds: hand_size and keep must fit each hand",
+            );
+        }
+        if rr.keep == 0 || rr.keep > rr.hand_size {
+            return err_at(
+                "/rounds/keep",
+                RulesErrorKind::InvalidCount,
+                "rounds: hand_size and keep must fit each hand",
+            );
         }
     }
-    if hands.len() == 2
-        && (rr.next_hand_after == 0 || rr.next_hand_after >= crib_count || rr.crib_down > 0)
-    {
-        return err(
-            "rounds: a second hand needs next_hand_after inside the crib, and no crib_down",
-        );
+    if hands.len() == 2 {
+        if rr.crib_down > 0 {
+            return err_at(
+                "/rounds/crib_down",
+                RulesErrorKind::IncompatibleRules,
+                "rounds: a second hand needs next_hand_after inside the crib, and no crib_down",
+            );
+        }
+        if rr.next_hand_after == 0 || rr.next_hand_after >= crib_count {
+            return err_at(
+                "/rounds/next_hand_after",
+                RulesErrorKind::InvalidCount,
+                "rounds: a second hand needs next_hand_after inside the crib, and no crib_down",
+            );
+        }
     }
     for gi in all {
         let g = &mut groups[gi as usize];
@@ -195,25 +295,32 @@ fn compile_rounds(
     })
 }
 
-fn find_group(rules: &Rules, name: &str) -> Result<u16, RulesError> {
+fn find_group(rules: &Rules, name: &str, path: &str) -> Result<u16, RulesError> {
     rules
         .groups
         .iter()
         .position(|g| g.name == name)
         .map(|i| i as u16)
-        .ok_or_else(|| RulesError(format!("no group named {name:?}")))
+        .ok_or_else(|| {
+            RulesError::at(
+                path,
+                RulesErrorKind::UnknownGroup,
+                format!("no group named {name:?}"),
+            )
+        })
 }
 
-fn resolve_group_mask(rules: &Rules, names: &[String]) -> Result<u64, RulesError> {
+fn resolve_group_mask(rules: &Rules, names: &[String], base_path: &str) -> Result<u64, RulesError> {
     let mut m = 0u64;
-    for n in names {
-        m |= 1 << find_group(rules, n)?;
+    for (i, n) in names.iter().enumerate() {
+        m |= 1 << find_group(rules, n, &format!("{base_path}/{i}"))?;
     }
     Ok(m)
 }
 
 fn compile_pile_rules(
     rules: &Rules,
+    gi: usize,
     g: &GroupRules,
     pile_index: u16,
     pack: &CompiledPack,
@@ -221,7 +328,9 @@ fn compile_pile_rules(
 ) -> Result<PileRules, RulesError> {
     // Later overrides win over earlier ones; any override wins over the group.
     let mut build = g.build.clone();
+    let mut build_path = format!("/groups/{gi}/build");
     let mut empty = g.empty.clone();
+    let mut empty_path = format!("/groups/{gi}/empty");
     let mut moves = g.moves;
     let mut max_cards = g.max_cards;
     let mut min_cards = g.min_cards;
@@ -231,9 +340,18 @@ fn compile_pile_rules(
     let mut suit = g.suit;
     let mut empty_suit = g.empty_suit;
     let mut color = g.color;
-    for o in g.piles.iter().filter(|o| o.piles.contains(&pile_index)) {
-        build = o.build.clone().or(build);
-        empty = o.empty.clone().or(empty);
+    for (oi, o) in g.piles.iter().enumerate() {
+        if !o.piles.contains(&pile_index) {
+            continue;
+        }
+        if o.build.is_some() {
+            build = o.build.clone();
+            build_path = format!("/groups/{gi}/piles/{oi}/build");
+        }
+        if o.empty.is_some() {
+            empty = o.empty.clone();
+            empty_path = format!("/groups/{gi}/piles/{oi}/empty");
+        }
         moves = o.moves.or(moves);
         max_cards = o.max_cards.or(max_cards);
         min_cards = o.min_cards.or(min_cards);
@@ -252,20 +370,34 @@ fn compile_pile_rules(
         },
         _ => Build::default(),
     });
-    if build.step == 0
-        || build.step >= pack.nranks.max(2)
-        || build
-            .suit_steps
-            .iter()
-            .any(|&(_, k)| k == 0 || k >= pack.nranks.max(2))
+    if build.step == 0 || build.step >= pack.nranks.max(2) {
+        return err_at(
+            format!("{build_path}/step"),
+            RulesErrorKind::InvalidValue,
+            format!("{:?}: build step out of range", g.name),
+        );
+    }
+    if let Some((si, _)) = build
+        .suit_steps
+        .iter()
+        .enumerate()
+        .find(|&(_, &(_, k))| k == 0 || k >= pack.nranks.max(2))
     {
-        return err(format!("{:?}: build step out of range", g.name));
+        return err_at(
+            format!("{build_path}/suit_steps/{si}"),
+            RulesErrorKind::InvalidValue,
+            format!("{:?}: build step out of range", g.name),
+        );
     }
     if build.by == BuildBy::SuitChain && (build.dir != Dir::Up || build.suit_cycle.len() < 2) {
-        return err(format!(
-            "{:?}: suit_chain needs dir up and a suit_cycle of at least two suits",
-            g.name
-        ));
+        return err_at(
+            &build_path,
+            RulesErrorKind::IncompatibleRules,
+            format!(
+                "{:?}: suit_chain needs dir up and a suit_cycle of at least two suits",
+                g.name
+            ),
+        );
     }
     let empty = empty.unwrap_or(match g.kind {
         PileKind::Foundation => EmptyRule::Rank(if build.dir == Dir::Down {
@@ -277,17 +409,26 @@ fn compile_pile_rules(
         _ => EmptyRule::None,
     });
     match &empty {
-        EmptyRule::Rank(r) => validate_rank(&g.name, *r)?,
-        EmptyRule::Ranks(rs) | EmptyRule::ExceptRanks(rs) => {
-            for &r in rs {
-                validate_rank(&g.name, r)?;
+        EmptyRule::Rank(r) => validate_rank(&format!("{empty_path}/rank"), &g.name, *r)?,
+        EmptyRule::Ranks(rs) => {
+            for (ri, &r) in rs.iter().enumerate() {
+                validate_rank(&format!("{empty_path}/ranks/{ri}"), &g.name, r)?;
+            }
+        }
+        EmptyRule::ExceptRanks(rs) => {
+            for (ri, &r) in rs.iter().enumerate() {
+                validate_rank(&format!("{empty_path}/except_ranks/{ri}"), &g.name, r)?;
             }
         }
         EmptyRule::AfterLeft { first } => {
-            validate_rank(&g.name, *first)?;
+            validate_rank(&format!("{empty_path}/after_left/first"), &g.name, *first)?;
         }
         EmptyRule::AfterNeighbor { first } if *first != 0 => {
-            validate_rank(&g.name, *first)?;
+            validate_rank(
+                &format!("{empty_path}/after_neighbor/first"),
+                &g.name,
+                *first,
+            )?;
         }
         _ => {}
     }
@@ -325,12 +466,16 @@ fn compile_pile_rules(
     }
     let after_pile = match &empty {
         EmptyRule::AfterPile { group, offset } => {
-            let ref_gi = find_group(rules, group)?;
+            let ref_gi = find_group(rules, group, &format!("{empty_path}/after_pile/group"))?;
             if rules.groups[ref_gi as usize].count != g.count {
-                return err(format!(
-                    "{:?}: after_pile group {:?} must have the same pile count",
-                    g.name, group
-                ));
+                return err_at(
+                    format!("{empty_path}/after_pile/group"),
+                    RulesErrorKind::IncompatibleRules,
+                    format!(
+                        "{:?}: after_pile group {:?} must have the same pile count",
+                        g.name, group
+                    ),
+                );
             }
             Some((ref_gi, *offset))
         }
@@ -342,12 +487,20 @@ fn compile_pile_rules(
             pile,
             offset,
         } => {
-            let ref_gi = find_group(rules, group)?;
+            let ref_gi = find_group(
+                rules,
+                group,
+                &format!("{empty_path}/after_pile_bottom/group"),
+            )?;
             if *pile >= rules.groups[ref_gi as usize].count {
-                return err(format!(
-                    "{:?}: after_pile_bottom names pile {pile} in {group:?}, which doesn't exist",
-                    g.name
-                ));
+                return err_at(
+                    format!("{empty_path}/after_pile_bottom/pile"),
+                    RulesErrorKind::InvalidValue,
+                    format!(
+                        "{:?}: after_pile_bottom names pile {pile} in {group:?}, which doesn't exist",
+                        g.name
+                    ),
+                );
             }
             Some((ref_gi, *pile, *offset))
         }
@@ -448,7 +601,11 @@ struct CompiledGroups {
 
 fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, RulesError> {
     if rules.groups.len() > 64 {
-        return err("at most 64 groups");
+        return err_at(
+            "/groups",
+            RulesErrorKind::CapacityExceeded,
+            "at most 64 groups",
+        );
     }
     let stock_redeals_non_waste = rules.stock.as_ref().is_some_and(|sr| {
         (sr.redeals > 0 || sr.unlimited_redeals)
@@ -543,41 +700,66 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
     let mut start = 0u16;
     for (gi, g) in rules.groups.iter().enumerate() {
         if rules.groups[..gi].iter().any(|h| h.name == g.name) {
-            return err(format!("two groups named {:?}", g.name));
+            return err_at(
+                format!("/groups/{gi}/name"),
+                RulesErrorKind::DuplicateGroup,
+                format!("two groups named {:?}", g.name),
+            );
         }
         if g.count == 0 {
-            return err(format!("group {:?} has no piles", g.name));
+            return err_at(
+                format!("/groups/{gi}/count"),
+                RulesErrorKind::InvalidCount,
+                format!("group {:?} has no piles", g.name),
+            );
         }
         let next_start = start
             .checked_add(g.count)
             .filter(|&n| n <= MAX_PILES)
-            .ok_or_else(|| RulesError(format!("too many piles (at most {MAX_PILES})")))?;
+            .ok_or_else(|| {
+                RulesError::at(
+                    format!("/groups/{gi}/count"),
+                    RulesErrorKind::CapacityExceeded,
+                    format!("too many piles (at most {MAX_PILES})"),
+                )
+            })?;
         if matches!(g.kind, PileKind::Stock | PileKind::Waste) && g.count != 1 {
-            return err(format!(
-                "{:?}: stock and waste groups have exactly one pile",
-                g.name
-            ));
+            return err_at(
+                format!("/groups/{gi}/count"),
+                RulesErrorKind::InvalidCount,
+                format!("{:?}: stock and waste groups have exactly one pile", g.name),
+            );
         }
         if !g.move_runs_by.is_empty() && (g.moves != Some(MoveUnit::Run) || rules.pack.jokers > 0) {
-            return err(format!(
-                "{:?}: move_runs_by needs moves: run and a pack without jokers",
-                g.name
-            ));
+            return err_at(
+                format!("/groups/{gi}/move_runs_by"),
+                RulesErrorKind::IncompatibleRules,
+                format!(
+                    "{:?}: move_runs_by needs moves: run and a pack without jokers",
+                    g.name
+                ),
+            );
         }
         if g.complete_runs && g.kind != PileKind::Foundation {
-            return err(format!("{:?}: complete_runs is for foundations", g.name));
+            return err_at(
+                format!("/groups/{gi}/complete_runs"),
+                RulesErrorKind::IncompatibleRules,
+                format!("{:?}: complete_runs is for foundations", g.name),
+            );
         }
-        for o in &g.piles {
-            if let Some(&i) = o.piles.iter().find(|&&i| i >= g.count) {
-                return err(format!(
-                    "{:?}: override names pile {i}, which doesn't exist",
-                    g.name
-                ));
+        for (oi, o) in g.piles.iter().enumerate() {
+            if let Some((pi, &i)) = o.piles.iter().enumerate().find(|&(_, &i)| i >= g.count) {
+                return err_at(
+                    format!("/groups/{gi}/piles/{oi}/piles/{pi}"),
+                    RulesErrorKind::InvalidValue,
+                    format!("{:?}: override names pile {i}, which doesn't exist", g.name),
+                );
             }
         }
         for i in 0..g.count {
             pile_rules.push(compile_pile_rules(
                 rules,
+                gi,
                 g,
                 i,
                 pack,
@@ -587,51 +769,74 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         }
         let accepts_from = match &g.accepts_from {
             None => u64::MAX,
-            Some(names) => resolve_group_mask(rules, names)?,
+            Some(names) => resolve_group_mask(rules, names, &format!("/groups/{gi}/accepts_from"))?,
         };
         let empty_accepts_from = match &g.empty_accepts_from {
             None => accepts_from,
-            Some(names) => resolve_group_mask(rules, names)?,
+            Some(names) => {
+                resolve_group_mask(rules, names, &format!("/groups/{gi}/empty_accepts_from"))?
+            }
         };
         let unrestricted_from = match &g.unrestricted_from {
             None => 0u64,
-            Some(names) => resolve_group_mask(rules, names)?,
+            Some(names) => {
+                resolve_group_mask(rules, names, &format!("/groups/{gi}/unrestricted_from"))?
+            }
         };
         let refill_count = g.refill_count.unwrap_or(1);
         if refill_count == 0 {
-            return err(format!("{:?}: refill_count must be at least 1", g.name));
+            return err_at(
+                format!("/groups/{gi}/refill_count"),
+                RulesErrorKind::InvalidCount,
+                format!("{:?}: refill_count must be at least 1", g.name),
+            );
         }
         let refill_from = g
             .refill_from
             .iter()
-            .map(|n| find_group(rules, n))
+            .enumerate()
+            .map(|(ri, n)| find_group(rules, n, &format!("/groups/{gi}/refill_from/{ri}")))
             .collect::<Result<Vec<_>, _>>()?;
         let final_from_same_index = match &g.final_from_same_index {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/final_from_same_index");
+                let ref_gi = find_group(rules, name, &path)?;
                 if rules.groups[ref_gi as usize].count != g.count {
-                    return err(format!(
-                        "{:?}: final_from_same_index group {:?} must have the same pile count",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: final_from_same_index group {:?} must have the same pile count",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
         };
         let moves_when_any_empty = match &g.moves_when_any_empty {
             None => None,
-            Some(name) => Some(find_group(rules, name)?),
+            Some(name) => Some(find_group(
+                rules,
+                name,
+                &format!("/groups/{gi}/moves_when_any_empty"),
+            )?),
         };
         let moves_when_same_index_empty = match &g.moves_when_same_index_empty {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/moves_when_same_index_empty");
+                let ref_gi = find_group(rules, name, &path)?;
                 if rules.groups[ref_gi as usize].count != g.count {
-                    return err(format!(
-                        "{:?}: moves_when_same_index_empty group {:?} must have the same pile count",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: moves_when_same_index_empty group {:?} must have the same pile count",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
@@ -639,13 +844,18 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         let moves_when_slice_empty = match &g.moves_when_slice_empty {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/moves_when_slice_empty");
+                let ref_gi = find_group(rules, name, &path)?;
                 let rc = rules.groups[ref_gi as usize].count;
                 if g.count == 0 || rc == 0 || rc % g.count != 0 {
-                    return err(format!(
-                        "{:?}: moves_when_slice_empty group {:?} pile count must be a nonzero multiple",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: moves_when_slice_empty group {:?} pile count must be a nonzero multiple",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
@@ -653,12 +863,17 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         let requires_same_index_non_empty = match &g.requires_same_index_non_empty {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/requires_same_index_non_empty");
+                let ref_gi = find_group(rules, name, &path)?;
                 if rules.groups[ref_gi as usize].count != g.count {
-                    return err(format!(
-                        "{:?}: requires_same_index_non_empty group {:?} must have the same pile count",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: requires_same_index_non_empty group {:?} must have the same pile count",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
@@ -666,37 +881,59 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         let accept_when_same_index_empty = match &g.accept_when_same_index_empty {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/accept_when_same_index_empty");
+                let ref_gi = find_group(rules, name, &path)?;
                 if rules.groups[ref_gi as usize].count != g.count {
-                    return err(format!(
-                        "{:?}: accept_when_same_index_empty group {:?} must have the same pile count",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: accept_when_same_index_empty group {:?} must have the same pile count",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
         };
         let flip_when_any_empty = match &g.flip_when_any_empty {
             None => None,
-            Some(name) => Some(find_group(rules, name)?),
+            Some(name) => Some(find_group(
+                rules,
+                name,
+                &format!("/groups/{gi}/flip_when_any_empty"),
+            )?),
         };
         let empty_requires_same_index_non_empty = match &g.empty_requires_same_index_non_empty {
             None => None,
-            Some(name) => Some(find_group(rules, name)?),
+            Some(name) => Some(find_group(
+                rules,
+                name,
+                &format!("/groups/{gi}/empty_requires_same_index_non_empty"),
+            )?),
         };
         let empty_match_suit_of = match &g.empty_match_suit_of {
             None => None,
-            Some(name) => Some(find_group(rules, name)?),
+            Some(name) => Some(find_group(
+                rules,
+                name,
+                &format!("/groups/{gi}/empty_match_suit_of"),
+            )?),
         };
         let flip_when_same_index_full = match &g.flip_when_same_index_full {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/flip_when_same_index_full");
+                let ref_gi = find_group(rules, name, &path)?;
                 if rules.groups[ref_gi as usize].count < g.count {
-                    return err(format!(
-                        "{:?}: flip_when_same_index_full group {:?} has fewer piles",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: flip_when_same_index_full group {:?} has fewer piles",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
@@ -704,12 +941,17 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         let flip_when_same_index_non_empty = match &g.flip_when_same_index_non_empty {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/flip_when_same_index_non_empty");
+                let ref_gi = find_group(rules, name, &path)?;
                 if rules.groups[ref_gi as usize].count < g.count {
-                    return err(format!(
-                        "{:?}: flip_when_same_index_non_empty group {:?} has fewer piles",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: flip_when_same_index_non_empty group {:?} has fewer piles",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
@@ -717,12 +959,17 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         let face_down_while_same_index_non_empty = match &g.face_down_while_same_index_non_empty {
             None => None,
             Some(name) => {
-                let ref_gi = find_group(rules, name)?;
+                let path = format!("/groups/{gi}/face_down_while_same_index_non_empty");
+                let ref_gi = find_group(rules, name, &path)?;
                 if rules.groups[ref_gi as usize].count < g.count {
-                    return err(format!(
-                        "{:?}: face_down_while_same_index_non_empty group {:?} has fewer piles",
-                        g.name, name
-                    ));
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: face_down_while_same_index_non_empty group {:?} has fewer piles",
+                            g.name, name
+                        ),
+                    );
                 }
                 Some(ref_gi)
             }
@@ -744,40 +991,65 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             _ => None,
         };
         if g.fission_shift && columns.is_none() {
-            return err(format!("{:?}: fission_shift needs a grid layout", g.name));
+            return err_at(
+                format!("/groups/{gi}/fission_shift"),
+                RulesErrorKind::IncompatibleRules,
+                format!("{:?}: fission_shift needs a grid layout", g.name),
+            );
         }
         if let Some(sep) = g.even_segments {
-            validate_rank(&g.name, sep)?;
+            validate_rank(&format!("/groups/{gi}/even_segments"), &g.name, sep)?;
             if columns.is_none() {
-                return err(format!("{:?}: even_segments needs a grid layout", g.name));
+                return err_at(
+                    format!("/groups/{gi}/even_segments"),
+                    RulesErrorKind::IncompatibleRules,
+                    format!("{:?}: even_segments needs a grid layout", g.name),
+                );
             }
         }
         if g.push_off_bypasses_accept && g.push_off_to.is_empty() {
-            return err(format!(
-                "{:?}: push_off_bypasses_accept needs push_off_to",
-                g.name
-            ));
+            return err_at(
+                format!("/groups/{gi}/push_off_bypasses_accept"),
+                RulesErrorKind::IncompatibleRules,
+                format!("{:?}: push_off_bypasses_accept needs push_off_to", g.name),
+            );
         }
         let push_off_to = g
             .push_off_to
             .iter()
-            .map(|n| find_group(rules, n))
+            .enumerate()
+            .map(|(pi, n)| find_group(rules, n, &format!("/groups/{gi}/push_off_to/{pi}")))
             .collect::<Result<Vec<_>, _>>()?;
         let requires_same_index_groups_non_empty = g
             .requires_same_index_groups_non_empty
             .iter()
-            .map(|n| find_group(rules, n))
+            .enumerate()
+            .map(|(ri, n)| {
+                find_group(
+                    rules,
+                    n,
+                    &format!("/groups/{gi}/requires_same_index_groups_non_empty/{ri}"),
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let from_pile_sets = match &g.from_pile_sets {
             None => None,
             Some(fps) => {
-                let fg = find_group(rules, &fps.group)?;
-                for dsts in &fps.to {
-                    if let Some(&d) = dsts.iter().find(|&&d| d >= g.count) {
-                        return err(format!(
-                            "{:?}: from_pile_sets names pile {d}, which doesn't exist",
-                            g.name
-                        ));
+                let fg = find_group(
+                    rules,
+                    &fps.group,
+                    &format!("/groups/{gi}/from_pile_sets/group"),
+                )?;
+                for (si, dsts) in fps.to.iter().enumerate() {
+                    if let Some((di, &d)) = dsts.iter().enumerate().find(|&(_, &d)| d >= g.count) {
+                        return err_at(
+                            format!("/groups/{gi}/from_pile_sets/to/{si}/{di}"),
+                            RulesErrorKind::InvalidValue,
+                            format!(
+                                "{:?}: from_pile_sets names pile {d}, which doesn't exist",
+                                g.name
+                            ),
+                        );
                     }
                 }
                 Some((fg, fps.to.clone()))
@@ -786,11 +1058,21 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         let refill_group_on_leave = match &g.refill_group_on_leave {
             None => None,
             Some(lr) => Some(CompiledLeaveRefill {
-                group: find_group(rules, &lr.group)?,
+                group: find_group(
+                    rules,
+                    &lr.group,
+                    &format!("/groups/{gi}/refill_group_on_leave/group"),
+                )?,
                 reshuffle_from: lr
                     .reshuffle_from
                     .as_ref()
-                    .map(|n| find_group(rules, n))
+                    .map(|n| {
+                        find_group(
+                            rules,
+                            n,
+                            &format!("/groups/{gi}/refill_group_on_leave/reshuffle_from"),
+                        )
+                    })
                     .transpose()?,
             }),
         };
@@ -798,19 +1080,24 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             None => None,
             Some(t) => {
                 if g.build.as_ref().is_none_or(|b| b.by == BuildBy::None) {
-                    return err(format!(
-                        "{:?}: tiered_set needs a build rule other than none",
-                        g.name
-                    ));
+                    return err_at(
+                        format!("/groups/{gi}/tiered_set"),
+                        RulesErrorKind::IncompatibleRules,
+                        format!(
+                            "{:?}: tiered_set needs a build rule other than none",
+                            g.name
+                        ),
+                    );
                 }
                 if t.joker_value == 0 || t.joker_value > 13 {
-                    return err(format!(
-                        "{:?}: tiered_set joker_value must be 1..=13",
-                        g.name
-                    ));
+                    return err_at(
+                        format!("/groups/{gi}/tiered_set/joker_value"),
+                        RulesErrorKind::InvalidValue,
+                        format!("{:?}: tiered_set joker_value must be 1..=13", g.name),
+                    );
                 }
                 Some(CompiledTieredSet {
-                    to: find_group(rules, &t.to)?,
+                    to: find_group(rules, &t.to, &format!("/groups/{gi}/tiered_set/to"))?,
                     bonus: t.bonus,
                     joker_value: t.joker_value,
                 })
@@ -820,26 +1107,39 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             None => None,
             Some(se) => {
                 if se.stride == 0 {
-                    return err(format!(
-                        "{:?}: staged_empty stride must be at least 1",
-                        g.name
-                    ));
+                    return err_at(
+                        format!("/groups/{gi}/staged_empty/stride"),
+                        RulesErrorKind::InvalidCount,
+                        format!("{:?}: staged_empty stride must be at least 1", g.name),
+                    );
                 }
-                let src = find_group(rules, &se.source)?;
+                let src = find_group(
+                    rules,
+                    &se.source,
+                    &format!("/groups/{gi}/staged_empty/source"),
+                )?;
                 Some((se.stride, src))
             }
         };
         let staging = match &g.staging {
             None => None,
             Some(st) => {
-                validate_rank("staging court_from", st.court_from)?;
+                validate_rank(
+                    &format!("/groups/{gi}/staging/court_from"),
+                    "staging court_from",
+                    st.court_from,
+                )?;
                 if rules.pack.jokers > 0 {
-                    return err(format!("{:?}: staging doesn't support jokers", g.name));
+                    return err_at(
+                        format!("/groups/{gi}/staging"),
+                        RulesErrorKind::IncompatibleRules,
+                        format!("{:?}: staging doesn't support jokers", g.name),
+                    );
                 }
                 let mut court_set = st.court_set.clone();
                 court_set.sort_unstable();
                 Some(CompiledStaging {
-                    to: find_group(rules, &st.to)?,
+                    to: find_group(rules, &st.to, &format!("/groups/{gi}/staging/to"))?,
                     court_from: st.court_from,
                     pip_sum: st.pip_sum,
                     pip_courts: st.pip_courts,
@@ -852,16 +1152,32 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             }
         };
         let mut pair_flush = Vec::with_capacity(g.pair_flush.len());
-        for pf in &g.pair_flush {
-            let to = find_group(rules, &pf.to)?;
+        for (pfi, pf) in g.pair_flush.iter().enumerate() {
+            let to_path = format!("/groups/{gi}/pair_flush/{pfi}/to");
+            let to = find_group(rules, &pf.to, &to_path)?;
             if rules.groups[to as usize].count as usize != rules.pack.suits.len() {
-                return err(format!(
-                    "{:?}: pair_flush group {:?} needs one pile per suit",
-                    g.name, pf.to
-                ));
+                return err_at(
+                    to_path,
+                    RulesErrorKind::InvalidCount,
+                    format!(
+                        "{:?}: pair_flush group {:?} needs one pile per suit",
+                        g.name, pf.to
+                    ),
+                );
             }
-            for &r in pf.bottom_ranks.iter().chain(pf.first.iter()) {
-                validate_rank("pair_flush", r)?;
+            for (ri, &r) in pf.bottom_ranks.iter().enumerate() {
+                validate_rank(
+                    &format!("/groups/{gi}/pair_flush/{pfi}/bottom_ranks/{ri}"),
+                    "pair_flush",
+                    r,
+                )?;
+            }
+            if let Some(r) = pf.first {
+                validate_rank(
+                    &format!("/groups/{gi}/pair_flush/{pfi}/first"),
+                    "pair_flush",
+                    r,
+                )?;
             }
             let mut suit_pos = [u8::MAX; 4];
             for (i, &su) in rules.pack.suits.iter().enumerate() {
@@ -877,38 +1193,77 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         let accept_when_piles_full = match &g.accept_when_piles_full {
             None => None,
             Some(pf) => {
-                let fg = find_group(rules, &pf.group)?;
+                let fg = find_group(
+                    rules,
+                    &pf.group,
+                    &format!("/groups/{gi}/accept_when_piles_full/group"),
+                )?;
                 let fc = rules.groups[fg as usize].count;
-                if let Some(&d) = pf.piles.iter().find(|&&d| d >= fc) {
-                    return err(format!(
-                        "{:?}: accept_when_piles_full names pile {d}, which doesn't exist",
-                        g.name
-                    ));
+                if let Some((pi, &d)) = pf.piles.iter().enumerate().find(|&(_, &d)| d >= fc) {
+                    return err_at(
+                        format!("/groups/{gi}/accept_when_piles_full/piles/{pi}"),
+                        RulesErrorKind::InvalidValue,
+                        format!(
+                            "{:?}: accept_when_piles_full names pile {d}, which doesn't exist",
+                            g.name
+                        ),
+                    );
                 }
                 Some((fg, pf.piles.clone()))
             }
         };
         if let Some(sl) = &g.sum_limit {
-            if sl.values.len() != 13 || sl.lift_ranks.iter().any(|r| !(1..=13).contains(r)) {
-                return err(format!(
-                    "{:?}: sum_limit needs 13 values and lift ranks 1..=13",
-                    g.name
-                ));
+            if sl.values.len() != 13 {
+                return err_at(
+                    format!("/groups/{gi}/sum_limit/values"),
+                    RulesErrorKind::InvalidCount,
+                    format!(
+                        "{:?}: sum_limit needs 13 values and lift ranks 1..=13",
+                        g.name
+                    ),
+                );
+            }
+            if let Some((ri, _)) = sl
+                .lift_ranks
+                .iter()
+                .enumerate()
+                .find(|&(_, r)| !(1..=13).contains(r))
+            {
+                return err_at(
+                    format!("/groups/{gi}/sum_limit/lift_ranks/{ri}"),
+                    RulesErrorKind::InvalidValue,
+                    format!(
+                        "{:?}: sum_limit needs 13 values and lift ranks 1..=13",
+                        g.name
+                    ),
+                );
             }
         }
         if g.joker_bomb && rules.stock.is_none() {
-            return err(format!("{:?}: joker_bomb needs a stock", g.name));
+            return err_at(
+                format!("/groups/{gi}/joker_bomb"),
+                RulesErrorKind::IncompatibleRules,
+                format!("{:?}: joker_bomb needs a stock", g.name),
+            );
         }
         let flush_at_len = match &g.flush_at_len {
             None => None,
             Some(f) => {
                 if f.len == 0 {
-                    return err(format!("{:?}: flush_at_len len must be at least 1", g.name));
+                    return err_at(
+                        format!("/groups/{gi}/flush_at_len/len"),
+                        RulesErrorKind::InvalidCount,
+                        format!("{:?}: flush_at_len len must be at least 1", g.name),
+                    );
                 }
-                let to = find_group(rules, &f.to)?;
+                let to = find_group(rules, &f.to, &format!("/groups/{gi}/flush_at_len/to"))?;
                 let pull_from = match &f.pull_from {
                     None => None,
-                    Some(n) => Some(find_group(rules, n)?),
+                    Some(n) => Some(find_group(
+                        rules,
+                        n,
+                        &format!("/groups/{gi}/flush_at_len/pull_from"),
+                    )?),
                 };
                 Some(CompiledFlushAtLen {
                     len: f.len,
@@ -921,23 +1276,27 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             None => None,
             Some(ss) => {
                 if g.count != 1 {
-                    return err(format!(
-                        "{:?}: secondary_stock requires a single-pile group",
-                        g.name
-                    ));
+                    return err_at(
+                        format!("/groups/{gi}/secondary_stock"),
+                        RulesErrorKind::InvalidCount,
+                        format!("{:?}: secondary_stock requires a single-pile group", g.name),
+                    );
                 }
-                let to_gi = find_group(rules, &ss.to)?;
+                let to_path = format!("/groups/{gi}/secondary_stock/to");
+                let to_gi = find_group(rules, &ss.to, &to_path)?;
                 if to_gi as usize == gi {
-                    return err(format!(
-                        "{:?}: secondary_stock can't deal to itself",
-                        g.name
-                    ));
+                    return err_at(
+                        to_path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!("{:?}: secondary_stock can't deal to itself", g.name),
+                    );
                 }
                 if matches!(rules.groups[to_gi as usize].kind, PileKind::Stock) {
-                    return err(format!(
-                        "{:?}: secondary_stock can't deal to the stock",
-                        g.name
-                    ));
+                    return err_at(
+                        to_path,
+                        RulesErrorKind::IncompatibleRules,
+                        format!("{:?}: secondary_stock can't deal to the stock", g.name),
+                    );
                 }
                 Some(CompiledSecondaryStock {
                     to: to_gi,
@@ -948,7 +1307,14 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
         };
         let moves_when_group_cards_at_least = match &g.moves_when_group_cards_at_least {
             None => None,
-            Some((name, n)) => Some((find_group(rules, name)?, *n)),
+            Some((name, n)) => Some((
+                find_group(
+                    rules,
+                    name,
+                    &format!("/groups/{gi}/moves_when_group_cards_at_least/0"),
+                )?,
+                *n,
+            )),
         };
         let mut grp = Group {
             name: g.name.clone(),
@@ -970,7 +1336,11 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             reach_grid: g.reach_grid,
             empty_needs_group_empty: match &g.empty_needs_group_empty {
                 None => None,
-                Some(n) => Some(find_group(rules, n)?),
+                Some(n) => Some(find_group(
+                    rules,
+                    n,
+                    &format!("/groups/{gi}/empty_needs_group_empty"),
+                )?),
             },
             accept_whole_from_group: g.accept_whole_from_group,
             run_must_fit_build: g.run_must_fit_build,
@@ -980,11 +1350,19 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             from_pile_map: match &g.from_pile_map {
                 None => None,
                 Some(m) => {
-                    for &r in &m.except_ranks {
-                        validate_rank(&g.name, r)?;
+                    for (ri, &r) in m.except_ranks.iter().enumerate() {
+                        validate_rank(
+                            &format!("/groups/{gi}/from_pile_map/except_ranks/{ri}"),
+                            &g.name,
+                            r,
+                        )?;
                     }
                     Some(CompiledFromPileMap {
-                        group: find_group(rules, &m.group)?,
+                        group: find_group(
+                            rules,
+                            &m.group,
+                            &format!("/groups/{gi}/from_pile_map/group"),
+                        )?,
                         to: m.to.clone(),
                         only_when_stock_non_empty: m.only_when_stock_non_empty,
                         only_non_empty_dest: m.only_non_empty_dest,
@@ -994,12 +1372,19 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             },
             clear_tops: match &g.clear_tops {
                 None => None,
-                Some(c) => Some((find_group(rules, &c.to)?, c.sum)),
+                Some(c) => Some((
+                    find_group(rules, &c.to, &format!("/groups/{gi}/clear_tops/to"))?,
+                    c.sum,
+                )),
             },
             first_round_bans: {
                 let mut v = Vec::new();
-                for b in &g.first_round_bans {
-                    let fg = find_group(rules, &b.from_group)?;
+                for (bi, b) in g.first_round_bans.iter().enumerate() {
+                    let fg = find_group(
+                        rules,
+                        &b.from_group,
+                        &format!("/groups/{gi}/first_round_bans/{bi}/from_group"),
+                    )?;
                     for &t in &b.to {
                         for &f in &b.from {
                             v.push((t, fg, f));
@@ -1031,7 +1416,11 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             empty_open_after_bases: g.empty_open_after_bases,
             empty_open_when_full: match &g.empty_open_when_full {
                 None => None,
-                Some(name) => Some(find_group(rules, name)?),
+                Some(name) => Some(find_group(
+                    rules,
+                    name,
+                    &format!("/groups/{gi}/empty_open_when_full"),
+                )?),
             },
             empty_needs_first_full: g.empty_needs_first_full,
             flip_only_last: g.flip_only_last,
@@ -1060,7 +1449,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             clear_when_full: g
                 .clear_when_full
                 .as_ref()
-                .map(|n| find_group(rules, n))
+                .map(|n| find_group(rules, n, &format!("/groups/{gi}/clear_when_full")))
                 .transpose()?,
             clear_same_rank: g.clear_same_rank,
             run_len: g.run_len,
@@ -1071,7 +1460,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
             refill_when_empty: g
                 .refill_when_empty
                 .as_ref()
-                .map(|n| find_group(rules, n))
+                .map(|n| find_group(rules, n, &format!("/groups/{gi}/refill_when_empty")))
                 .transpose()?,
             no_build_single_while_stock: g.no_build_single_while_stock,
             refill_first_face_down: g.refill_first_face_down,
@@ -1132,6 +1521,7 @@ fn compile_groups(rules: &Rules, pack: &CompiledPack) -> Result<CompiledGroups, 
 
 fn add_hidden_scratch(
     name: &str,
+    path: &str,
     groups: &mut Vec<Group>,
     pile_group: &mut Vec<u16>,
     pile_rules: &mut Vec<PileRules>,
@@ -1165,7 +1555,13 @@ fn add_hidden_scratch(
     *start = start
         .checked_add(1)
         .filter(|&n| n <= MAX_PILES)
-        .ok_or_else(|| RulesError(format!("too many piles (at most {MAX_PILES})")))?;
+        .ok_or_else(|| {
+            RulesError::at(
+                path,
+                RulesErrorKind::CapacityExceeded,
+                format!("too many piles (at most {MAX_PILES})"),
+            )
+        })?;
     Ok(*start - 1)
 }
 
@@ -1180,9 +1576,13 @@ fn compile_redeal(
         return Ok(None);
     };
     if rules.stock.is_some() {
-        return err("a game can't have both stock rules and a tableau redeal");
+        return err_at(
+            "/redeal",
+            RulesErrorKind::IncompatibleRules,
+            "a game can't have both stock rules and a tableau redeal",
+        );
     }
-    let gi = find_group(rules, &rd.group)?;
+    let gi = find_group(rules, &rd.group, "/redeal/group")?;
     if groups[gi as usize].symmetric && groups[gi as usize].count > 1 {
         groups[gi as usize].symmetric_when_no_redeal = true;
     }
@@ -1195,36 +1595,49 @@ fn compile_redeal(
             | RedealHow::CompactColumns { .. }
     ) && groups[gi as usize].columns.is_none()
     {
-        return err("grid redeals need a grid layout");
+        return err_at(
+            "/redeal/how",
+            RulesErrorKind::IncompatibleRules,
+            "grid redeals need a grid layout",
+        );
     }
     let refill = match &rd.how {
         RedealHow::Compact {
             refill_from: Some(n),
-        }
-        | RedealHow::CompactColumns {
+        } => Some((n, "/redeal/how/compact/refill_from")),
+        RedealHow::CompactColumns {
             refill_from: Some(n),
+        } => Some((n, "/redeal/how/compact_columns/refill_from")),
+        RedealHow::FillEmpty { refill_from: n } => Some((n, "/redeal/how/fill_empty/refill_from")),
+        RedealHow::ShuffleFill { reserve: n, .. } => Some((n, "/redeal/how/shuffle_fill/reserve")),
+        _ => None,
+    }
+    .map(|(n, path)| {
+        let rf = find_group(rules, n, path)?;
+        if groups[rf as usize].count > 1 {
+            groups[rf as usize].symmetric = false;
+            groups[rf as usize].symmetric_when_no_stock = false;
+            groups[rf as usize].symmetric_when_no_redeal = false;
         }
-        | RedealHow::FillEmpty { refill_from: n }
-        | RedealHow::ShuffleFill { reserve: n, .. } => {
-            let rf = find_group(rules, n)?;
-            if groups[rf as usize].count > 1 {
-                groups[rf as usize].symmetric = false;
-                groups[rf as usize].symmetric_when_no_stock = false;
-                groups[rf as usize].symmetric_when_no_redeal = false;
-            }
-            Some(rf)
-        }
+        Ok(rf)
+    })
+    .transpose()?;
+    let zero_per_pile_path = match rd.how {
+        RedealHow::Regroup { per_pile: 0 } => Some("/redeal/how/regroup/per_pile"),
+        RedealHow::Shuffle { per_pile: 0 } => Some("/redeal/how/shuffle/per_pile"),
+        RedealHow::ShuffleFill { per_pile: 0, .. } => Some("/redeal/how/shuffle_fill/per_pile"),
+        RedealHow::ShuffleTopUp { per_pile: 0 } => Some("/redeal/how/shuffle_top_up/per_pile"),
         _ => None,
     };
-    if let RedealHow::Regroup { per_pile: 0 }
-    | RedealHow::Shuffle { per_pile: 0 }
-    | RedealHow::ShuffleFill { per_pile: 0, .. }
-    | RedealHow::ShuffleTopUp { per_pile: 0 } = rd.how
-    {
-        return err("redeal per_pile must be at least 1");
+    if let Some(path) = zero_per_pile_path {
+        return err_at(
+            path,
+            RulesErrorKind::InvalidCount,
+            "redeal per_pile must be at least 1",
+        );
     }
     // A redeal gathers cards on a hidden scratch pile.
-    let gather = add_hidden_scratch("__gather", groups, pile_group, pile_rules, start)?;
+    let gather = add_hidden_scratch("__gather", "/redeal", groups, pile_group, pile_rules, start)?;
     Ok(Some(Redeal {
         group: gi,
         times: if rd.unlimited { u32::MAX } else { rd.times },
@@ -1246,26 +1659,43 @@ fn compile_covers(
         match layout {
             Layout::Grid { columns } => {
                 if *columns == 0 || g.count % columns != 0 {
-                    return err(format!("{:?}: a grid's piles must fill whole rows", g.name));
+                    return err_at(
+                        format!("/groups/{gi}/layout"),
+                        RulesErrorKind::InvalidCount,
+                        format!("{:?}: a grid's piles must fill whole rows", g.name),
+                    );
                 }
                 continue;
             }
             Layout::GridVertical { columns } => {
                 if *columns == 0 || g.count % columns != 0 {
-                    return err(format!("{:?}: a grid's piles must fill whole rows", g.name));
+                    return err_at(
+                        format!("/groups/{gi}/layout"),
+                        RulesErrorKind::InvalidCount,
+                        format!("{:?}: a grid's piles must fill whole rows", g.name),
+                    );
                 }
                 has_covers = true;
                 continue;
             }
             Layout::GridBottomOpen { columns } if *columns == 0 || g.count % columns != 0 => {
-                return err(format!("{:?}: a grid's piles must fill whole rows", g.name));
+                return err_at(
+                    format!("/groups/{gi}/layout"),
+                    RulesErrorKind::InvalidCount,
+                    format!("{:?}: a grid's piles must fill whole rows", g.name),
+                );
             }
             _ => {}
         }
         has_covers = true;
         let base = groups[gi].start;
-        let local =
-            layout_covers(layout, g.count).map_err(|e| RulesError(format!("{:?}: {e}", g.name)))?;
+        let local = layout_covers(layout, g.count).map_err(|(subpath, kind, e)| {
+            RulesError::at(
+                format!("/groups/{gi}/layout{subpath}"),
+                kind,
+                format!("{:?}: {e}", g.name),
+            )
+        })?;
         for (i, cov) in local.into_iter().enumerate() {
             covered_by[base as usize + i] = cov.into_iter().map(|c| base + c).collect();
         }
@@ -1285,32 +1715,57 @@ fn compile_stock(
         .map(|(i, _)| i)
         .collect();
     if stock_groups.len() > 1 {
-        return err("at most one stock group");
+        return err_at(
+            format!("/groups/{}/kind", stock_groups[1]),
+            RulesErrorKind::IncompatibleRules,
+            "at most one stock group",
+        );
     }
     let stock_pile = stock_groups.first().map(|&sg| groups[sg].start);
     let stock = match (&rules.stock, stock_groups.first()) {
         (Some(sr), Some(&sg)) => {
-            let target = find_group(rules, &sr.to)?;
+            let target = find_group(rules, &sr.to, "/stock/to")?;
             let tk = groups[target as usize].kind;
             if matches!(tk, PileKind::Stock) {
-                return err("the stock can't deal to itself");
+                return err_at(
+                    "/stock/to",
+                    RulesErrorKind::IncompatibleRules,
+                    "the stock can't deal to itself",
+                );
             }
             if sr.count == 0 {
-                return err("stock count must be at least 1");
+                return err_at(
+                    "/stock/count",
+                    RulesErrorKind::InvalidCount,
+                    "stock count must be at least 1",
+                );
             }
             if let Some(r) = sr.open_next_on_rank {
-                validate_rank("stock open_next_on_rank", r)?;
+                validate_rank("/stock/open_next_on_rank", "stock open_next_on_rank", r)?;
             }
-            if sr.count_per_round.contains(&0) {
-                return err("stock count_per_round entries must be at least 1");
+            if let Some((ci, _)) = sr
+                .count_per_round
+                .iter()
+                .enumerate()
+                .find(|&(_, &c)| c == 0)
+            {
+                return err_at(
+                    format!("/stock/count_per_round/{ci}"),
+                    RulesErrorKind::InvalidCount,
+                    "stock count_per_round entries must be at least 1",
+                );
             }
             let final_to = match &sr.final_to {
                 None => None,
                 Some(name) => {
-                    let ft = find_group(rules, name)?;
+                    let ft = find_group(rules, name, "/stock/final_to")?;
                     let ftk = groups[ft as usize].kind;
                     if matches!(ftk, PileKind::Stock) {
-                        return err("stock final_to can't be the stock");
+                        return err_at(
+                            "/stock/final_to",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock final_to can't be the stock",
+                        );
                     }
                     if ftk != PileKind::Waste && ftk != PileKind::Foundation {
                         if groups[ft as usize].symmetric && groups[ft as usize].count > 1 {
@@ -1323,13 +1778,24 @@ fn compile_stock(
             };
             let targets = match &sr.piles {
                 None => groups[target as usize].piles().collect(),
-                Some(ix) => resolve_group_piles(&groups[target as usize], ix, "stock piles")?,
+                Some(ix) => resolve_group_piles(
+                    &groups[target as usize],
+                    ix,
+                    "stock piles",
+                    "/stock/piles",
+                )?,
             };
             let piles_per_round = sr
                 .piles_per_round
                 .iter()
-                .map(|ix| {
-                    resolve_group_piles(&groups[target as usize], ix, "stock piles_per_round")
+                .enumerate()
+                .map(|(ri, ix)| {
+                    resolve_group_piles(
+                        &groups[target as usize],
+                        ix,
+                        "stock piles_per_round",
+                        &format!("/stock/piles_per_round/{ri}"),
+                    )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let final_piles = match &sr.final_piles {
@@ -1338,48 +1804,67 @@ fn compile_stock(
                     &groups[target as usize],
                     ix,
                     "stock final_piles",
+                    "/stock/final_piles",
                 )?),
             };
             let final_split_to = match &sr.final_split_to {
                 None => None,
                 Some(name) => {
-                    let ft = find_group(rules, name)?;
+                    let ft = find_group(rules, name, "/stock/final_split_to")?;
                     if matches!(groups[ft as usize].kind, PileKind::Stock) {
-                        return err("stock final_split_to can't be the stock");
+                        return err_at(
+                            "/stock/final_split_to",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock final_split_to can't be the stock",
+                        );
                     }
                     Some(groups[ft as usize].start)
                 }
             };
             let require_no_empty_group = match &sr.require_no_empty_group {
                 None => None,
-                Some(name) => Some(find_group(rules, name)?),
+                Some(name) => Some(find_group(rules, name, "/stock/require_no_empty_group")?),
             };
             let require_group_empty = match &sr.require_group_empty {
                 None => None,
-                Some(name) => Some(find_group(rules, name)?),
+                Some(name) => Some(find_group(rules, name, "/stock/require_group_empty")?),
             };
             let auto_for_empty = match &sr.auto_for_empty {
                 None => None,
-                Some(name) => Some(find_group(rules, name)?),
+                Some(name) => Some(find_group(rules, name, "/stock/auto_for_empty")?),
             };
             if sr.skip_empty && (sr.require_no_empty || sr.first_empty) {
-                return err(
+                return err_at(
+                    "/stock/skip_empty",
+                    RulesErrorKind::IncompatibleRules,
                     "stock skip_empty can't be combined with require_no_empty or first_empty",
                 );
             }
             if sr.fill_grid_holes_then_row && groups[target as usize].columns.is_none() {
-                return err("stock fill_grid_holes_then_row needs a grid target group");
+                return err_at(
+                    "/stock/fill_grid_holes_then_row",
+                    RulesErrorKind::IncompatibleRules,
+                    "stock fill_grid_holes_then_row needs a grid target group",
+                );
             }
             if sr.fill_grid_holes_repeat && !sr.fill_grid_holes_then_row {
-                return err("stock fill_grid_holes_repeat needs fill_grid_holes_then_row");
+                return err_at(
+                    "/stock/fill_grid_holes_repeat",
+                    RulesErrorKind::IncompatibleRules,
+                    "stock fill_grid_holes_repeat needs fill_grid_holes_then_row",
+                );
             }
             if sr.redeal_redistribute_reverse && sr.unlimited_redeals {
-                return err("stock redeal_redistribute_reverse requires finite redeals");
+                return err_at(
+                    "/stock/redeal_redistribute_reverse",
+                    RulesErrorKind::IncompatibleRules,
+                    "stock redeal_redistribute_reverse requires finite redeals",
+                );
             }
             let skip_when_same_index_full = match &sr.skip_when_same_index_full {
                 None => None,
                 Some(name) => {
-                    let ogi = find_group(rules, name)?;
+                    let ogi = find_group(rules, name, "/stock/skip_when_same_index_full")?;
                     let tg_start = groups[target as usize].start;
                     let og_count = groups[ogi as usize].count;
                     if let Some(&p) = targets
@@ -1387,10 +1872,14 @@ fn compile_stock(
                         .chain(piles_per_round.iter().flatten())
                         .find(|&&p| (p - tg_start) >= og_count)
                     {
-                        return err(format!(
-                            "stock skip_when_same_index_full group {name:?} has no pile {}",
-                            p - tg_start
-                        ));
+                        return err_at(
+                            "/stock/skip_when_same_index_full",
+                            RulesErrorKind::InvalidValue,
+                            format!(
+                                "stock skip_when_same_index_full group {name:?} has no pile {}",
+                                p - tg_start
+                            ),
+                        );
                     }
                     Some(ogi)
                 }
@@ -1398,7 +1887,7 @@ fn compile_stock(
             let drop_to_before_deal = match &sr.drop_to_before_deal {
                 None => None,
                 Some(name) => {
-                    let ogi = find_group(rules, name)?;
+                    let ogi = find_group(rules, name, "/stock/drop_to_before_deal")?;
                     let tg_start = groups[target as usize].start;
                     let og_count = groups[ogi as usize].count;
                     if let Some(&p) = targets
@@ -1406,22 +1895,35 @@ fn compile_stock(
                         .chain(piles_per_round.iter().flatten())
                         .find(|&&p| (p - tg_start) >= og_count)
                     {
-                        return err(format!(
-                            "stock drop_to_before_deal group {name:?} has no pile {}",
-                            p - tg_start
-                        ));
+                        return err_at(
+                            "/stock/drop_to_before_deal",
+                            RulesErrorKind::InvalidValue,
+                            format!(
+                                "stock drop_to_before_deal group {name:?} has no pile {}",
+                                p - tg_start
+                            ),
+                        );
                     }
                     Some(ogi)
                 }
             };
             let mut redeal_from_groups = Vec::with_capacity(sr.redeal_from_groups.len());
-            for name in &sr.redeal_from_groups {
-                let gi = find_group(rules, name)?;
+            for (ri, name) in sr.redeal_from_groups.iter().enumerate() {
+                let path = format!("/stock/redeal_from_groups/{ri}");
+                let gi = find_group(rules, name, &path)?;
                 if groups[gi as usize].kind == PileKind::Stock {
-                    return err("stock redeal_from_groups can't include the stock");
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        "stock redeal_from_groups can't include the stock",
+                    );
                 }
                 if groups[gi as usize].kind == PileKind::Foundation {
-                    return err("stock redeal_from_groups can't include a foundation");
+                    return err_at(
+                        path,
+                        RulesErrorKind::IncompatibleRules,
+                        "stock redeal_from_groups can't include a foundation",
+                    );
                 }
                 groups[gi as usize].symmetric = false;
                 groups[gi as usize].symmetric_when_no_stock = false;
@@ -1431,7 +1933,9 @@ fn compile_stock(
             if sr.redeal_waste_onto_group
                 && (redeal_from_groups.is_empty() || tk != PileKind::Waste)
             {
-                return err(
+                return err_at(
+                    "/stock/redeal_waste_onto_group",
+                    RulesErrorKind::IncompatibleRules,
                     "stock redeal_waste_onto_group needs a waste target and redeal_from_groups",
                 );
             }
@@ -1439,11 +1943,19 @@ fn compile_stock(
                 None => None,
                 Some(name) => {
                     if tk != PileKind::Waste {
-                        return err("stock redeal_bottom_count_from needs a waste target");
+                        return err_at(
+                            "/stock/redeal_bottom_count_from",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock redeal_bottom_count_from needs a waste target",
+                        );
                     }
-                    let gi = find_group(rules, name)?;
+                    let gi = find_group(rules, name, "/stock/redeal_bottom_count_from")?;
                     if matches!(groups[gi as usize].kind, PileKind::Stock | PileKind::Waste) {
-                        return err("stock redeal_bottom_count_from can't be a stock or waste");
+                        return err_at(
+                            "/stock/redeal_bottom_count_from",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock redeal_bottom_count_from can't be a stock or waste",
+                        );
                     }
                     Some(gi)
                 }
@@ -1451,13 +1963,21 @@ fn compile_stock(
             let bookend = match &sr.bookend {
                 None => None,
                 Some(name) => {
-                    let gi = find_group(rules, name)?;
+                    let gi = find_group(rules, name, "/stock/bookend")?;
                     let bg = &groups[gi as usize];
                     if bg.kind == PileKind::Stock || bg.kind == PileKind::Foundation {
-                        return err("stock bookend can't be a stock or foundation group");
+                        return err_at(
+                            "/stock/bookend",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock bookend can't be a stock or foundation group",
+                        );
                     }
                     if matches!(tk, PileKind::Waste | PileKind::Foundation) {
-                        return err("stock bookend needs a multi-pile target");
+                        return err_at(
+                            "/stock/bookend",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock bookend needs a multi-pile target",
+                        );
                     }
                     groups[gi as usize].symmetric = false;
                     groups[gi as usize].symmetric_when_no_stock = false;
@@ -1468,9 +1988,13 @@ fn compile_stock(
             let top_up_group_to = match &sr.top_up_group_to {
                 None => None,
                 Some((name, n)) => {
-                    let gi = find_group(rules, name)?;
+                    let gi = find_group(rules, name, "/stock/top_up_group_to/0")?;
                     if groups[gi as usize].kind == PileKind::Stock {
-                        return err("stock top_up_group_to can't be the stock");
+                        return err_at(
+                            "/stock/top_up_group_to/0",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock top_up_group_to can't be the stock",
+                        );
                     }
                     groups[gi as usize].symmetric = false;
                     groups[gi as usize].symmetric_when_no_stock = false;
@@ -1481,9 +2005,13 @@ fn compile_stock(
             let redeal_switch_to_auto_refill = match &sr.redeal_switch_to_auto_refill {
                 None => None,
                 Some(name) => {
-                    let gi = find_group(rules, name)?;
+                    let gi = find_group(rules, name, "/stock/redeal_switch_to_auto_refill")?;
                     if groups[gi as usize].kind == PileKind::Stock {
-                        return err("stock redeal_switch_to_auto_refill can't be the stock");
+                        return err_at(
+                            "/stock/redeal_switch_to_auto_refill",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock redeal_switch_to_auto_refill can't be the stock",
+                        );
                     }
                     groups[gi as usize].symmetric = false;
                     groups[gi as usize].symmetric_when_no_stock = false;
@@ -1494,17 +2022,25 @@ fn compile_stock(
             let sweep_to_discard_round1 = match &sr.sweep_to_discard_round1 {
                 None => None,
                 Some(name) => {
-                    let gi = find_group(rules, name)?;
+                    let gi = find_group(rules, name, "/stock/sweep_to_discard_round1")?;
                     if groups[gi as usize].kind == PileKind::Stock {
-                        return err("stock sweep_to_discard_round1 can't be the stock");
+                        return err_at(
+                            "/stock/sweep_to_discard_round1",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock sweep_to_discard_round1 can't be the stock",
+                        );
                     }
                     if gi == target {
-                        return err(
+                        return err_at(
+                            "/stock/sweep_to_discard_round1",
+                            RulesErrorKind::IncompatibleRules,
                             "stock sweep_to_discard_round1 discard can't be the target group",
                         );
                     }
                     if groups[gi as usize].count != 1 {
-                        return err(
+                        return err_at(
+                            "/stock/sweep_to_discard_round1",
+                            RulesErrorKind::InvalidCount,
                             "stock sweep_to_discard_round1 requires a single-pile discard group",
                         );
                     }
@@ -1518,11 +2054,19 @@ fn compile_stock(
                 None => None,
                 Some(name) => {
                     if tk != PileKind::Waste {
-                        return err("stock sweep_group_on_waste requires stock target to be waste");
+                        return err_at(
+                            "/stock/sweep_group_on_waste",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock sweep_group_on_waste requires stock target to be waste",
+                        );
                     }
-                    let gi = find_group(rules, name)?;
+                    let gi = find_group(rules, name, "/stock/sweep_group_on_waste")?;
                     if groups[gi as usize].kind == PileKind::Stock || gi == target {
-                        return err("stock sweep_group_on_waste can't be the stock or waste");
+                        return err_at(
+                            "/stock/sweep_group_on_waste",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock sweep_group_on_waste can't be the stock or waste",
+                        );
                     }
                     groups[gi as usize].symmetric = false;
                     groups[gi as usize].symmetric_when_no_stock = false;
@@ -1586,7 +2130,11 @@ fn compile_stock(
             }
             if sr.fill_empty_or_reshuffle {
                 if matches!(tk, PileKind::Waste | PileKind::Foundation) {
-                    return err("fill_empty_or_reshuffle needs a multi-pile target");
+                    return err_at(
+                        "/stock/fill_empty_or_reshuffle",
+                        RulesErrorKind::IncompatibleRules,
+                        "fill_empty_or_reshuffle needs a multi-pile target",
+                    );
                 }
                 let g = &mut groups[target as usize];
                 if g.symmetric && g.count > 1 {
@@ -1596,10 +2144,18 @@ fn compile_stock(
             }
             if sr.reshuffle_at_counter.is_some() {
                 if matches!(tk, PileKind::Waste | PileKind::Foundation) {
-                    return err("reshuffle_at_counter needs a multi-pile target");
+                    return err_at(
+                        "/stock/reshuffle_at_counter",
+                        RulesErrorKind::IncompatibleRules,
+                        "reshuffle_at_counter needs a multi-pile target",
+                    );
                 }
                 if rules.aux.is_none() {
-                    return err("reshuffle_at_counter needs aux counters");
+                    return err_at(
+                        "/stock/reshuffle_at_counter",
+                        RulesErrorKind::IncompatibleRules,
+                        "reshuffle_at_counter needs aux counters",
+                    );
                 }
                 let g = &mut groups[target as usize];
                 if g.symmetric && g.count > 1 {
@@ -1611,19 +2167,35 @@ fn compile_stock(
                 None => None,
                 Some(name) => {
                     if rules.aux.is_none() || rules.pack.jokers > 0 {
-                        return err("stock fan_rows needs aux counters and no jokers");
+                        return err_at(
+                            "/stock/fan_rows",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock fan_rows needs aux counters and no jokers",
+                        );
                     }
                     if matches!(tk, PileKind::Waste | PileKind::Foundation) {
-                        return err("stock fan_rows needs a multi-pile target");
+                        return err_at(
+                            "/stock/fan_rows",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock fan_rows needs a multi-pile target",
+                        );
                     }
-                    let gi = find_group(rules, name)?;
+                    let gi = find_group(rules, name, "/stock/fan_rows")?;
                     if gi == target || matches!(groups[gi as usize].kind, PileKind::Stock) {
-                        return err("stock fan_rows can't be the stock or the target group");
+                        return err_at(
+                            "/stock/fan_rows",
+                            RulesErrorKind::IncompatibleRules,
+                            "stock fan_rows can't be the stock or the target group",
+                        );
                     }
                     let gr = &groups[gi as usize];
                     let top = rules.pack.ranks.iter().copied().max().unwrap_or(0);
                     if gr.count < u16::from(top) || groups[target as usize].count < 2 {
-                        return err("stock fan_rows needs a pile per rank and two fan slots");
+                        return err_at(
+                            "/stock/fan_rows",
+                            RulesErrorKind::InvalidCount,
+                            "stock fan_rows needs a pile per rank and two fan slots",
+                        );
                     }
                     if sr.redeals > 0
                         && !rules
@@ -1631,7 +2203,9 @@ fn compile_stock(
                             .iter()
                             .any(|d| d.to == *name && d.set_aside.is_some() && d.count.is_some())
                     {
-                        return err(
+                        return err_at(
+                            "/stock/fan_rows",
+                            RulesErrorKind::IncompatibleRules,
                             "stock fan_rows redeals need a set_aside deal step to the group",
                         );
                     }
@@ -1645,30 +2219,49 @@ fn compile_stock(
                 }
             };
             if sr.wrap_mid_deal && tk != PileKind::Waste {
-                return err("stock wrap_mid_deal requires a waste target");
+                return err_at(
+                    "/stock/wrap_mid_deal",
+                    RulesErrorKind::IncompatibleRules,
+                    "stock wrap_mid_deal requires a waste target",
+                );
             }
             let bonus_redeals = match &sr.bonus_redeals {
                 None => None,
                 Some(br) => {
                     if br.groups.is_empty() {
-                        return err("stock bonus_redeals needs at least one group");
+                        return err_at(
+                            "/stock/bonus_redeals/groups",
+                            RulesErrorKind::InvalidCount,
+                            "stock bonus_redeals needs at least one group",
+                        );
                     }
                     if br.threshold == 0 {
-                        return err("stock bonus_redeals threshold must be at least 1");
+                        return err_at(
+                            "/stock/bonus_redeals/threshold",
+                            RulesErrorKind::InvalidCount,
+                            "stock bonus_redeals threshold must be at least 1",
+                        );
                     }
                     let mut gs = Vec::with_capacity(br.groups.len());
                     let mut count = None;
-                    for name in &br.groups {
-                        let gi = find_group(rules, name)?;
+                    for (bi, name) in br.groups.iter().enumerate() {
+                        let path = format!("/stock/bonus_redeals/groups/{bi}");
+                        let gi = find_group(rules, name, &path)?;
                         let c = groups[gi as usize].count;
                         if c == 0 || c % 2 != 0 {
-                            return err(format!(
-                                "stock bonus_redeals group {name:?} must have an even non-zero pile count"
-                            ));
+                            return err_at(
+                                path,
+                                RulesErrorKind::InvalidCount,
+                                format!(
+                                    "stock bonus_redeals group {name:?} must have an even non-zero pile count"
+                                ),
+                            );
                         }
                         if let Some(prev) = count {
                             if c != prev {
-                                return err(
+                                return err_at(
+                                    path,
+                                    RulesErrorKind::IncompatibleRules,
                                     "stock bonus_redeals groups must have the same pile count",
                                 );
                             }
@@ -1721,7 +2314,7 @@ fn compile_stock(
                 final_split_to,
                 final_also_to: match &sr.final_also_to {
                     None => None,
-                    Some(n) => Some(find_group(rules, n)?),
+                    Some(n) => Some(find_group(rules, n, "/stock/final_also_to")?),
                 },
                 require_no_empty_group,
                 require_group_empty,
@@ -1753,19 +2346,33 @@ fn compile_stock(
                     None => None,
                     Some(n) => {
                         if tk != PileKind::Waste {
-                            return err("stock deal_after_play_to requires a waste target");
+                            return err_at(
+                                "/stock/deal_after_play_to",
+                                RulesErrorKind::IncompatibleRules,
+                                "stock deal_after_play_to requires a waste target",
+                            );
                         }
-                        Some(find_group(rules, n)?)
+                        Some(find_group(rules, n, "/stock/deal_after_play_to")?)
                     }
                 },
             };
             if s.redeals > 0 && s.target_kind == PileKind::Foundation {
-                return err("redeals can't gather from a foundation group");
+                return err_at(
+                    "/stock/redeals",
+                    RulesErrorKind::IncompatibleRules,
+                    "redeals can't gather from a foundation group",
+                );
             }
             Some(s)
         }
         (None, _) => None,
-        (Some(_), None) => return err("stock rules given but no stock group"),
+        (Some(_), None) => {
+            return err_at(
+                "/stock",
+                RulesErrorKind::IncompatibleRules,
+                "stock rules given but no stock group",
+            )
+        }
     };
     Ok((stock, stock_pile))
 }
@@ -1869,34 +2476,54 @@ fn compile_removals(
     is_refill_source: &mut [bool],
 ) -> Result<Vec<Removal>, RulesError> {
     let mut removal = Vec::new();
-    for r in &rules.removal {
+    for (ri, r) in rules.removal.iter().enumerate() {
         match &r.kind {
             RemovalKind::BetweenMatch { max_len } => {
                 if *max_len == 0 || *max_len > 4 {
-                    return err("between_match max_len must be 1..=4");
+                    return err_at(
+                        format!("/removal/{ri}/kind/between_match/max_len"),
+                        RulesErrorKind::InvalidCount,
+                        "between_match max_len must be 1..=4",
+                    );
                 }
             }
             RemovalKind::ContiguousSumMultiple { divisor, max_len } => {
                 if *divisor == 0 {
-                    return err("contiguous_sum_multiple divisor must be at least 1");
+                    return err_at(
+                        format!("/removal/{ri}/kind/contiguous_sum_multiple/divisor"),
+                        RulesErrorKind::InvalidCount,
+                        "contiguous_sum_multiple divisor must be at least 1",
+                    );
                 }
                 if *max_len == 0 {
-                    return err("contiguous_sum_multiple max_len must be at least 1");
+                    return err_at(
+                        format!("/removal/{ri}/kind/contiguous_sum_multiple/max_len"),
+                        RulesErrorKind::InvalidCount,
+                        "contiguous_sum_multiple max_len must be at least 1",
+                    );
                 }
                 if let Some(min) = r.min_len {
                     if min == 0 || min > *max_len {
-                        return err("contiguous_sum_multiple min_len must be 1..=max_len");
+                        return err_at(
+                            format!("/removal/{ri}/min_len"),
+                            RulesErrorKind::InvalidCount,
+                            "contiguous_sum_multiple min_len must be 1..=max_len",
+                        );
                     }
                 }
                 if let Some(ms) = r.max_sum {
                     if ms == 0 {
-                        return err("contiguous_sum_multiple max_sum must be at least 1");
+                        return err_at(
+                            format!("/removal/{ri}/max_sum"),
+                            RulesErrorKind::InvalidCount,
+                            "contiguous_sum_multiple max_sum must be at least 1",
+                        );
                     }
                 }
             }
             _ => {}
         }
-        let from = resolve_group_mask(rules, &r.from)?;
+        let from = resolve_group_mask(rules, &r.from, &format!("/removal/{ri}/from"))?;
         let positional = r.adjacent.is_some()
             || matches!(
                 r.kind,
@@ -1918,13 +2545,19 @@ fn compile_removals(
             None => None,
             Some(a) => {
                 let [name] = r.from.as_slice() else {
-                    return err("adjacent removal takes cards from exactly one grid group");
+                    return err_at(
+                        format!("/removal/{ri}/from"),
+                        RulesErrorKind::IncompatibleRules,
+                        "adjacent removal takes cards from exactly one grid group",
+                    );
                 };
-                let gi = find_group(rules, name)?;
+                let gi = find_group(rules, name, &format!("/removal/{ri}/from/0"))?;
                 if groups[gi as usize].columns.is_none() {
-                    return err(format!(
-                        "adjacent removal needs {name:?} to have a grid layout"
-                    ));
+                    return err_at(
+                        format!("/removal/{ri}/adjacent"),
+                        RulesErrorKind::IncompatibleRules,
+                        format!("adjacent removal needs {name:?} to have a grid layout"),
+                    );
                 }
                 Some((a, gi))
             }
@@ -1932,7 +2565,7 @@ fn compile_removals(
         removal.push(Removal {
             kind: r.kind.clone(),
             from,
-            to: groups[find_group(rules, &r.to)? as usize].start,
+            to: groups[find_group(rules, &r.to, &format!("/removal/{ri}/to"))? as usize].start,
             adjacent,
             exclude_ranks: r.exclude_ranks.clone(),
             needs_latch: r.needs_latch,
@@ -1952,14 +2585,19 @@ fn compile_win(
     match &rules.win {
         WinRule::AllOnFoundations => {
             if !groups.iter().any(|g| g.kind == PileKind::Foundation) {
-                return err("win is all_on_foundations but there are no foundations");
+                return err_at(
+                    "/win",
+                    RulesErrorKind::IncompatibleRules,
+                    "win is all_on_foundations but there are no foundations",
+                );
             }
             Ok(Win::AllOnFoundations)
         }
         WinRule::Empty(names) => Ok(Win::Empty(
             names
                 .iter()
-                .map(|n| find_group(rules, n))
+                .enumerate()
+                .map(|(i, n)| find_group(rules, n, &format!("/win/empty/{i}")))
                 .collect::<Result<_, _>>()?,
         )),
         WinRule::PilesEmpty {
@@ -1967,29 +2605,38 @@ fn compile_win(
             piles,
             empty,
         } => Ok(Win::PilesEmpty(
-            find_group(rules, group)?,
+            find_group(rules, group, "/win/piles_empty/group")?,
             piles.clone(),
             empty
                 .iter()
-                .map(|n| find_group(rules, n))
+                .enumerate()
+                .map(|(i, n)| find_group(rules, n, &format!("/win/piles_empty/empty/{i}")))
                 .collect::<Result<_, _>>()?,
         )),
         WinRule::RingRuns {
             group,
             runs,
             length,
-        } => Ok(Win::RingRuns(find_group(rules, group)?, *runs, *length)),
-        WinRule::Count { group, cards } => Ok(Win::Count(find_group(rules, group)?, *cards)),
+        } => Ok(Win::RingRuns(
+            find_group(rules, group, "/win/ring_runs/group")?,
+            *runs,
+            *length,
+        )),
+        WinRule::Count { group, cards } => Ok(Win::Count(
+            find_group(rules, group, "/win/count/group")?,
+            *cards,
+        )),
         WinRule::CountAndEmpty {
             group,
             cards,
             empty,
         } => Ok(Win::CountAndEmpty(
-            find_group(rules, group)?,
+            find_group(rules, group, "/win/count_and_empty/group")?,
             *cards,
             empty
                 .iter()
-                .map(|n| find_group(rules, n))
+                .enumerate()
+                .map(|(i, n)| find_group(rules, n, &format!("/win/count_and_empty/empty/{i}")))
                 .collect::<Result<_, _>>()?,
         )),
         WinRule::CountAndSpread {
@@ -1997,18 +2644,29 @@ fn compile_win(
             cards,
             spread,
         } => Ok(Win::CountAndSpread(
-            find_group(rules, group)?,
+            find_group(rules, group, "/win/count_and_spread/group")?,
             *cards,
-            find_group(rules, spread)?,
+            find_group(rules, spread, "/win/count_and_spread/spread")?,
         )),
-        WinRule::AtMostPiles { group, piles } => {
-            Ok(Win::AtMostPiles(find_group(rules, group)?, *piles))
-        }
+        WinRule::AtMostPiles { group, piles } => Ok(Win::AtMostPiles(
+            find_group(rules, group, "/win/at_most_piles/group")?,
+            *piles,
+        )),
         WinRule::Rows { group, length } | WinRule::RowsBuilt { group, length, .. } => {
-            let gi = find_group(rules, group)?;
+            let var = if matches!(rules.win, WinRule::Rows { .. }) {
+                "rows"
+            } else {
+                "rows_built"
+            };
+            let group_path = format!("/win/{var}/group");
+            let gi = find_group(rules, group, &group_path)?;
             let g = &groups[gi as usize];
             let cols = g.columns.ok_or_else(|| {
-                RulesError(format!("win by rows needs {group:?} to have a grid layout"))
+                RulesError::at(
+                    &group_path,
+                    RulesErrorKind::IncompatibleRules,
+                    format!("win by rows needs {group:?} to have a grid layout"),
+                )
             })?;
             let first = match pile_rules[g.start as usize].empty {
                 EmptyRule::AfterLeft { first } => first,
@@ -2016,49 +2674,81 @@ fn compile_win(
                 _ => match g.row_start {
                     Some(first) => first,
                     None => {
-                        return err(format!(
-                            "win by rows needs {group:?} to use the after_left or after_neighbor empty rule, or set row_start"
-                        ))
+                        return err_at(
+                            group_path,
+                            RulesErrorKind::IncompatibleRules,
+                            format!(
+                                "win by rows needs {group:?} to use the after_left or after_neighbor empty rule, or set row_start"
+                            ),
+                        )
                     }
                 },
             };
             let len = length.unwrap_or(cols - 1);
             if len > cols {
-                return err("rows win: length longer than a row");
+                return err_at(
+                    format!("/win/{var}/length"),
+                    RulesErrorKind::InvalidCount,
+                    "rows win: length longer than a row",
+                );
             }
             Ok(Win::Rows(gi, len, first))
         }
         WinRule::Score { at_least } => {
             if rules.score.is_none() {
-                return err("win by score needs a score rule");
+                return err_at(
+                    "/win",
+                    RulesErrorKind::IncompatibleRules,
+                    "win by score needs a score rule",
+                );
             }
             Ok(Win::Score(*at_least))
         }
         WinRule::RoundScore { at_least } => {
             if rules.rounds.is_none() {
-                return err("round_score needs rounds");
+                return err_at(
+                    "/win",
+                    RulesErrorKind::IncompatibleRules,
+                    "round_score needs rounds",
+                );
             }
             Ok(Win::RoundScore(*at_least))
         }
-        WinRule::AllFull { group } => Ok(Win::AllFull(find_group(rules, group)?)),
+        WinRule::AllFull { group } => Ok(Win::AllFull(find_group(
+            rules,
+            group,
+            "/win/all_full/group",
+        )?)),
         WinRule::EachRowScore { at_least } => {
             if rules.score.is_none() {
-                return err("each_row_score needs a score rule");
+                return err_at(
+                    "/win",
+                    RulesErrorKind::IncompatibleRules,
+                    "each_row_score needs a score rule",
+                );
             }
             Ok(Win::EachRowScore(*at_least))
         }
         WinRule::PackOrder { group } => {
-            let gi = find_group(rules, group)?;
+            let gi = find_group(rules, group, "/win/pack_order/group")?;
             let n = rules.pack.suits.len() * rules.pack.ranks.len();
             if rules.groups[gi as usize].count as usize != n {
-                return err("pack_order: the group needs one pile per card of the pack");
+                return err_at(
+                    "/win/pack_order/group",
+                    RulesErrorKind::InvalidCount,
+                    "pack_order: the group needs one pile per card of the pack",
+                );
             }
             Ok(Win::PackOrder(gi))
         }
         WinRule::ColorSplit { group, red } => {
-            let gi = find_group(rules, group)?;
+            let gi = find_group(rules, group, "/win/color_split/group")?;
             if *red > rules.groups[gi as usize].count {
-                return err("color_split: more red piles than the group has");
+                return err_at(
+                    "/win/color_split/red",
+                    RulesErrorKind::InvalidCount,
+                    "color_split: more red piles than the group has",
+                );
             }
             Ok(Win::ColorSplit(gi, *red))
         }
@@ -2071,17 +2761,20 @@ fn compile_win(
             pile,
             bottom,
         } => {
-            let gi = find_group(rules, group)?;
+            let gi = find_group(rules, group, "/win/piles_built/group")?;
             if let Some(pi) = pile {
                 if *pi >= groups[gi as usize].count {
-                    return err(format!(
-                        "piles_built win: pile index {pi} out of range for {group:?}"
-                    ));
+                    return err_at(
+                        "/win/piles_built/pile",
+                        RulesErrorKind::InvalidValue,
+                        format!("piles_built win: pile index {pi} out of range for {group:?}"),
+                    );
                 }
             }
             let empty_gs = empty
                 .iter()
-                .map(|n| find_group(rules, n))
+                .enumerate()
+                .map(|(i, n)| find_group(rules, n, &format!("/win/piles_built/empty/{i}")))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Win::PilesBuilt {
                 group: gi,
@@ -2094,15 +2787,18 @@ fn compile_win(
             })
         }
         WinRule::AllIsolated { group, empty } => {
-            let gi = find_group(rules, group)?;
+            let gi = find_group(rules, group, "/win/all_isolated/group")?;
             if groups[gi as usize].columns.is_none() {
-                return err(format!(
-                    "all_isolated win needs {group:?} to have a grid layout"
-                ));
+                return err_at(
+                    "/win/all_isolated/group",
+                    RulesErrorKind::IncompatibleRules,
+                    format!("all_isolated win needs {group:?} to have a grid layout"),
+                );
             }
             let empty_gs = empty
                 .iter()
-                .map(|n| find_group(rules, n))
+                .enumerate()
+                .map(|(i, n)| find_group(rules, n, &format!("/win/all_isolated/empty/{i}")))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Win::AllIsolated {
                 group: gi,
@@ -2116,20 +2812,36 @@ fn compile_win(
             exclude_piles,
         } => {
             if rules.aux.is_some() || rules.rounds.is_some() {
-                return err("target_card win cannot be combined with aux or rounds");
+                return err_at(
+                    "/win",
+                    RulesErrorKind::IncompatibleRules,
+                    "target_card win cannot be combined with aux or rounds",
+                );
             }
-            let gi = find_group(rules, group)?;
-            let di = find_group(rules, discard)?;
+            let gi = find_group(rules, group, "/win/target_card/group")?;
+            let di = find_group(rules, discard, "/win/target_card/discard")?;
             if groups[gi as usize].count == 0 {
-                return err(format!("target_card win: {group:?} has no piles"));
+                return err_at(
+                    "/win/target_card/group",
+                    RulesErrorKind::InvalidCount,
+                    format!("target_card win: {group:?} has no piles"),
+                );
             }
             if *exclude_piles > groups[gi as usize].count {
-                return err(format!(
-                    "target_card win: exclude_piles ({exclude_piles}) exceeds piles in {group:?}"
-                ));
+                return err_at(
+                    "/win/target_card/exclude_piles",
+                    RulesErrorKind::InvalidCount,
+                    format!(
+                        "target_card win: exclude_piles ({exclude_piles}) exceeds piles in {group:?}"
+                    ),
+                );
             }
             if rules.pack.suits.len() * rules.pack.ranks.len() == 0 {
-                return err("target_card win requires non-joker cards in the pack");
+                return err_at(
+                    "/pack",
+                    RulesErrorKind::IncompatibleRules,
+                    "target_card win requires non-joker cards in the pack",
+                );
             }
             Ok(Win::TargetCard {
                 group: gi,
@@ -2229,6 +2941,7 @@ impl Game {
         {
             Some(add_hidden_scratch(
                 "__sweep",
+                "/stock/sweep_group_on_waste",
                 &mut groups,
                 &mut pile_group,
                 &mut pile_rules,
@@ -2240,14 +2953,23 @@ impl Game {
         let npiles = start as usize;
         for (gi, g) in rules.groups.iter().enumerate() {
             if let Some(name) = &g.replace_on_drop {
-                let dgi = find_group(&rules, name)?;
+                let dgi = find_group(&rules, name, &format!("/groups/{gi}/replace_on_drop"))?;
                 groups[gi].replace_on_drop = Some(groups[dgi as usize].start);
             }
         }
         let (covered_by, has_covers) = compile_covers(&rules, &groups, npiles)?;
         let (stock, stock_pile) = compile_stock(&rules, &mut groups, sweep_scratch)?;
-        if groups.iter().any(|g| g.refill_when_stock_at_most.is_some()) && stock_pile.is_none() {
-            return err("refill_when_stock_at_most needs a stock group");
+        if let Some(gi) = groups
+            .iter()
+            .position(|g| g.refill_when_stock_at_most.is_some())
+        {
+            if stock_pile.is_none() {
+                return err_at(
+                    format!("/groups/{gi}/refill_when_stock_at_most"),
+                    RulesErrorKind::IncompatibleRules,
+                    "refill_when_stock_at_most needs a stock group",
+                );
+            }
         }
         let mut is_refill_source = mark_positional_sources(&mut groups, &pile_rules);
         // Any pile whose bottom card is read by `AfterPileBottom` cannot use sink hashing.
@@ -2259,18 +2981,26 @@ impl Game {
         }
         let removal = compile_removals(&rules, &mut groups, &mut is_refill_source)?;
         let win = compile_win(&rules, &groups, &pile_rules)?;
-        if groups.iter().any(|g| g.swap_on_waste_match.is_some()) {
+        if let Some(gi) = groups.iter().position(|g| g.swap_on_waste_match.is_some()) {
             if !stock
                 .as_ref()
                 .is_some_and(|st| st.target_kind == PileKind::Waste)
             {
-                return err("swap_on_waste_match needs a stock that deals to a waste");
+                return err_at(
+                    format!("/groups/{gi}/swap_on_waste_match"),
+                    RulesErrorKind::IncompatibleRules,
+                    "swap_on_waste_match needs a stock that deals to a waste",
+                );
             }
-            if groups
+            if let Some(bad_gi) = groups
                 .iter()
-                .any(|g| g.swap_on_waste_match.is_some() && g.columns.is_none())
+                .position(|g| g.swap_on_waste_match.is_some() && g.columns.is_none())
             {
-                return err("swap_on_waste_match needs a grid layout");
+                return err_at(
+                    format!("/groups/{bad_gi}/swap_on_waste_match"),
+                    RulesErrorKind::IncompatibleRules,
+                    "swap_on_waste_match needs a grid layout",
+                );
             }
         }
         if let Win::PilesBuilt {
@@ -2295,23 +3025,24 @@ impl Game {
             can_compress_talon(&stock, waste, &groups, &pile_group, &pile_rules, &removal);
         let latch_group = match &rules.latch_group {
             None => None,
-            Some(n) => Some(find_group(&rules, n)?),
+            Some(n) => Some(find_group(&rules, n, "/latch_group")?),
         };
         let choose_base = match &rules.choose_base {
             None => None,
             Some(cb) => Some(CompiledChooseBase {
-                from_group: find_group(&rules, &cb.from)?,
+                from_group: find_group(&rules, &cb.from, "/choose_base/from")?,
                 also_from_group: match &cb.also_from {
                     None => None,
-                    Some(n) => Some(find_group(&rules, n)?),
+                    Some(n) => Some(find_group(&rules, n, "/choose_base/also_from")?),
                 },
                 refill_from_stock: cb.refill_from_stock,
                 deal_waste: cb.deal_waste,
                 free_moves: cb.free_moves,
                 lock_mask: {
                     let mut m = 0u64;
-                    for n in &cb.lock_until_base {
-                        m |= 1u64 << find_group(&rules, n)?;
+                    for (i, n) in cb.lock_until_base.iter().enumerate() {
+                        m |= 1u64
+                            << find_group(&rules, n, &format!("/choose_base/lock_until_base/{i}"))?;
                     }
                     m
                 },
@@ -2320,13 +3051,17 @@ impl Game {
         let extract = match &rules.extract_second {
             None => None,
             Some(ex) => {
-                let from = find_group(&rules, &ex.from)?;
+                let from = find_group(&rules, &ex.from, "/extract_second/from")?;
                 let mut to = Vec::new();
-                for n in &ex.to {
-                    to.push(find_group(&rules, n)?);
+                for (i, n) in ex.to.iter().enumerate() {
+                    to.push(find_group(&rules, n, &format!("/extract_second/to/{i}"))?);
                 }
                 if to.is_empty() {
-                    return err("extract_second needs destination groups");
+                    return err_at(
+                        "/extract_second/to",
+                        RulesErrorKind::InvalidCount,
+                        "extract_second needs destination groups",
+                    );
                 }
                 for &gi in to.iter().chain([&from]) {
                     let g = &mut groups[gi as usize];
@@ -2985,17 +3720,27 @@ impl Game {
             return Ok(None);
         };
         let rules = &self.rules;
-        let find = |n: &str| {
+        let find = |n: &str, path: &str| {
             self.groups
                 .iter()
                 .position(|g| !g.hidden && g.name == n)
                 .map(|i| i as u16)
-                .ok_or_else(|| RulesError(format!("no group named {n:?}")))
+                .ok_or_else(|| {
+                    RulesError::at(
+                        path,
+                        RulesErrorKind::UnknownGroup,
+                        format!("no group named {n:?}"),
+                    )
+                })
         };
-        let gi = find(&sr.group)?;
+        let gi = find(&sr.group, "/score/group")?;
         let g = &self.groups[gi as usize];
         let Some(columns) = g.columns else {
-            return err(format!("score: {:?} needs a grid layout", sr.group));
+            return err_at(
+                "/score/group",
+                RulesErrorKind::IncompatibleRules,
+                format!("score: {:?} needs a grid layout", sr.group),
+            );
         };
         let rows = g.count / columns;
         let mut lines = Vec::new();
@@ -3069,7 +3814,11 @@ impl Game {
                 let points = points_table(&table.points());
                 let monotone = points.windows(2).all(|w| w[0] <= w[1]);
                 if !monotone && self.jokers > 2 {
-                    return err("score: non-monotone poker scoring supports at most 2 jokers");
+                    return err_at(
+                        "/score/hands",
+                        RulesErrorKind::IncompatibleRules,
+                        "score: non-monotone poker scoring supports at most 2 jokers",
+                    );
                 }
                 HandScoring::Poker {
                     order: points_order(&points),
@@ -3079,14 +3828,22 @@ impl Game {
             }
             crate::rules::Hands::Cribbage(cr) => {
                 if self.jokers > 2 {
-                    return err("score: cribbage scoring supports at most 2 jokers");
+                    return err_at(
+                        "/score/hands",
+                        RulesErrorKind::IncompatibleRules,
+                        "score: cribbage scoring supports at most 2 jokers",
+                    );
                 }
                 let starter = match &cr.starter {
                     None => None,
                     Some(n) => {
-                        let si = find(n)?;
+                        let si = find(n, "/score/hands/cribbage/starter")?;
                         if si == gi {
-                            return err("score: the starter can't come from the scored grid");
+                            return err_at(
+                                "/score/hands/cribbage/starter",
+                                RulesErrorKind::IncompatibleRules,
+                                "score: the starter can't come from the scored grid",
+                            );
                         }
                         Some(self.groups[si as usize].start)
                     }
@@ -3150,14 +3907,27 @@ impl Game {
 }
 
 /// Resolve a non-empty list of group-local pile indices into global pile indices.
-fn resolve_group_piles(group: &Group, indices: &[u16], ctx: &str) -> Result<Vec<u16>, RulesError> {
+fn resolve_group_piles(
+    group: &Group,
+    indices: &[u16],
+    ctx: &str,
+    path: &str,
+) -> Result<Vec<u16>, RulesError> {
     if indices.is_empty() {
-        return err(format!("{ctx} must not be empty"));
+        return err_at(
+            path,
+            RulesErrorKind::InvalidCount,
+            format!("{ctx} must not be empty"),
+        );
     }
     let mut out = Vec::with_capacity(indices.len());
-    for &i in indices {
+    for (idx, &i) in indices.iter().enumerate() {
         if i >= group.count {
-            return err(format!("{ctx}: {:?} has no pile {i}", group.name));
+            return err_at(
+                format!("{path}/{idx}"),
+                RulesErrorKind::InvalidValue,
+                format!("{ctx}: {:?} has no pile {i}", group.name),
+            );
         }
         out.push(group.start + i);
     }
@@ -3165,14 +3935,19 @@ fn resolve_group_piles(group: &Group, indices: &[u16], ctx: &str) -> Result<Vec<
 }
 
 /// Which piles cover which, within a group, for a layout.
-fn layout_covers(layout: &Layout, count: u16) -> Result<Vec<Vec<u16>>, String> {
+fn layout_covers(
+    layout: &Layout,
+    count: u16,
+) -> Result<Vec<Vec<u16>>, (&'static str, RulesErrorKind, String)> {
     match layout {
         Layout::Pyramid { rows } => {
             let rows = *rows as u32;
             let need = rows * (rows + 1) / 2;
             if need != count as u32 {
-                return Err(format!(
-                    "a {rows}-row pyramid has {need} piles, not {count}"
+                return Err((
+                    "",
+                    RulesErrorKind::InvalidCount,
+                    format!("a {rows}-row pyramid has {need} piles, not {count}"),
                 ));
             }
             let rows = rows as u16;
@@ -3191,7 +3966,11 @@ fn layout_covers(layout: &Layout, count: u16) -> Result<Vec<Vec<u16>>, String> {
         }
         Layout::TriPeaks => {
             if count != 28 {
-                return Err("TriPeaks has 28 piles".into());
+                return Err((
+                    "",
+                    RulesErrorKind::InvalidCount,
+                    "TriPeaks has 28 piles".into(),
+                ));
             }
             // Rows: 3 peaks (0..3), 6 (3..9), 9 (9..18), 10 (18..28).
             let mut v = vec![Vec::new(); 28];
@@ -3220,11 +3999,19 @@ fn layout_covers(layout: &Layout, count: u16) -> Result<Vec<Vec<u16>>, String> {
             .collect()),
         Layout::Covers { covered_by } => {
             if covered_by.len() != count as usize {
-                return Err("covered_by needs one entry per pile".into());
+                return Err((
+                    "/covers/covered_by",
+                    RulesErrorKind::InvalidCount,
+                    "covered_by needs one entry per pile".into(),
+                ));
             }
             for c in covered_by.iter().flatten() {
                 if *c >= count {
-                    return Err(format!("covered_by names pile {c}, which doesn't exist"));
+                    return Err((
+                        "/covers/covered_by",
+                        RulesErrorKind::InvalidValue,
+                        format!("covered_by names pile {c}, which doesn't exist"),
+                    ));
                 }
             }
             Ok(covered_by.clone())
@@ -3241,48 +4028,78 @@ mod tests {
     fn compile_rejects_invalid_rules() {
         let mut r = presets::freecell();
         r.pack.copies = 0;
-        assert!(Game::new(r).unwrap_err().0.contains("empty"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/pack/copies");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("empty"));
 
         let mut r = presets::freecell();
         r.pack.ranks = vec![0];
-        assert!(Game::new(r).unwrap_err().0.contains("1..=13"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/pack/ranks/0");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("1..=13"));
 
         let mut r = presets::freecell();
         r.pack.ranks = vec![1, 1];
-        assert!(Game::new(r).unwrap_err().0.contains("twice"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/pack/ranks/1");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("twice"));
 
         let mut r = presets::freecell();
         r.groups[0].name = r.groups[1].name.clone();
-        assert!(Game::new(r).unwrap_err().0.contains("two groups"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/1/name");
+        assert_eq!(e.kind, RulesErrorKind::DuplicateGroup);
+        assert!(e.message.contains("two groups"));
 
         let mut r = presets::freecell();
         r.groups[0].count = 0;
-        assert!(Game::new(r).unwrap_err().0.contains("no piles"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/0/count");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("no piles"));
 
         let mut r = presets::klondike1();
         r.groups[0].count = 2;
-        assert!(Game::new(r).unwrap_err().0.contains("exactly one pile"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/0/count");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("exactly one pile"));
 
         let mut r = presets::freecell();
         r.groups[2].complete_runs = true;
-        assert!(Game::new(r).unwrap_err().0.contains("complete_runs"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/complete_runs");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("complete_runs"));
 
         let mut r = presets::freecell();
         r.groups[0].piles.push(PileOverride::on(&[99]));
-        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/0/piles/0/piles/0");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("doesn't exist"));
 
         let mut r = presets::freecell();
         r.groups[2].layout = Some(Layout::Covers {
             covered_by: vec![vec![]],
         });
-        assert!(Game::new(r).unwrap_err().0.contains("covered_by"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/layout/covers/covered_by");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("covered_by"));
 
         let mut r = presets::freecell();
         let count = r.groups[2].count as usize;
         let mut bad = vec![vec![]; count];
         bad[0] = vec![99];
         r.groups[2].layout = Some(Layout::Covers { covered_by: bad });
-        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/layout/covers/covered_by");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("doesn't exist"));
     }
 
     #[test]
@@ -3290,7 +4107,10 @@ mod tests {
         // Build step out of range.
         let mut r = presets::freecell();
         r.groups[2].build.as_mut().unwrap().step = 0;
-        assert!(Game::new(r).unwrap_err().0.contains("build step"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/build/step");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("build step"));
 
         // after_pile with mismatched group pile count.
         let mut r = presets::freecell();
@@ -3298,109 +4118,157 @@ mod tests {
             group: "cell".into(),
             offset: 1,
         });
-        assert!(Game::new(r).unwrap_err().0.contains("same pile count"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/empty/after_pile/group");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("same pile count"));
 
         // refill_count == 0.
         let mut r = presets::freecell();
         r.groups[2].refill_count = Some(0);
-        assert!(Game::new(r).unwrap_err().0.contains("refill_count"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/refill_count");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("refill_count"));
 
         // final_from_same_index with mismatched pile count.
         let mut r = presets::freecell();
         r.groups[2].final_from_same_index = Some("cell".into());
-        assert!(Game::new(r).unwrap_err().0.contains("same pile count"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/final_from_same_index");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("same pile count"));
 
         // moves_when_same_index_empty with mismatched pile count.
         let mut r = presets::freecell();
         r.groups[2].moves_when_same_index_empty = Some("cell".into());
-        assert!(Game::new(r).unwrap_err().0.contains("same pile count"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/moves_when_same_index_empty");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("same pile count"));
 
         // Stock rules + tableau redeal together.
         let mut r = presets::klondike1();
         r.redeal = Some(RedealRules::new("tableau", RedealHow::RotateBottom));
-        assert!(Game::new(r)
-            .unwrap_err()
-            .0
-            .contains("both stock rules and a tableau redeal"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/redeal");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("both stock rules and a tableau redeal"));
 
         // GridShuffle redeal without grid layout.
         let mut r = presets::la_belle_lucie();
         r.redeal.as_mut().unwrap().how = RedealHow::GridShuffle;
-        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/redeal/how");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("grid layout"));
 
         // Redeal per_pile == 0.
         let mut r = presets::la_belle_lucie();
         r.redeal.as_mut().unwrap().how = RedealHow::Shuffle { per_pile: 0 };
-        assert!(Game::new(r).unwrap_err().0.contains("per_pile"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/redeal/how/shuffle/per_pile");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("per_pile"));
 
         // Grid layout with 0 columns or non-dividing pile count.
         let mut r = presets::freecell();
         r.groups[2].layout = Some(Layout::Grid { columns: 0 });
-        assert!(Game::new(r).unwrap_err().0.contains("whole rows"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/layout");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("whole rows"));
         let mut r = presets::freecell();
         r.groups[2].layout = Some(Layout::Grid { columns: 3 });
-        assert!(Game::new(r).unwrap_err().0.contains("whole rows"));
+        assert!(Game::new(r).unwrap_err().message.contains("whole rows"));
 
         // Pyramid / TriPeaks pile count mismatches.
         let mut r = presets::freecell();
         r.groups[2].layout = Some(Layout::Pyramid { rows: 3 });
-        assert!(Game::new(r).unwrap_err().0.contains("pyramid"));
+        assert!(Game::new(r).unwrap_err().message.contains("pyramid"));
         let mut r = presets::freecell();
         r.groups[2].layout = Some(Layout::TriPeaks);
-        assert!(Game::new(r).unwrap_err().0.contains("28 piles"));
+        assert!(Game::new(r).unwrap_err().message.contains("28 piles"));
 
         // Stock validation errors.
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().to = "stock".into();
-        assert!(Game::new(r).unwrap_err().0.contains("deal to itself"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/to");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("deal to itself"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().count = 0;
-        assert!(Game::new(r).unwrap_err().0.contains("stock count"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/count");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("stock count"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().count_per_round = vec![1, 0];
-        assert!(Game::new(r).unwrap_err().0.contains("count_per_round"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/count_per_round/1");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("count_per_round"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().final_to = Some("stock".into());
-        assert!(Game::new(r).unwrap_err().0.contains("final_to"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/final_to");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("final_to"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().skip_empty = true;
         r.stock.as_mut().unwrap().require_no_empty = true;
-        assert!(Game::new(r).unwrap_err().0.contains("skip_empty"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/skip_empty");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("skip_empty"));
 
         let mut r = presets::freecell();
         r.stock = Some(StockRules::to("tableau"));
-        assert!(Game::new(r).unwrap_err().0.contains("no stock group"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("no stock group"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().to = "foundation".into();
         r.stock.as_mut().unwrap().redeals = 1;
-        assert!(Game::new(r)
-            .unwrap_err()
-            .0
-            .contains("gather from a foundation"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/redeals");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("gather from a foundation"));
 
         // Removal validation errors.
         let mut r = presets::pyramid();
         r.removal[0].kind = RemovalKind::BetweenMatch { max_len: 0 };
-        assert!(Game::new(r).unwrap_err().0.contains("between_match"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/removal/0/kind/between_match/max_len");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("between_match"));
 
         let mut r = presets::pyramid();
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
             divisor: 0,
             max_len: 2,
         };
-        assert!(Game::new(r).unwrap_err().0.contains("divisor"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/removal/0/kind/contiguous_sum_multiple/divisor");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("divisor"));
 
         let mut r = presets::pyramid();
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
             divisor: 10,
             max_len: 0,
         };
-        assert!(Game::new(r).unwrap_err().0.contains("max_len"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/removal/0/kind/contiguous_sum_multiple/max_len");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("max_len"));
 
         let mut r = presets::pyramid();
         r.removal[0].kind = RemovalKind::ContiguousSumMultiple {
@@ -3408,19 +4276,31 @@ mod tests {
             max_len: 3,
         };
         r.removal[0].min_len = Some(4);
-        assert!(Game::new(r).unwrap_err().0.contains("min_len"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/removal/0/min_len");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("min_len"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().open_next_on_rank = Some(14);
-        assert!(Game::new(r).unwrap_err().0.contains("open_next_on_rank"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/open_next_on_rank");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("open_next_on_rank"));
 
         let mut r = presets::freecell();
         r.groups[2].empty_requires_same_index_non_empty = Some("nonexistent".into());
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/empty_requires_same_index_non_empty");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         let mut r = presets::freecell();
         r.groups[2].empty_match_suit_of = Some("nonexistent".into());
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/empty_match_suit_of");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         // Batch R3 validation & soundness checks.
         let mut r = presets::freecell();
@@ -3429,7 +4309,10 @@ mod tests {
             pile: 0,
             offset: 1,
         });
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/empty/after_pile_bottom/group");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         let mut r = presets::freecell();
         r.groups[2].empty = Some(EmptyRule::AfterPileBottom {
@@ -3437,7 +4320,10 @@ mod tests {
             pile: 99,
             offset: 1,
         });
-        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/empty/after_pile_bottom/pile");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("doesn't exist"));
 
         let mut r = presets::freecell();
         r.groups[2]
@@ -3447,87 +4333,129 @@ mod tests {
                 pile: 99,
                 offset: 1,
             }));
-        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/piles/0/empty/after_pile_bottom/pile");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("doesn't exist"));
 
         let mut r = presets::freecell();
         r.groups[2].empty = Some(EmptyRule::ExceptRanks(vec![14]));
-        assert!(Game::new(r).unwrap_err().0.contains("1..=13"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/empty/except_ranks/0");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("1..=13"));
 
         let mut r = presets::freecell();
         r.groups[2].requires_same_index_groups_non_empty = vec!["nonexistent".into()];
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/requires_same_index_groups_non_empty/0");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         let mut r = presets::freecell();
         r.groups[2].from_pile_sets = Some(FromPileSets::new("nonexistent", vec![vec![0]]));
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/from_pile_sets/group");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         let mut r = presets::freecell();
         r.groups[2].from_pile_sets = Some(FromPileSets::new("cell", vec![vec![99]]));
-        assert!(Game::new(r).unwrap_err().0.contains("doesn't exist"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/from_pile_sets/to/0/0");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("doesn't exist"));
 
         let mut r = presets::freecell();
         r.groups[2].flush_at_len = Some(FlushAtLen::new(0, "foundation"));
-        assert!(Game::new(r)
-            .unwrap_err()
-            .0
-            .contains("len must be at least 1"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/flush_at_len/len");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("len must be at least 1"));
 
         let mut r = presets::freecell();
         r.groups[2].flush_at_len = Some(FlushAtLen::new(4, "nonexistent"));
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/flush_at_len/to");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         let mut r = presets::freecell();
         r.groups[2].flush_at_len = Some(FlushAtLen::new(4, "foundation").pull_from("nonexistent"));
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/flush_at_len/pull_from");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().redeal_redistribute_reverse = true;
         r.stock.as_mut().unwrap().unlimited_redeals = true;
-        assert!(Game::new(r)
-            .unwrap_err()
-            .0
-            .contains("redeal_redistribute_reverse"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/redeal_redistribute_reverse");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("redeal_redistribute_reverse"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().skip_when_same_index_full = Some("nonexistent".into());
-        assert!(Game::new(r).unwrap_err().0.contains("no group named"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/skip_when_same_index_full");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+        assert!(e.message.contains("no group named"));
 
         let mut r = presets::freecell();
         r.groups[0].from_pile_map = Some(FromPileMap::new("tableau", &[0]).except_ranks(&[99]));
-        assert!(Game::new(r).unwrap_err().0.contains("1..=13"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/0/from_pile_map/except_ranks/0");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+        assert!(e.message.contains("1..=13"));
 
         let mut r = presets::pyramid();
         r.removal[0].adjacent = Some(Adjacency::Eight);
-        assert!(Game::new(r)
-            .unwrap_err()
-            .0
-            .contains("exactly one grid group"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/removal/0/from");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("exactly one grid group"));
 
         let mut r = presets::pyramid();
         r.removal[0].from = vec!["tableau".into()];
         r.removal[0].adjacent = Some(Adjacency::Eight);
-        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/removal/0/adjacent");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("grid layout"));
 
         // WinRule validation errors.
         let mut r = presets::poker_squares();
         r.win = WinRule::AllOnFoundations;
-        assert!(Game::new(r).unwrap_err().0.contains("no foundations"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/win");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("no foundations"));
 
         let mut r = presets::freecell();
         r.win = WinRule::Score { at_least: 10 };
-        assert!(Game::new(r).unwrap_err().0.contains("score rule"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/win");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("score rule"));
 
         let mut r = presets::montana();
         r.win = WinRule::Rows {
             group: "tableau".into(),
             length: Some(99),
         };
-        assert!(Game::new(r).unwrap_err().0.contains("longer than a row"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/win/rows/length");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+        assert!(e.message.contains("longer than a row"));
 
         // ScoreRules validation errors.
         let mut r = presets::poker_squares();
         r.groups[2].layout = None;
-        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/score/group");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("grid layout"));
 
         let mut r = presets::cribbage_squares();
         if let Some(ScoreRules {
@@ -3537,39 +4465,138 @@ mod tests {
         {
             cr.starter = Some("tableau".into());
         }
-        assert!(Game::new(r).unwrap_err().0.contains("starter"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/score/hands/cribbage/starter");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("starter"));
 
         // Batch R2 validation errors: CompactColumns/fission_shift/fill_grid_holes_then_row/AllIsolated/push_off_to cycle.
         let mut r = presets::la_belle_lucie();
         r.redeal.as_mut().unwrap().how = RedealHow::CompactColumns { refill_from: None };
-        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/redeal/how");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("grid layout"));
 
         let mut r = presets::freecell();
         r.groups[2].fission_shift = true;
-        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/fission_shift");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("grid layout"));
 
         let mut r = presets::freecell();
         r.win = WinRule::AllIsolated {
             group: "tableau".into(),
             empty: vec![],
         };
-        assert!(Game::new(r).unwrap_err().0.contains("grid layout"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/win/all_isolated/group");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("grid layout"));
 
         let mut r = presets::klondike1();
         r.stock.as_mut().unwrap().fill_grid_holes_then_row = true;
-        assert!(Game::new(r).unwrap_err().0.contains("grid target"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/stock/fill_grid_holes_then_row");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("grid target"));
 
         let mut r = presets::freecell();
         r.groups[2].push_off_to = vec!["tableau".into()];
-        assert!(Game::new(r).unwrap_err().0.contains("cycle"));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/push_off_to");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
+        assert!(e.message.contains("cycle"));
 
         let mut r = presets::freecell();
         r.groups[2].layout = Some(Layout::GridVertical { columns: 3 });
-        assert!(Game::new(r).unwrap_err().0.contains("whole rows"));
+        assert!(Game::new(r).unwrap_err().message.contains("whole rows"));
 
         let mut r = presets::freecell();
         r.groups[2].layout = Some(Layout::GridBottomOpen { columns: 3 });
-        assert!(Game::new(r).unwrap_err().0.contains("whole rows"));
+        assert!(Game::new(r).unwrap_err().message.contains("whole rows"));
+    }
+
+    #[test]
+    fn structured_errors_cover_all_kinds_and_json_pointers() {
+        // UnknownGroup in refill_from, deal, win, and aux.
+        let mut r = presets::freecell();
+        r.groups[2].refill_from = vec!["missing".into()];
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/refill_from/0");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+
+        let mut r = presets::freecell();
+        r.deal.push(DealStep::to("missing").each(1));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/deal/1/to");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+
+        let mut r = presets::freecell();
+        r.win = WinRule::Empty(vec!["tableau".into(), "missing".into()]);
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/win/empty/1");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+
+        let mut r = presets::freecell();
+        r.aux = Some(AuxRules::new([0, 0]).gate(
+            AuxEvent::Deal,
+            AuxCond::AnyEmpty {
+                group: "missing".into(),
+            },
+        ));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/aux/gates/0/require/any_empty/group");
+        assert_eq!(e.kind, RulesErrorKind::UnknownGroup);
+
+        // CapacityExceeded: too many groups, too many piles, pack too large.
+        let mut r = presets::freecell();
+        for i in 0..65 {
+            r.groups
+                .push(GroupRules::new(&format!("g{i}"), PileKind::Cell, 1));
+        }
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups");
+        assert_eq!(e.kind, RulesErrorKind::CapacityExceeded);
+
+        let mut r = presets::freecell();
+        r.groups[2].count = 2000;
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/groups/2/count");
+        assert_eq!(e.kind, RulesErrorKind::CapacityExceeded);
+
+        let mut r = presets::freecell();
+        r.pack.copies = 100;
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/pack");
+        assert_eq!(e.kind, RulesErrorKind::CapacityExceeded);
+
+        // Deal count/value errors.
+        let mut r = presets::klondike1();
+        r.deal.pop();
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/deal");
+        assert_eq!(e.kind, RulesErrorKind::InvalidCount);
+
+        let mut r = presets::freecell();
+        r.deal[0].piles = Some(vec![99]);
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/deal/0/piles/0");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+
+        // Aux invalid slot and incompatible op.
+        let mut r = presets::freecell();
+        r.aux = Some(AuxRules::new([0, 0]).update(AuxEvent::Deal, None, 2, AuxOp::Set(1)));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/aux/updates/0/slot");
+        assert_eq!(e.kind, RulesErrorKind::InvalidValue);
+
+        let mut r = presets::freecell();
+        r.aux = Some(AuxRules::new([0, 0]).update(AuxEvent::Deal, None, 0, AuxOp::SourcePile));
+        let e = Game::new(r).unwrap_err();
+        assert_eq!(e.path, "/aux/updates/0/op");
+        assert_eq!(e.kind, RulesErrorKind::IncompatibleRules);
     }
 
     #[test]

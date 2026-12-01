@@ -2,7 +2,7 @@
 
 use crate::rules::*;
 
-use super::{err, Game, Op, RulesError, State};
+use super::{err_at, Game, Op, RulesError, RulesErrorKind, State};
 
 /// An event as the rules name it, with groups resolved to numbers.
 #[derive(Clone, Debug)]
@@ -55,85 +55,124 @@ fn cmp(c: AuxCmp, a: i16, b: i16) -> bool {
     }
 }
 
-fn compile_event(rules: &Rules, e: &AuxEvent) -> Result<CEvent, RulesError> {
-    let find = |n: &str| {
+fn compile_event(rules: &Rules, e: &AuxEvent, path: &str) -> Result<CEvent, RulesError> {
+    let find = |n: &str, field: &str| {
         rules
             .groups
             .iter()
             .position(|g| g.name == n)
             .map(|i| i as u16)
-            .ok_or_else(|| RulesError(format!("aux: no group named {n:?}")))
+            .ok_or_else(|| {
+                RulesError::at(
+                    format!("{path}/{field}"),
+                    RulesErrorKind::UnknownGroup,
+                    format!("aux: no group named {n:?}"),
+                )
+            })
     };
-    let opt = |n: &Option<String>| n.as_deref().map(find).transpose();
+    let opt = |n: &Option<String>, field: &str| n.as_deref().map(|s| find(s, field)).transpose();
     Ok(match e {
         AuxEvent::Deal => CEvent::Deal,
         AuxEvent::Transfer { from, to } => CEvent::Transfer {
-            from: opt(from)?,
-            to: opt(to)?,
+            from: opt(from, "transfer/from")?,
+            to: opt(to, "transfer/to")?,
         },
         AuxEvent::Extract => CEvent::Extract,
-        AuxEvent::Refill { group } => CEvent::Refill { group: opt(group)? },
+        AuxEvent::Refill { group } => CEvent::Refill {
+            group: opt(group, "refill/group")?,
+        },
         #[allow(unreachable_patterns)]
-        _ => return err("aux: unsupported event"),
+        _ => return err_at(path, RulesErrorKind::InvalidValue, "aux: unsupported event"),
     })
 }
 
-fn compile_cond(rules: &Rules, c: &AuxCond, ev: &CEvent) -> Result<CCond, RulesError> {
-    let find = |n: &str| {
+fn compile_cond(rules: &Rules, c: &AuxCond, ev: &CEvent, path: &str) -> Result<CCond, RulesError> {
+    let find = |n: &str, subpath: &str| {
         rules
             .groups
             .iter()
             .position(|g| g.name == n)
             .map(|i| i as u16)
-            .ok_or_else(|| RulesError(format!("aux: no group named {n:?}")))
+            .ok_or_else(|| {
+                RulesError::at(
+                    format!("{path}{subpath}"),
+                    RulesErrorKind::UnknownGroup,
+                    format!("aux: no group named {n:?}"),
+                )
+            })
     };
-    let slot_ok = |slot: u8| {
+    let slot_ok = |slot: u8, subpath: &str| {
         if slot < 2 {
             Ok(slot)
         } else {
-            err(format!("aux: counter {slot} does not exist (0 or 1)"))
+            err_at(
+                format!("{path}{subpath}"),
+                RulesErrorKind::InvalidValue,
+                format!("aux: counter {slot} does not exist (0 or 1)"),
+            )
         }
     };
     let is_move = matches!(ev, CEvent::Transfer { .. });
     Ok(match c {
         AuxCond::Counter { slot, cmp, value } => CCond::Counter {
-            slot: slot_ok(*slot)?,
+            slot: slot_ok(*slot, "/counter/slot")?,
             cmp: *cmp,
             value: *value,
         },
-        AuxCond::AnyEmpty { group } => CCond::AnyEmpty(find(group)?),
-        AuxCond::AnyNonEmpty { group } => CCond::AnyNonEmpty(find(group)?),
+        AuxCond::AnyEmpty { group } => CCond::AnyEmpty(find(group, "/any_empty/group")?),
+        AuxCond::AnyNonEmpty { group } => CCond::AnyNonEmpty(find(group, "/any_non_empty/group")?),
         AuxCond::RankIsCounter { slot, offset } => {
             if !is_move {
-                return err("aux: rank_is_counter needs a transfer event");
+                return err_at(
+                    format!("{path}/rank_is_counter"),
+                    RulesErrorKind::IncompatibleRules,
+                    "aux: rank_is_counter needs a transfer event",
+                );
             }
             CCond::RankIsCounter {
-                slot: slot_ok(*slot)?,
+                slot: slot_ok(*slot, "/rank_is_counter/slot")?,
                 offset: *offset,
             }
         }
         AuxCond::SharesSetWithSource { slot, sets } => {
             if !is_move {
-                return err("aux: shares_set_with_source needs a transfer event");
+                return err_at(
+                    format!("{path}/shares_set_with_source"),
+                    RulesErrorKind::IncompatibleRules,
+                    "aux: shares_set_with_source needs a transfer event",
+                );
             }
             CCond::SharesSet {
-                slot: slot_ok(*slot)?,
+                slot: slot_ok(*slot, "/shares_set_with_source/slot")?,
                 sets: sets.clone(),
             }
         }
-        AuxCond::Not(c) => CCond::Not(Box::new(compile_cond(rules, c, ev)?)),
+        AuxCond::Not(c) => CCond::Not(Box::new(compile_cond(
+            rules,
+            c,
+            ev,
+            &format!("{path}/not"),
+        )?)),
         AuxCond::All(v) => CCond::All(
             v.iter()
-                .map(|c| compile_cond(rules, c, ev))
+                .enumerate()
+                .map(|(i, c)| compile_cond(rules, c, ev, &format!("{path}/all/{i}")))
                 .collect::<Result<_, _>>()?,
         ),
         AuxCond::Any(v) => CCond::Any(
             v.iter()
-                .map(|c| compile_cond(rules, c, ev))
+                .enumerate()
+                .map(|(i, c)| compile_cond(rules, c, ev, &format!("{path}/any/{i}")))
                 .collect::<Result<_, _>>()?,
         ),
         #[allow(unreachable_patterns)]
-        _ => return err("aux: unsupported condition"),
+        _ => {
+            return err_at(
+                path,
+                RulesErrorKind::InvalidValue,
+                "aux: unsupported condition",
+            )
+        }
     })
 }
 
@@ -153,39 +192,57 @@ pub(crate) fn compile_aux(rules: &Rules) -> Result<Option<CompiledAux>, RulesErr
         gates: Vec::new(),
         positional: false,
     };
-    for u in &a.updates {
+    for (i, u) in a.updates.iter().enumerate() {
         if u.slot >= 2 {
-            return err(format!("aux: counter {} does not exist (0 or 1)", u.slot));
+            return err_at(
+                format!("/aux/updates/{i}/slot"),
+                RulesErrorKind::InvalidValue,
+                format!("aux: counter {} does not exist (0 or 1)", u.slot),
+            );
         }
-        let ev = compile_event(rules, &u.on)?;
+        let ev = compile_event(rules, &u.on, &format!("/aux/updates/{i}/on"))?;
         if matches!(ev, CEvent::Refill { .. }) {
-            return err("aux: refills can be gated, not counted");
+            return err_at(
+                format!("/aux/updates/{i}/on"),
+                RulesErrorKind::IncompatibleRules,
+                "aux: refills can be gated, not counted",
+            );
         }
         match &u.op {
             AuxOp::SourcePile => {
                 if !matches!(ev, CEvent::Transfer { .. }) {
-                    return err("aux: source_pile needs a transfer event");
+                    return err_at(
+                        format!("/aux/updates/{i}/op"),
+                        RulesErrorKind::IncompatibleRules,
+                        "aux: source_pile needs a transfer event",
+                    );
                 }
                 out.positional = true;
             }
             AuxOp::Add {
                 modulo: Some(m), ..
-            } if *m <= 0 => return err("aux: modulo must be positive"),
+            } if *m <= 0 => {
+                return err_at(
+                    format!("/aux/updates/{i}/op/add/modulo"),
+                    RulesErrorKind::InvalidCount,
+                    "aux: modulo must be positive",
+                )
+            }
             _ => {}
         }
         let when = u
             .when
             .as_ref()
-            .map(|c| compile_cond(rules, c, &ev))
+            .map(|c| compile_cond(rules, c, &ev, &format!("/aux/updates/{i}/when")))
             .transpose()?;
         if when.as_ref().is_some_and(uses_source_index) {
             out.positional = true;
         }
         out.updates.push((ev, when, u.slot, u.op.clone()));
     }
-    for g in &a.gates {
-        let ev = compile_event(rules, &g.on)?;
-        let c = compile_cond(rules, &g.require, &ev)?;
+    for (i, g) in a.gates.iter().enumerate() {
+        let ev = compile_event(rules, &g.on, &format!("/aux/gates/{i}/on"))?;
+        let c = compile_cond(rules, &g.require, &ev, &format!("/aux/gates/{i}/require"))?;
         if uses_source_index(&c) {
             out.positional = true;
         }

@@ -3,7 +3,7 @@
 use crate::card::{Card, REAL_FACES};
 use crate::rng::Rng;
 
-use super::{err, Game, RulesError, State};
+use super::{err_at, Game, RulesError, RulesErrorKind, State};
 use crate::rules::{DealRoute, SetAside};
 
 /// Where each card taken for a set-aside deal goes, in the order taken: `Some(i)` to the `i`th
@@ -112,7 +112,11 @@ impl Game {
         expect.sort();
         got.sort();
         if expect != got {
-            return err("deck is not exactly the game's pack");
+            return err_at(
+                "",
+                RulesErrorKind::InvalidValue,
+                "deck is not exactly the game's pack",
+            );
         }
         let mut s = self.deal_from(d)?;
         self.pick_target_card(&mut s, None)?;
@@ -150,7 +154,11 @@ impl Game {
             }
         }
         if candidates.is_empty() {
-            return err("target_card: no valid target card left after excluding initial piles");
+            return err_at(
+                "/win/target_card/exclude_piles",
+                RulesErrorKind::IncompatibleRules,
+                "target_card: no valid target card left after excluding initial piles",
+            );
         }
         let idx = match rng {
             Some(r) => r.below(candidates.len() as u64) as usize,
@@ -258,20 +266,30 @@ impl Game {
             seed: 0,
             aux: self.aux_initial,
         };
-        for step in &self.rules.deal {
+        for (step_idx, step) in self.rules.deal.iter().enumerate() {
             let gi = self
                 .groups
                 .iter()
                 .position(|g| g.name == step.to)
-                .ok_or_else(|| RulesError(format!("deal: no group named {:?}", step.to)))?;
+                .ok_or_else(|| {
+                    RulesError::at(
+                        format!("/deal/{step_idx}/to"),
+                        RulesErrorKind::UnknownGroup,
+                        format!("deal: no group named {:?}", step.to),
+                    )
+                })?;
             let g = &self.groups[gi];
             let piles: Vec<u16> = match &step.piles {
                 None => g.piles().collect(),
                 Some(ix) => {
                     let mut v = Vec::new();
-                    for &i in ix {
+                    for (pi, &i) in ix.iter().enumerate() {
                         if i >= g.count {
-                            return err(format!("deal: {:?} has no pile {i}", step.to));
+                            return err_at(
+                                format!("/deal/{step_idx}/piles/{pi}"),
+                                RulesErrorKind::InvalidValue,
+                                format!("deal: {:?} has no pile {i}", step.to),
+                            );
                         }
                         v.push(g.start + i);
                     }
@@ -279,7 +297,11 @@ impl Game {
                 }
             };
             if piles.is_empty() {
-                return err("deal: no piles selected");
+                return err_at(
+                    format!("/deal/{step_idx}/piles"),
+                    RulesErrorKind::InvalidCount,
+                    "deal: no piles selected",
+                );
             }
             let mut passed: Vec<Card> = Vec::new();
             let orient = |c: Card| if step.face_up { c } else { c.down() };
@@ -290,7 +312,11 @@ impl Game {
             };
             if let Some(sa) = &step.set_aside {
                 let rounds = step.count.ok_or_else(|| {
-                    RulesError("deal: set_aside needs the number of rounds in count".into())
+                    RulesError::at(
+                        format!("/deal/{step_idx}/count"),
+                        RulesErrorKind::InvalidCount,
+                        "deal: set_aside needs the number of rounds in count",
+                    )
                 })?;
                 let plan = plan_set_aside(sa, rounds, piles.len(), || deck.pop_front());
                 for (dest, c) in plan {
@@ -301,7 +327,11 @@ impl Game {
                 }
             } else if step.of_base {
                 let base = s.base_rank.ok_or_else(|| {
-                    RulesError("deal: of_base requires an earlier set_base step".into())
+                    RulesError::at(
+                        format!("/deal/{step_idx}/of_base"),
+                        RulesErrorKind::IncompatibleRules,
+                        "deal: of_base requires an earlier set_base step",
+                    )
                 })?;
                 let limit = step.count.map(|c| c as usize * piles.len());
                 let mut taken = Vec::new();
@@ -327,7 +357,11 @@ impl Game {
                                     && prev.is_some_and(|p| p.color() == c.color()))
                         })
                         .ok_or_else(|| {
-                            RulesError(format!("deal: no card of rank {r} left to take"))
+                            RulesError::at(
+                                format!("/deal/{step_idx}/ranks/{i}"),
+                                RulesErrorKind::InvalidValue,
+                                format!("deal: no card of rank {r} left to take"),
+                            )
                         })?;
                     let c = deck.remove(at).unwrap();
                     prev = Some(c);
@@ -345,7 +379,11 @@ impl Game {
                                         && want_suit.is_none_or(|s| c.suit() == s)
                                 })
                                 .ok_or_else(|| {
-                                    RulesError(format!("deal: no matching card left for {p}"))
+                                    RulesError::at(
+                                        format!("/deal/{step_idx}/ranks"),
+                                        RulesErrorKind::InvalidCount,
+                                        format!("deal: no matching card left for {p}"),
+                                    )
                                 })?;
                             let c = deck.remove(at).unwrap();
                             put(&mut s, p, c);
@@ -388,7 +426,11 @@ impl Game {
                             .iter()
                             .position(|c| !c.is_joker() && c.suit() == suit)
                             .ok_or_else(|| {
-                                RulesError(format!("deal: no card of suit {suit:?} left to take"))
+                                RulesError::at(
+                                    format!("/deal/{step_idx}/one_per_suit"),
+                                    RulesErrorKind::InvalidCount,
+                                    format!("deal: no card of suit {suit:?} left to take"),
+                                )
                             })?;
                         taken.push(deck.remove(at).unwrap());
                     }
@@ -399,40 +441,56 @@ impl Game {
                 }
             } else if let (Some(route), true) = (&step.route, step.rest) {
                 if let DealRoute::Chain { rank, to } = route {
-                    let tg = self
-                        .groups
-                        .iter()
-                        .find(|g| &g.name == to)
-                        .ok_or_else(|| RulesError(format!("deal: no group named {to:?}")))?;
+                    let tg = self.groups.iter().find(|g| &g.name == to).ok_or_else(|| {
+                        RulesError::at(
+                            format!("/deal/{step_idx}/route/chain/to"),
+                            RulesErrorKind::UnknownGroup,
+                            format!("deal: no group named {to:?}"),
+                        )
+                    })?;
                     let mut started = 0u16;
                     while let Some(c) = deck.pop_front() {
                         if c.rank() == *rank {
                             if started >= tg.count {
-                                return err("deal: more chain starts than piles");
+                                return err_at(
+                                    format!("/deal/{step_idx}/route"),
+                                    RulesErrorKind::InvalidCount,
+                                    "deal: more chain starts than piles",
+                                );
                             }
                             put(&mut s, tg.start + started, c);
                             started += 1;
                         } else {
                             let at = started.saturating_sub(1) as usize;
                             if at >= piles.len() {
-                                return err("deal: a routed card has no pile");
+                                return err_at(
+                                    format!("/deal/{step_idx}/route"),
+                                    RulesErrorKind::InvalidValue,
+                                    "deal: a routed card has no pile",
+                                );
                             }
                             put(&mut s, piles[at], c);
                         }
                     }
                 }
                 if let DealRoute::Split { rank, to } = route {
-                    let tg = self
-                        .groups
-                        .iter()
-                        .find(|g| &g.name == to)
-                        .ok_or_else(|| RulesError(format!("deal: no group named {to:?}")))?;
+                    let tg = self.groups.iter().find(|g| &g.name == to).ok_or_else(|| {
+                        RulesError::at(
+                            format!("/deal/{step_idx}/route/split/to"),
+                            RulesErrorKind::UnknownGroup,
+                            format!("deal: no group named {to:?}"),
+                        )
+                    })?;
                     let (mut started, mut others) = (0u16, 0u16);
                     while others < step.limit.unwrap_or(u16::MAX) {
                         let Some(c) = deck.pop_front() else { break };
                         if c.rank() == *rank {
                             if started >= tg.count {
-                                return err("deal: more split cards than piles");
+                                return err_at(
+                                    format!("/deal/{step_idx}/route"),
+                                    RulesErrorKind::InvalidCount,
+                                    "deal: more split cards than piles",
+                                );
                             }
                             put(&mut s, tg.start + started, c);
                             started += 1;
@@ -458,7 +516,11 @@ impl Game {
                             .unwrap_or(0),
                     };
                     if at >= piles.len() {
-                        return err("deal: a routed card has no pile");
+                        return err_at(
+                            format!("/deal/{step_idx}/route"),
+                            RulesErrorKind::InvalidValue,
+                            "deal: a routed card has no pile",
+                        );
                     }
                     put(&mut s, piles[at], c);
                 }
@@ -504,7 +566,11 @@ impl Game {
                 && piles.iter().any(|&p| self.pile_fixed_suit(p).is_some())
             {
                 let Some(c) = deck.pop_front() else {
-                    return err("deal: ran out of cards");
+                    return err_at(
+                        format!("/deal/{step_idx}"),
+                        RulesErrorKind::InvalidCount,
+                        "deal: ran out of cards",
+                    );
                 };
                 let target = piles
                     .iter()
@@ -516,20 +582,22 @@ impl Game {
                 let counts: Vec<u16> = match (&step.counts, step.count) {
                     (Some(c), _) => {
                         if c.len() != piles.len() {
-                            return err(format!(
-                                "deal to {:?}: counts has the wrong length",
-                                step.to
-                            ));
+                            return err_at(
+                                format!("/deal/{step_idx}/counts"),
+                                RulesErrorKind::InvalidCount,
+                                format!("deal to {:?}: counts has the wrong length", step.to),
+                            );
                         }
                         c.clone()
                     }
                     (None, Some(n)) => vec![n; piles.len()],
                     (None, None) if step.collect.is_some() => vec![0; piles.len()],
                     (None, None) => {
-                        return err(format!(
-                            "deal to {:?}: give count, counts, rest or ranks",
-                            step.to
-                        ))
+                        return err_at(
+                            format!("/deal/{step_idx}"),
+                            RulesErrorKind::InvalidValue,
+                            format!("deal to {:?}: give count, counts, rest or ranks", step.to),
+                        )
                     }
                 };
                 let rows = counts.iter().copied().max().unwrap_or(0);
@@ -551,7 +619,11 @@ impl Game {
                                 if allow_short {
                                     break 'deal_rows;
                                 }
-                                return err("deal: ran out of cards");
+                                return err_at(
+                                    format!("/deal/{step_idx}"),
+                                    RulesErrorKind::InvalidCount,
+                                    "deal: ran out of cards",
+                                );
                             };
                             let mut c = c;
                             loop {
@@ -563,7 +635,11 @@ impl Game {
                                                 if allow_short {
                                                     break 'deal_rows;
                                                 }
-                                                return err("deal: ran out of cards");
+                                                return err_at(
+                                                    format!("/deal/{step_idx}"),
+                                                    RulesErrorKind::InvalidCount,
+                                                    "deal: ran out of cards",
+                                                );
                                             };
                                             c = n;
                                             continue;
@@ -636,7 +712,11 @@ impl Game {
             }
         }
         if !deck.is_empty() {
-            return err(format!("deal leaves {} cards undealt", deck.len()));
+            return err_at(
+                "/deal",
+                RulesErrorKind::InvalidCount,
+                format!("deal leaves {} cards undealt", deck.len()),
+            );
         }
         let mut j = Vec::new();
         self.settle(&mut s, &mut j);
