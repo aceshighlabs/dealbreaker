@@ -39,6 +39,8 @@ pub mod hint;
 pub mod hooks;
 pub mod io;
 pub mod presets;
+#[doc(hidden)]
+pub mod protocol;
 pub mod rng;
 pub mod rules;
 #[cfg(feature = "schema")]
