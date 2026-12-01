@@ -175,7 +175,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
     /// [`maximize`].
     fn ranked(&mut self, s: &mut State) -> Vec<(Move, u32)> {
         let g = self.g;
-        let sc = g.score.as_ref().expect("scored game");
+        let Some(sc) = g.score.as_ref() else {
+            return Vec::new();
+        };
         let mut moves = std::mem::take(&mut self.scratch);
         moves.clear();
         g.gen_actions(s, None, &mut moves);
@@ -200,8 +202,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
     /// k-th action leaves on top of the waste.
     fn talon_moves(&mut self, s: &mut State, out: &mut Vec<Move>) {
         let g = self.g;
-        let waste = g.waste.expect("compression needs a waste");
-        let st = g.stock.as_ref().unwrap();
+        let (Some(waste), Some(st)) = (g.waste, g.stock.as_ref()) else {
+            return;
+        };
         let mark = self.journal.len();
         let mut k: u16 = 0;
         let mut redeals_seen = 0u32;
@@ -256,7 +259,13 @@ impl<'g, 'c> Ctx<'g, 'c> {
             };
         }
         let g = self.g;
-        let sc = g.score.as_ref().expect("scored game");
+        let Some(sc) = g.score.as_ref() else {
+            return Probe {
+                found: None,
+                complete: true,
+                states: 0,
+            };
+        };
         let mut s = start.clone();
         // Slack left when each position was last entered: enter again only with more.
         let mut seen: std::collections::HashMap<u128, u32, BuildU128> =
@@ -338,7 +347,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     found = Some((v, path.iter().map(|&(m, _)| m).collect()));
                     need = v + 1;
                 }
-                let (_, mark) = path.pop().unwrap();
+                path.pop();
                 self.unplay(&mut s, mark);
             } else {
                 frames.push(Frame {
@@ -365,7 +374,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
     /// Follow the best-bound move until the game ends.
     fn greedy(&mut self, start: &State) -> (u32, Vec<Move>) {
         let g = self.g;
-        let sc = g.score.as_ref().expect("scored game");
+        let Some(sc) = g.score.as_ref() else {
+            return (0, Vec::new());
+        };
         let mut s = start.clone();
         let mut line = Vec::new();
         while let Some(&(mv, _)) = self.ranked(&mut s).first() {

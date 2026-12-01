@@ -795,8 +795,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
             return;
         }
         // Walk the talon once in place, evaluating each playable waste card at its current depth k.
-        let waste = g.waste.expect("compression needs a waste");
-        let st = g.stock.as_ref().unwrap();
+        let (Some(waste), Some(st)) = (g.waste, g.stock.as_ref()) else {
+            return;
+        };
         let waste_accept_mask: Option<u64> = if g.simple_talon_filter {
             let wgi = g.pile_group[waste as usize] as usize;
             let mut mask = 0u64;
@@ -819,9 +820,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     && tg.accepts_from & (1u64 << wgi) != 0
                     && tr.non_empty_max_accept >= 1
                 {
-                    let top = *dst.last().unwrap();
-                    if top.is_face_up() {
-                        mask |= tr.fits[top.face() as usize];
+                    if let Some(&top) = dst.last() {
+                        if top.is_face_up() {
+                            mask |= tr.fits[top.face() as usize];
+                        }
                     }
                 }
             }
@@ -1071,27 +1073,29 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         let src = &s.piles[from as usize];
                         let dst = &s.piles[to as usize];
                         let n = count as usize;
-                        if !dst.is_empty() && n < src.len() {
-                            let exposed = src[src.len() - n - 1];
-                            let bottom = src[src.len() - n];
-                            let top_to = *dst.last().unwrap();
-                            if exposed.is_face_up()
-                                && top_to.is_face_up()
-                                && (fr.fits[exposed.face() as usize] >> bottom.face()) & 1 != 0
-                                && fr.fits[exposed.face() as usize]
-                                    == fr.fits[top_to.face() as usize]
-                            {
-                                let can_found = (0..g.num_piles() as u16)
-                                    .filter(|&p| g.pile_kind(p) == PileKind::Foundation)
-                                    .any(|p| match s.piles[p as usize].last() {
-                                        None => g.empty_accepts(p, exposed, s),
-                                        Some(t) => {
-                                            g.rule(p).fits[t.face() as usize] >> exposed.face() & 1
-                                                != 0
-                                        }
-                                    });
-                                if !can_found {
-                                    return false;
+                        if let Some(&top_to) = dst.last() {
+                            if n < src.len() {
+                                let exposed = src[src.len() - n - 1];
+                                let bottom = src[src.len() - n];
+                                if exposed.is_face_up()
+                                    && top_to.is_face_up()
+                                    && (fr.fits[exposed.face() as usize] >> bottom.face()) & 1 != 0
+                                    && fr.fits[exposed.face() as usize]
+                                        == fr.fits[top_to.face() as usize]
+                                {
+                                    let can_found = (0..g.num_piles() as u16)
+                                        .filter(|&p| g.pile_kind(p) == PileKind::Foundation)
+                                        .any(|p| match s.piles[p as usize].last() {
+                                            None => g.empty_accepts(p, exposed, s),
+                                            Some(t) => {
+                                                g.rule(p).fits[t.face() as usize] >> exposed.face()
+                                                    & 1
+                                                    != 0
+                                            }
+                                        });
+                                    if !can_found {
+                                        return false;
+                                    }
                                 }
                             }
                         }
@@ -1204,7 +1208,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     {
                         return Some(m);
                     }
-                    let card = *s.piles[from as usize].last().unwrap();
+                    let Some(&card) = s.piles[from as usize].last() else {
+                        continue;
+                    };
                     let counts = on_found.get_or_insert_with(|| self.foundation_counts(s));
                     // With multiple copies, autoplaying an earlier copy can consume the only
                     // foundation slot another copy on the table needs to uncover a buried card.
@@ -1256,7 +1262,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     if let crate::rules::RemovalKind::PairsSum { total, .. } =
                         g.removal[rule as usize].kind
                     {
-                        let r = s.piles[piles[0] as usize].last().unwrap().rank();
+                        let Some(&c) = s.piles[piles[0] as usize].last() else {
+                            continue;
+                        };
+                        let r = c.rank();
                         let partner = total.checked_sub(r).filter(|p| (1..=13).contains(p));
                         if partner.is_none_or(|p| g.rank_idx[p as usize] == 255) {
                             return Some(m);

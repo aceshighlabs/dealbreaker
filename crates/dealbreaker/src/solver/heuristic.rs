@@ -487,7 +487,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
             let want = length.unwrap_or(g.total_cards) as usize;
             h += pw * want.saturating_sub(s.piles[p].len()) as u32;
         } else if has_build {
-            let fits = g.row_win_fits.as_ref().unwrap();
+            let Some(fits) = g.row_win_fits.as_ref() else {
+                return h;
+            };
             let mut bad = 0u32;
             let mut complete_cards = 0usize;
             let mut open_piles = 0u32;

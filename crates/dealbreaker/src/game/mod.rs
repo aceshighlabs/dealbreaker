@@ -1243,11 +1243,9 @@ impl Game {
         if self.redeal.is_some() {
             return Step::Redeal;
         }
-        let st = self.stock.as_ref().unwrap();
-        if s.piles[st.pile as usize].is_empty() {
-            Step::Redeal
-        } else {
-            Step::Deal
+        match &self.stock {
+            Some(st) if s.piles[st.pile as usize].is_empty() => Step::Redeal,
+            _ => Step::Deal,
         }
     }
 

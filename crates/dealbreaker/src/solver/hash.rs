@@ -177,7 +177,8 @@ impl<'g, 'c> Ctx<'g, 'c> {
             let pre = &mut self.prefix[i];
             pre.truncate(p.len() + 1);
             while pre.len() <= p.len() {
-                let h = prefix_step(*pre.last().unwrap(), p[pre.len() - 1].to_byte());
+                let prev = pre.last().copied().unwrap_or(PREFIX_SEED);
+                let h = prefix_step(prev, p[pre.len() - 1].to_byte());
                 pre.push(h);
             }
             finish_prefix(pre[p.len()], p.len())
@@ -240,14 +241,16 @@ impl<'g, 'c> Ctx<'g, 'c> {
         }
         if g.free_draw1_talon {
             // Order and stock/waste split do not affect reachability: hash as a face multiset.
-            let sp = g.stock.as_ref().unwrap().pile as usize;
-            let wp = g.waste.unwrap() as usize;
-            let mut sum = 0u128;
-            for &c in s.piles[sp].iter().chain(s.piles[wp].iter()) {
-                sum = sum.wrapping_add(prefix_step(PREFIX_SEED, c.face()));
+            if let (Some(st), Some(wp)) = (g.stock.as_ref(), g.waste) {
+                let sp = st.pile as usize;
+                let wp = wp as usize;
+                let mut sum = 0u128;
+                for &c in s.piles[sp].iter().chain(s.piles[wp].iter()) {
+                    sum = sum.wrapping_add(prefix_step(PREFIX_SEED, c.face()));
+                }
+                h.write_u128(sum);
+                h.write_u128((s.piles[sp].len() + s.piles[wp].len()) as u128);
             }
-            h.write_u128(sum);
-            h.write_u128((s.piles[sp].len() + s.piles[wp].len()) as u128);
         }
         h.write_u128(s.redeals_used as u128);
         h.write_u128(s.base_rank.unwrap_or(0) as u128);

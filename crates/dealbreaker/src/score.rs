@@ -696,8 +696,11 @@ impl Score {
     ) -> u32 {
         let has_starter = starter.total > 0;
         // A starter of one known real card is fixed; otherwise it's one more free choice.
-        let known = (starter.total == 1 && starter.jokers == 0)
-            .then(|| (1..14).find(|&r| starter.rank[r] > 0).unwrap());
+        let known = if starter.total == 1 && starter.jokers == 0 {
+            (1..14).find(|&r| starter.rank[r] > 0)
+        } else {
+            None
+        };
         let fixed_n: usize =
             have.rank.iter().map(|&c| c as usize).sum::<usize>() + usize::from(known.is_some());
         let free = (have.jokers + slots) as usize + usize::from(has_starter && known.is_none());
