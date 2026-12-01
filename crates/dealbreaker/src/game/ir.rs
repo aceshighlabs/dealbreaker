@@ -1263,6 +1263,11 @@ fn compile_target(
     }
 }
 
+/// Maximum allowed nesting depth for a compiled [`Cond`] expression tree.
+pub(crate) const MAX_COND_DEPTH: usize = 32;
+/// Maximum allowed total AST nodes in a single compiled [`Cond`] expression tree.
+pub(crate) const MAX_COND_NODES: usize = 512;
+
 /// Compile a [`Cond`] expression into a [`CompiledCond`] with resolved indices.
 pub(crate) fn compile_cond(
     cond: &Cond,
@@ -1273,6 +1278,39 @@ pub(crate) fn compile_cond(
     waste_pile: Option<u16>,
     path: &str,
 ) -> Result<CompiledCond, RulesError> {
+    let mut nodes = 0usize;
+    compile_cond_inner(
+        cond, rules, groups, self_gi, stock_pile, waste_pile, path, 0, &mut nodes,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_cond_inner(
+    cond: &Cond,
+    rules: &Rules,
+    groups: &[Group],
+    self_gi: u16,
+    stock_pile: Option<u16>,
+    waste_pile: Option<u16>,
+    path: &str,
+    depth: usize,
+    nodes: &mut usize,
+) -> Result<CompiledCond, RulesError> {
+    if depth > MAX_COND_DEPTH {
+        return err_at(
+            path,
+            RulesErrorKind::CapacityExceeded,
+            format!("condition nesting exceeds maximum depth {MAX_COND_DEPTH}"),
+        );
+    }
+    *nodes += 1;
+    if *nodes > MAX_COND_NODES {
+        return err_at(
+            path,
+            RulesErrorKind::CapacityExceeded,
+            format!("condition exceeds maximum node count {MAX_COND_NODES}"),
+        );
+    }
     match cond {
         Cond::Empty(t) => Ok(CompiledCond::Empty(compile_target(
             t,
@@ -1360,7 +1398,7 @@ pub(crate) fn compile_cond(
             cmp: *cmp,
             n: *n,
         }),
-        Cond::Not(inner) => Ok(CompiledCond::Not(Box::new(compile_cond(
+        Cond::Not(inner) => Ok(CompiledCond::Not(Box::new(compile_cond_inner(
             inner,
             rules,
             groups,
@@ -1368,11 +1406,13 @@ pub(crate) fn compile_cond(
             stock_pile,
             waste_pile,
             &format!("{path}/not"),
+            depth + 1,
+            nodes,
         )?))),
         Cond::All(items) => {
             let mut out = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {
-                out.push(compile_cond(
+                out.push(compile_cond_inner(
                     item,
                     rules,
                     groups,
@@ -1380,6 +1420,8 @@ pub(crate) fn compile_cond(
                     stock_pile,
                     waste_pile,
                     &format!("{path}/all/{i}"),
+                    depth + 1,
+                    nodes,
                 )?);
             }
             Ok(CompiledCond::All(out))
@@ -1387,7 +1429,7 @@ pub(crate) fn compile_cond(
         Cond::Any(items) => {
             let mut out = Vec::with_capacity(items.len());
             for (i, item) in items.iter().enumerate() {
-                out.push(compile_cond(
+                out.push(compile_cond_inner(
                     item,
                     rules,
                     groups,
@@ -1395,6 +1437,8 @@ pub(crate) fn compile_cond(
                     stock_pile,
                     waste_pile,
                     &format!("{path}/any/{i}"),
+                    depth + 1,
+                    nodes,
                 )?);
             }
             Ok(CompiledCond::Any(out))
@@ -1930,5 +1974,38 @@ mod tests {
         let eff_stock = cc_stock.effects(Some(1), g.stock_pile, g.waste);
         assert!(eff_stock.contains(EffectFlags::READS_EMPTY_PILES));
         assert!(eff_stock.contains(EffectFlags::DISABLES_TALON_COMPRESS));
+    }
+
+    #[test]
+    fn cond_depth_and_node_limits_are_enforced() {
+        let g = crate::game::Game::new(crate::presets::klondike1()).unwrap();
+        let compile = |cond: &Cond| {
+            compile_cond(
+                cond,
+                &g.rules,
+                &g.groups,
+                3,
+                g.stock_pile,
+                g.waste,
+                "/groups/3/can_accept_if",
+            )
+        };
+
+        // Nesting of exactly MAX_COND_DEPTH (32 `Not` wrappers around a leaf) compiles cleanly.
+        let mut ok_cond = Cond::Empty(Target::Stock);
+        for _ in 0..MAX_COND_DEPTH {
+            ok_cond = Cond::Not(Box::new(ok_cond));
+        }
+        assert!(compile(&ok_cond).is_ok());
+
+        // One more level exceeds MAX_COND_DEPTH.
+        let too_deep = Cond::Not(Box::new(ok_cond));
+        let err = compile(&too_deep).unwrap_err();
+        assert_eq!(err.kind, RulesErrorKind::CapacityExceeded);
+
+        // Flat `All` with > MAX_COND_NODES leaves exceeds node cap without hitting depth cap.
+        let too_wide = Cond::All(vec![Cond::Empty(Target::Stock); MAX_COND_NODES]);
+        let err = compile(&too_wide).unwrap_err();
+        assert_eq!(err.kind, RulesErrorKind::CapacityExceeded);
     }
 }

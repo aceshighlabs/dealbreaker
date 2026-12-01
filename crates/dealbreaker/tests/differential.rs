@@ -7078,3 +7078,173 @@ fn compound_cond_effect_flags_soundness() {
     r_stock.stock = Some(st);
     check(r_stock, 0..40);
 }
+
+#[test]
+fn randomized_cond_hooks_soundness() {
+    use dealbreaker::rng::Rng;
+
+    fn pick_cmp(rng: &mut Rng) -> Cmp {
+        match rng.below(6) {
+            0 => Cmp::Eq,
+            1 => Cmp::Ne,
+            2 => Cmp::Lt,
+            3 => Cmp::Le,
+            4 => Cmp::Gt,
+            _ => Cmp::Ge,
+        }
+    }
+
+    fn pick_target(rng: &mut Rng, has_stock: bool) -> Target {
+        let n = if has_stock { 10 } else { 8 };
+        match rng.below(n) {
+            0 => Target::SelfPile,
+            1 => Target::PrevPile,
+            2 => Target::NextPile,
+            3 => Target::Group("tableau".into()),
+            4 => Target::AnyIn("tableau".into()),
+            5 => Target::AllIn("foundation".into()),
+            6 => Target::Pile {
+                group: "tableau".into(),
+                pile: rng.below(3) as u16,
+            },
+            7 => Target::Pile {
+                group: "foundation".into(),
+                pile: 0,
+            },
+            8 => Target::Stock,
+            _ => Target::Waste,
+        }
+    }
+
+    fn gen_cond(rng: &mut Rng, depth: usize, has_stock: bool, allow_from: bool) -> Cond {
+        let kind = if depth == 0 {
+            rng.below(7)
+        } else {
+            rng.below(10)
+        };
+        match kind {
+            0 => Cond::Empty(pick_target(rng, has_stock)),
+            1 => Cond::NonEmpty(pick_target(rng, has_stock)),
+            2 => Cond::Full(pick_target(rng, has_stock)),
+            3 => Cond::CardCount {
+                target: pick_target(rng, has_stock),
+                cmp: pick_cmp(rng),
+                n: rng.below(5) as usize,
+            },
+            4 => Cond::MaxPileLen {
+                group: "tableau".into(),
+                cmp: pick_cmp(rng),
+                n: rng.below(5) as usize,
+            },
+            5 => Cond::PileIndex {
+                cmp: pick_cmp(rng),
+                n: rng.below(3) as usize,
+            },
+            6 => {
+                if allow_from && rng.below(2) == 0 {
+                    Cond::From(pick_target(rng, has_stock))
+                } else if has_stock {
+                    Cond::StockCards {
+                        cmp: pick_cmp(rng),
+                        n: rng.below(5) as usize,
+                    }
+                } else {
+                    Cond::Round {
+                        cmp: pick_cmp(rng),
+                        n: rng.below(2) as u32,
+                    }
+                }
+            }
+            7 => Cond::Not(Box::new(gen_cond(rng, depth - 1, has_stock, allow_from))),
+            8 => Cond::All(vec![
+                gen_cond(rng, depth - 1, has_stock, allow_from),
+                gen_cond(rng, depth - 1, has_stock, allow_from),
+            ]),
+            _ => Cond::Any(vec![
+                gen_cond(rng, depth - 1, has_stock, allow_from),
+                gen_cond(rng, depth - 1, has_stock, allow_from),
+            ]),
+        }
+    }
+
+    let mut rng = Rng::new(0xC0AD_500D);
+    let mut tested = 0usize;
+    let mut attempt = 0usize;
+    while tested < 10 && attempt < 80 {
+        let with_stock = tested % 2 == 1;
+        attempt += 1;
+        let mut tab = GroupRules::new("tableau", PileKind::Tableau, 3)
+            .build(BuildBy::Alternate, Dir::Down)
+            .empty(EmptyRule::Any)
+            .moves(MoveUnit::Run);
+        match rng.below(4) {
+            0 => tab = tab.can_accept_if(gen_cond(&mut rng, 2, with_stock, true)),
+            1 => tab = tab.can_empty_accept_if(gen_cond(&mut rng, 2, with_stock, true)),
+            2 => tab = tab.can_leave_if(gen_cond(&mut rng, 2, with_stock, false)),
+            _ => {
+                tab = tab
+                    .can_accept_if(gen_cond(&mut rng, 1, with_stock, true))
+                    .can_leave_if(gen_cond(&mut rng, 1, with_stock, false));
+            }
+        }
+        let r = if with_stock {
+            let mut r = Rules::new(
+                &format!("rand-cond-stock-{tested}"),
+                small(1..=3, &[Suit::Spades, Suit::Hearts, Suit::Clubs], 1),
+                vec![
+                    GroupRules::new("stock", PileKind::Stock, 1),
+                    GroupRules::new("waste", PileKind::Waste, 1),
+                    GroupRules::new("foundation", PileKind::Foundation, 3)
+                        .build(BuildBy::Suit, Dir::Up)
+                        .empty(EmptyRule::Rank(1))
+                        .max_cards(3),
+                    tab,
+                ],
+                vec![
+                    DealStep::to("tableau").each(2),
+                    DealStep::to("stock").rest().down(),
+                ],
+            );
+            let mut st = StockRules::to("waste").can_deal_if(gen_cond(&mut rng, 2, true, false));
+            st.redeals = 1;
+            r.stock = Some(st);
+            r
+        } else {
+            Rules::new(
+                &format!("rand-cond-fc-{tested}"),
+                small(1..=4, &[Suit::Spades, Suit::Hearts], 1),
+                vec![
+                    GroupRules::new("cell", PileKind::Cell, 2)
+                        .empty(EmptyRule::Any)
+                        .max_cards(1)
+                        .moves(MoveUnit::Top)
+                        .can_accept_if(gen_cond(&mut rng, 1, false, true)),
+                    GroupRules::new("foundation", PileKind::Foundation, 2)
+                        .build(BuildBy::Suit, Dir::Up)
+                        .empty(EmptyRule::Rank(1))
+                        .max_cards(4),
+                    tab,
+                ],
+                vec![DealStep::to("tableau").counts(&[3, 3, 2])],
+            )
+        };
+        let g = Game::new(r.clone()).unwrap();
+        let has_win = (0..10u64).any(|seed| {
+            matches!(
+                solve(
+                    &g,
+                    &g.deal(seed),
+                    &SolveOptions::default().max_states(20_000)
+                )
+                .outcome,
+                Outcome::Solved(_)
+            )
+        });
+        if !has_win {
+            continue;
+        }
+        check(r, 0..25);
+        tested += 1;
+    }
+    assert_eq!(tested, 10, "expected 10 winnable randomized Cond variants");
+}
