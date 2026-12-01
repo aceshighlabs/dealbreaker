@@ -6,7 +6,7 @@
     {"name": "foundation", "kind": "foundation", "count": 8, "complete_runs": true},
     {"name": "tableau", "kind": "tableau", "count": 10, "build": {"by": "any", "dir": "down"}, "moves": "suit_run"}
   ],
-  "stock": {"to": "tableau", "require_no_empty": true},
+  "stock": {"to": "tableau", "can_deal_if": {"non_empty": {"all_in": "tableau"}}},
   "deal": [
     {"to": "tableau", "counts": [5, 5, 5, 5, 4, 4, 4, 4, 4, 4], "face_up": false},
     {"to": "tableau", "count": 1},

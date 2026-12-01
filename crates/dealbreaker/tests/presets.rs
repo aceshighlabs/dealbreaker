@@ -7,6 +7,34 @@ use common::{assert_wins, parallel_map};
 use dealbreaker::*;
 
 #[test]
+fn preset_files_are_v2_and_migration_is_idempotent() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("presets");
+    let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    paths.sort();
+    assert_eq!(paths.len(), 50);
+    for path in paths {
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let rules = Rules::from_json(&raw)
+            .unwrap_or_else(|e| panic!("{}: failed v2 parse: {e}", path.display()));
+        let migrated = dealbreaker::rules::migrate::migrate_v1_json(&val)
+            .unwrap_or_else(|e| panic!("{}: migrate failed: {e}", path.display()));
+        assert_eq!(
+            migrated,
+            val,
+            "{}: preset JSON should already be canonical v2",
+            path.display()
+        );
+        let rules_again = Rules::from_json(&migrated.to_string()).unwrap();
+        assert_eq!(rules, rules_again, "{}", path.display());
+    }
+}
+
+#[test]
 fn presets_compile_and_round_trip() {
     assert_eq!(presets::PRESETS.len(), 50);
     for p in presets::PRESETS {

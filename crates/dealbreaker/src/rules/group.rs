@@ -1584,11 +1584,13 @@ pub enum EmptyRule {
     Rank(u8),
     /// Only a card whose rank is in this list (e.g. `[1, 13]` for Ace or King).
     Ranks(Vec<u8>),
-    /// Only a card of the rank turned up by the deal (Canfield). See [`DealStep::set_base`].
+    /// Only a card of the rank turned up by the deal (Canfield). See
+    /// [`DealStep::set_base`](super::DealStep::set_base).
     DealtBase,
     /// Only the card this many places after the rank turned up by the deal, going round the
     /// pack's ranks: `-1` is the rank below the base (Penguin's columns, which take the card
-    /// that would sit under the foundations' base). See [`DealStep::set_base`].
+    /// that would sit under the foundations' base). See
+    /// [`DealStep::set_base`](super::DealStep::set_base).
     DealtBaseOffset(i8),
     /// In a grid: a card that could be built (by this pile's build rule) on the top card of
     /// the pile to the left; in the first column, a card of rank `first` (Montana's gaps).

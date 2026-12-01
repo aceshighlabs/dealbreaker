@@ -5,7 +5,7 @@
     {"name": "waste", "kind": "waste"},
     {"name": "tableau", "kind": "tableau", "count": 25, "moves": "none", "max_cards": 1, "accepts_from": ["waste"], "layout": {"grid": {"columns": 5}}}
   ],
-  "stock": {"to": "waste", "auto": true, "only_when_empty": true},
+  "stock": {"to": "waste", "auto": true, "can_deal_if": {"empty": {"all_in": "waste"}}},
   "deal": [
     {"to": "stock", "rest": true, "face_up": false}
   ],

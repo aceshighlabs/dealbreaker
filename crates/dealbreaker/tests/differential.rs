@@ -1252,8 +1252,10 @@ fn accept_when_stock_empty_and_empty_only() {
                 .empty(EmptyRule::Any)
                 .max_cards(13)
                 .max_accept(13)
-                .accept_only_when_empty()
-                .accept_when_stock_empty(),
+                .can_accept_if(Cond::All(vec![
+                    Cond::Empty(Target::SelfPile),
+                    Cond::Empty(Target::Stock),
+                ])),
             GroupRules::new("tableau", PileKind::Tableau, 3)
                 .build(BuildBy::Alternate, Dir::Down)
                 .moves(MoveUnit::Run)
@@ -1410,8 +1412,7 @@ fn dump_pile_safe_autoplay() {
         ],
         vec![DealStep::to("stock").rest().down()],
     );
-    let mut st = StockRules::to("waste");
-    st.only_when_empty = true;
+    let st = StockRules::to("waste").can_deal_if(Cond::Empty(Target::AllIn("waste".into())));
     r.stock = Some(st);
     check(r, 0..40);
 }
@@ -1533,7 +1534,10 @@ fn requires_prev_non_empty() {
                 .build_rule(Build::new(BuildBy::Any, Dir::Down).wrap())
                 .empty(EmptyRule::Rank(4))
                 .max_cards(4)
-                .requires_prev_non_empty()
+                .can_empty_accept_if(Cond::Any(vec![
+                    Cond::PileIndex { cmp: Cmp::Eq, n: 0 },
+                    Cond::NonEmpty(Target::PrevPile),
+                ]))
                 .pile(PileOverride::on(&[1]).empty(EmptyRule::Rank(3)))
                 .pile(PileOverride::on(&[2]).empty(EmptyRule::Rank(2))),
         ],
@@ -1713,7 +1717,7 @@ fn rotate_bottom_final_piles_and_moves_when_stock_empty() {
             GroupRules::new("stock", PileKind::Stock, 1),
             GroupRules::new("foundation", PileKind::Foundation, 2)
                 .moves(MoveUnit::Top)
-                .moves_when_stock_empty(),
+                .can_leave_if(Cond::Empty(Target::Stock)),
             GroupRules::new("tableau", PileKind::Tableau, 3)
                 .build(BuildBy::Alternate, Dir::Down)
                 .moves(MoveUnit::Run)
@@ -1892,7 +1896,8 @@ fn waste_talon_with_moves_when_stock_empty_and_min_cards_override() {
             GroupRules::new("stock", PileKind::Stock, 1),
             GroupRules::new("waste", PileKind::Waste, 1),
             GroupRules::new("foundation", PileKind::Foundation, 2),
-            GroupRules::new("reserve", PileKind::Reserve, 1).moves_when_stock_empty(),
+            GroupRules::new("reserve", PileKind::Reserve, 1)
+                .can_leave_if(Cond::Empty(Target::Stock)),
             GroupRules::new("tableau", PileKind::Tableau, 2)
                 .build(BuildBy::Any, Dir::Down)
                 .moves(MoveUnit::Top)
@@ -2327,7 +2332,8 @@ fn moves_when_empty_gates() {
         pack.clone(),
         vec![
             GroupRules::new("foundation", PileKind::Foundation, 2),
-            GroupRules::new("cell", PileKind::Cell, 1).moves_when_any_empty("reserve"),
+            GroupRules::new("cell", PileKind::Cell, 1)
+                .can_leave_if(Cond::Empty(Target::AnyIn("reserve".into()))),
             GroupRules::new("reserve", PileKind::Reserve, 2),
             GroupRules::new("tableau", PileKind::Tableau, 3)
                 .build(BuildBy::Suit, Dir::Either)
@@ -2347,7 +2353,8 @@ fn moves_when_empty_gates() {
         pack.clone(),
         vec![
             GroupRules::new("foundation", PileKind::Foundation, 2),
-            GroupRules::new("cell", PileKind::Cell, 2).moves_when_same_index_empty("reserve"),
+            GroupRules::new("cell", PileKind::Cell, 2)
+                .can_leave_if(Cond::Empty(Target::SameIndex("reserve".into()))),
             GroupRules::new("reserve", PileKind::Reserve, 2),
             GroupRules::new("tableau", PileKind::Tableau, 3)
                 .build(BuildBy::Suit, Dir::Either)
@@ -2367,7 +2374,8 @@ fn moves_when_empty_gates() {
         pack.clone(),
         vec![
             GroupRules::new("foundation", PileKind::Foundation, 2),
-            GroupRules::new("cell", PileKind::Cell, 2).moves_when_slice_empty("tableau"),
+            GroupRules::new("cell", PileKind::Cell, 2)
+                .can_leave_if(Cond::Empty(Target::Slice("tableau".into()))),
             GroupRules::new("tableau", PileKind::Tableau, 4)
                 .build(BuildBy::Suit, Dir::Either)
                 .empty(EmptyRule::Any)
@@ -2420,7 +2428,7 @@ fn swap_bases_and_all_full_win() {
         ],
     );
     let mut st = StockRules::to("tableau");
-    st.require_no_empty_group = Some("gallery".into());
+    st.can_deal_if = Some(Cond::NonEmpty(Target::AllIn("gallery".into())));
     r1.stock = Some(st);
     r1.win = WinRule::Empty(vec!["stock".into(), "tableau".into()]);
     check(r1, 0..40);
@@ -2506,7 +2514,10 @@ fn stock_redeal_shuffle_and_final_to() {
         ],
     );
     let mut st2 = StockRules::to("tableau");
-    st2.require_no_empty = true;
+    st2.can_deal_if = Some(Cond::Any(vec![
+        Cond::StockCards { cmp: Cmp::Le, n: 2 },
+        Cond::NonEmpty(Target::AllIn("tableau".into())),
+    ]));
     st2.final_to = Some("reserve".into());
     r2.stock = Some(st2);
     check(r2, 0..40);
@@ -2969,7 +2980,7 @@ fn same_base_down_or_same_locked_flip_and_suit_or_same_rank() {
     // 3) GroupRules::flip_when_same_index_full (reserve 0 flips when foundation 0 hits 3 cards).
     let mut res3 = GroupRules::new("reserve", PileKind::Reserve, 1);
     res3.no_flip = true;
-    res3.flip_when_same_index_full = Some("foundation".into());
+    res3.flip_if = Some(Cond::Full(Target::SameIndex("foundation".into())));
     let r3 = Rules::new(
         "mini-locked-flip",
         pack.clone(),
@@ -2991,7 +3002,7 @@ fn same_base_down_or_same_locked_flip_and_suit_or_same_rank() {
     // 3b) GroupRules::flip_when_same_index_non_empty (reserve i flips when foundation i is non-empty).
     let mut res3b = GroupRules::new("reserve", PileKind::Reserve, 2);
     res3b.no_flip = true;
-    res3b.flip_when_same_index_non_empty = Some("foundation".into());
+    res3b.flip_if = Some(Cond::NonEmpty(Target::SameIndex("foundation".into())));
     let r3b = Rules::new(
         "mini-nonempty-flip",
         pack.clone(),
@@ -3219,7 +3230,7 @@ fn requires_same_index_non_empty_gates_a_second_foundation_row() {
         .max_cards(1)
         .pile(PileOverride::on(&[0]).suit(Suit::Clubs))
         .pile(PileOverride::on(&[1]).suit(Suit::Hearts))
-        .requires_same_index_non_empty("low");
+        .can_accept_if(Cond::NonEmpty(Target::SameIndex("low".into())));
     let r = Rules::new(
         "mini-same-index-non-empty",
         pack,
@@ -3244,8 +3255,13 @@ fn flip_gates_open_reserve_piles_in_order() {
     let mut reserve = GroupRules::new("reserve", PileKind::Reserve, 2)
         .moves(MoveUnit::Top)
         .empty(EmptyRule::None);
-    reserve.flip_after_prev_empty = true;
-    reserve.flip_when_any_empty = Some("tableau".into());
+    reserve.flip_if = Some(Cond::All(vec![
+        Cond::Empty(Target::AnyIn("tableau".into())),
+        Cond::Any(vec![
+            Cond::PileIndex { cmp: Cmp::Eq, n: 0 },
+            Cond::Empty(Target::PrevPile),
+        ]),
+    ]));
     let r = Rules::new(
         "mini-flip-gates",
         pack,
@@ -3302,7 +3318,10 @@ fn accept_when_same_index_empty_gates_an_upper_row() {
         .empty(EmptyRule::Any)
         .moves(MoveUnit::Top)
         .accepts_from(&["lower"])
-        .accept_when_same_index_empty("lower");
+        .can_accept_if(Cond::Any(vec![
+            Cond::From(Target::SameIndex("lower".into())),
+            Cond::Empty(Target::SameIndex("lower".into())),
+        ]));
     upper.empty_accepts_from = Some(vec!["lower".into()]);
     let r = {
         let mut r = Rules::new(
@@ -3496,7 +3515,7 @@ fn elevens_style_reserves() {
             .moves(MoveUnit::Top)
             .refill_from(&["stock"]);
         if gated {
-            tableau.refill_when_empty = Some("cell".into());
+            tableau.refill_if = Some(Cond::Empty(Target::AllIn("cell".into())));
         }
         let mut r = Rules::new(
             name,
@@ -3561,7 +3580,7 @@ fn stock_requires_group_empty() {
         ],
     );
     let mut st = StockRules::to("waste");
-    st.require_group_empty = Some("cell".into());
+    st.can_deal_if = Some(Cond::Empty(Target::AllIn("cell".into())));
     r.stock = Some(st);
     r.removal = vec![RemovalRules::new(
         RemovalKind::PairsSum {
@@ -3772,7 +3791,10 @@ fn open_stock_drops_aces_by_itself() {
 #[test]
 fn reserve_flips_only_once_dealt_out() {
     let mut reserve = GroupRules::new("reserve", PileKind::Reserve, 1).moves(MoveUnit::Top);
-    reserve.flip_when_dealt_out = true;
+    reserve.flip_if = Some(Cond::All(vec![
+        Cond::Empty(Target::Stock),
+        Cond::Empty(Target::Waste),
+    ]));
     let mut r = Rules::new(
         "mini last chance",
         Pack::new(&[Suit::Clubs, Suit::Hearts], &[1, 2, 3, 4]),
@@ -3921,7 +3943,7 @@ fn rank_distance_removal_and_limited_deals() {
         );
         let mut st = StockRules::to("cell");
         st.max_deals = Some(2);
-        st.require_group_empty = Some("cell".into());
+        st.can_deal_if = Some(Cond::Empty(Target::AllIn("cell".into())));
         r.stock = Some(st);
         r.removal = vec![RemovalRules::new(
             RemovalKind::RankDistance {
@@ -3994,7 +4016,7 @@ fn same_line_removal_and_compaction_after_the_stock_is_used() {
         .moves(MoveUnit::None)
         .refill_from(&["stock"]);
     tableau.compact = true;
-    tableau.compact_when_stock_empty = true;
+    tableau.compact_if = Some(Cond::Empty(Target::Stock));
     tableau.layout = Some(Layout::Grid { columns: 3 });
     let mut r = Rules::new(
         "mini quatorze",
@@ -4284,7 +4306,7 @@ fn open_next_on_rank_and_single() {
                 .moves(MoveUnit::Top)
                 .empty(EmptyRule::Any)
                 .accept_any_on_single()
-                .empty_requires_same_index_non_empty("foundation"),
+                .can_empty_accept_if(Cond::NonEmpty(Target::SameIndex("foundation".into()))),
         ],
         vec![
             DealStep::to("tableau").piles(&[0]).each(4),
@@ -4407,7 +4429,7 @@ fn after_neighbor_and_left_empty() {
         .build(BuildBy::Suit, Dir::Up)
         .empty(EmptyRule::Rank(1))
         .max_cards(4);
-    found.from_requires_left_empty = true;
+    found.can_accept_if = Some(Cond::Empty(Target::SourceLeft));
     let rules = Rules::new(
         "mini after neighbor left empty",
         Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 3, 5, 7]),
@@ -4789,7 +4811,10 @@ fn requires_groups_and_from_pile_sets() {
                 .build(BuildBy::Alternate, Dir::Down)
                 .moves(MoveUnit::Top)
                 .empty(EmptyRule::Rank(4))
-                .requires_same_index_groups_non_empty(&["gate_a", "gate_b"]),
+                .can_accept_if(Cond::All(vec![
+                    Cond::NonEmpty(Target::SameIndex("gate_a".into())),
+                    Cond::NonEmpty(Target::SameIndex("gate_b".into())),
+                ])),
         ],
         vec![
             DealStep::to("gate_a").each(1),
@@ -4893,12 +4918,16 @@ fn redeal_from_groups_and_first_round_gates() {
                 .build(BuildBy::Any, Dir::Any)
                 .empty(EmptyRule::Any)
                 .moves(MoveUnit::Top)
-                .accept_first_round_only(),
+                .can_accept_if(Cond::Round { cmp: Cmp::Eq, n: 0 }),
             GroupRules::new("tableau", PileKind::Tableau, 2)
                 .build(BuildBy::Alternate, Dir::Down)
                 .empty(EmptyRule::Any)
                 .moves(MoveUnit::Top)
-                .moves_when_group_cards_at_least("foundation", 2),
+                .can_leave_if(Cond::CardCount {
+                    target: Target::Group("foundation".into()),
+                    cmp: Cmp::Ge,
+                    n: 2,
+                }),
         ],
         vec![
             DealStep::to("tableau").each(2),
@@ -4907,7 +4936,10 @@ fn redeal_from_groups_and_first_round_gates() {
     );
     let mut st = StockRules::to("waste")
         .redeal_from_groups(&["buffer"])
-        .only_when_empty_first_round();
+        .can_deal_if(Cond::Any(vec![
+            Cond::Round { cmp: Cmp::Ne, n: 0 },
+            Cond::Empty(Target::AllIn("waste".into())),
+        ]));
     st.redeals = 1;
     r.stock = Some(st);
     check(r, 0..40);
@@ -4930,7 +4962,7 @@ fn redeal_waste_onto_group() {
                 .empty(EmptyRule::Any)
                 .moves(MoveUnit::Top)
                 .max_cards(1)
-                .accept_first_round_only(),
+                .can_accept_if(Cond::Round { cmp: Cmp::Eq, n: 0 }),
             GroupRules::new("tableau", PileKind::Tableau, 2)
                 .build(BuildBy::Alternate, Dir::Down)
                 .empty(EmptyRule::None)
@@ -4944,7 +4976,10 @@ fn redeal_waste_onto_group() {
     let mut st = StockRules::to("waste")
         .redeal_from_groups(&["buffer"])
         .redeal_waste_onto_group()
-        .only_when_empty_first_round();
+        .can_deal_if(Cond::Any(vec![
+            Cond::Round { cmp: Cmp::Ne, n: 0 },
+            Cond::Empty(Target::AllIn("waste".into())),
+        ]));
     st.redeals = 1;
     r.stock = Some(st);
     check(r, 0..40);
@@ -4966,7 +5001,11 @@ fn min_accept_len_and_top_up() {
                 .build(BuildBy::Alternate, Dir::Down)
                 .empty(EmptyRule::None)
                 .moves(MoveUnit::Top)
-                .min_accept_len(2),
+                .can_accept_if(Cond::CardCount {
+                    target: Target::SelfPile,
+                    cmp: Cmp::Ge,
+                    n: 2,
+                }),
         ],
         vec![
             DealStep::to("tableau").counts(&[2, 1, 1]),
@@ -5146,7 +5185,7 @@ fn staging_pip_total() {
             DealStep::to("stock").rest().down(),
         ],
     );
-    r.groups[3].refill_when_empty = Some("reserve".into());
+    r.groups[3].refill_if = Some(Cond::Empty(Target::AllIn("reserve".into())));
     let mut removal = RemovalRules::new(
         RemovalKind::PairsSum {
             total: 15,
@@ -5201,7 +5240,7 @@ fn staging_limits() {
             DealStep::to("stock").rest().down(),
         ],
     );
-    r.groups[3].refill_when_empty = Some("reserve".into());
+    r.groups[3].refill_if = Some(Cond::Empty(Target::AllIn("reserve".into())));
     r.removal = vec![RemovalRules::new(
         RemovalKind::PairsSum {
             total: 100,
@@ -5242,7 +5281,7 @@ fn refill_group_on_leave_with_reshuffle() {
                 .empty(EmptyRule::None)
                 .moves(MoveUnit::Top)
                 .max_cards(1)
-                .moves_when_any_empty("draw"),
+                .can_leave_if(Cond::Empty(Target::AnyIn("draw".into()))),
         ],
         vec![
             DealStep::to("tableau").each(1),
@@ -5250,7 +5289,7 @@ fn refill_group_on_leave_with_reshuffle() {
         ],
     );
     let mut st = StockRules::to("draw");
-    st.only_when_empty = true;
+    st.can_deal_if = Some(Cond::Empty(Target::AllIn("draw".into())));
     r.stock = Some(st);
     check(r, 0..40);
 }
@@ -5278,7 +5317,7 @@ fn bookend_deal_and_any_single_pick() {
                 .max_accept(0),
             GroupRules::new("reserve", PileKind::Reserve, 2)
                 .moves(MoveUnit::AnySingle)
-                .moves_when_stock_empty(),
+                .can_leave_if(Cond::Empty(Target::Stock)),
         ],
         vec![
             DealStep::to("reserve").piles(&[0]).each(1),
@@ -5332,13 +5371,22 @@ fn joker_foundation_gated() {
             .empty(EmptyRule::Any)
             .joker_only()
             .joker_anywhere()
-            .accept_when_piles_full("foundation", &[]),
+            .can_accept_if(Cond::Full(Target::AllIn("foundation".into()))),
     );
     check(r.clone(), 0..40);
     // Only some suit foundations are required.
     let mut some = r.clone();
     some.name += ", first two only";
-    some.groups[2].accept_when_piles_full = Some(PilesFull::new("foundation", &[0, 1]));
+    some.groups[2].can_accept_if = Some(Cond::All(vec![
+        Cond::Full(Target::Pile {
+            group: "foundation".into(),
+            pile: 0,
+        }),
+        Cond::Full(Target::Pile {
+            group: "foundation".into(),
+            pile: 1,
+        }),
+    ]));
     check(some, 40..80);
 }
 
@@ -6250,7 +6298,10 @@ fn group_no_jokers() {
         .empty(EmptyRule::Any)
         .joker_only()
         .joker_anywhere()
-        .accept_when_piles_full("foundation", &[0]);
+        .can_accept_if(Cond::Full(Target::Pile {
+            group: "foundation".into(),
+            pile: 0,
+        }));
     let mut r = Rules::new(
         "mini-no-jokers",
         pack,
@@ -6665,7 +6716,7 @@ fn tiered_set_rows() {
             DealStep::to("stock").rest().down(),
         ],
     );
-    r.groups[2].refill_when_empty = Some("hand".into());
+    r.groups[2].refill_if = Some(Cond::Empty(Target::AllIn("hand".into())));
     r.win = WinRule::Empty(vec!["tableau".into()]);
     {
         let g = Game::new(r.clone()).unwrap();
@@ -6869,7 +6920,7 @@ fn even_segments_and_stock_threshold_refill() {
                 .max_accept(0)
                 .max_cards(1)
                 .refill_from(&["stock"])
-                .refill_when_stock_at_most(4),
+                .refill_if(Cond::StockCards { cmp: Cmp::Le, n: 4 }),
             GroupRules::new("tableau", PileKind::Tableau, 9)
                 .moves(MoveUnit::None)
                 .empty(EmptyRule::Any)
@@ -6886,4 +6937,144 @@ fn even_segments_and_stock_threshold_refill() {
         group: "tableau".into(),
     };
     check(r, 0..40);
+}
+
+#[test]
+fn compound_cond_effect_flags_soundness() {
+    // 1. Compound Cond (All / Any / Not) referencing a table pile disables unsafe autoplay
+    //    and group symmetry. Here autoplaying 1S from tableau[0] would empty tableau[0] and
+    //    permanently lock cell[0], turning a winnable deal into a dead end.
+    let mut r_guard = Rules::new(
+        "compound-cond-autoplay-guard",
+        small(1..=3, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(3),
+            GroupRules::new("cell", PileKind::Cell, 1).can_accept_if(Cond::All(vec![
+                Cond::Not(Box::new(Cond::Empty(Target::Pile {
+                    group: "tableau".into(),
+                    pile: 0,
+                }))),
+                Cond::Any(vec![
+                    Cond::NonEmpty(Target::SameIndex("tableau".into())),
+                    Cond::CardCount {
+                        target: Target::Group("foundation".into()),
+                        cmp: Cmp::Ge,
+                        n: 2,
+                    },
+                ]),
+            ])),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Any, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![DealStep::to("tableau").counts(&[1, 2, 3])],
+    );
+    r_guard.win = WinRule::AllOnFoundations;
+    let g = Game::new(r_guard).unwrap();
+    let s = g
+        .deal_ordered(&[
+            Card::new(Suit::Spades, 1),
+            Card::new(Suit::Hearts, 1),
+            Card::new(Suit::Hearts, 3),
+            Card::new(Suit::Hearts, 2),
+            Card::new(Suit::Spades, 2),
+            Card::new(Suit::Spades, 3),
+        ])
+        .unwrap();
+    assert!(
+        safe_steps(&g, &s).is_empty(),
+        "compound Cond reading table pile emptiness must disable safe autoplay"
+    );
+    for strategy in [Strategy::Auto, Strategy::BestFirst, Strategy::DepthFirst] {
+        let res = solve(&g, &s, &SolveOptions::default().strategy(strategy));
+        match &res.outcome {
+            Outcome::Solved(moves) => assert_wins(&g, &s, moves),
+            other => panic!("{strategy:?} failed on autoplay-guarded deal: {other:?}"),
+        }
+    }
+
+    // 2. Differential check: FreeCell-style mini game with compound Cond (All / Any / Not) on
+    //    both can_leave_if and can_empty_accept_if.
+    let r_fc = Rules::new(
+        "mini-compound-cond-freecell",
+        small(1..=4, &[Suit::Spades, Suit::Hearts], 1),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(4),
+            GroupRules::new("cell", PileKind::Cell, 2).can_leave_if(Cond::All(vec![
+                Cond::Not(Box::new(Cond::Empty(Target::AnyIn("tableau".into())))),
+                Cond::Any(vec![
+                    Cond::NonEmpty(Target::SameIndex("tableau".into())),
+                    Cond::CardCount {
+                        target: Target::Group("foundation".into()),
+                        cmp: Cmp::Ge,
+                        n: 2,
+                    },
+                ]),
+            ])),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run)
+                .can_empty_accept_if(Cond::Any(vec![
+                    Cond::PileIndex { cmp: Cmp::Eq, n: 0 },
+                    Cond::Not(Box::new(Cond::Empty(Target::PrevPile))),
+                ])),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 2])],
+    );
+    check(r_fc, 0..40);
+
+    // 3. Differential check: Stock + Waste mini game with compound Cond (All / Any / Not) on
+    //    stock.can_deal_if and tableau.can_accept_if (exercises talon compression & autoplay flags).
+    let mut r_stock = Rules::new(
+        "mini-compound-cond-stock",
+        small(1..=4, &[Suit::Spades, Suit::Hearts, Suit::Clubs], 1),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .max_cards(4),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run)
+                .can_accept_if(Cond::Any(vec![
+                    Cond::Empty(Target::Stock),
+                    Cond::All(vec![
+                        Cond::CardCount {
+                            target: Target::SelfPile,
+                            cmp: Cmp::Lt,
+                            n: 4,
+                        },
+                        Cond::Not(Box::new(Cond::Full(Target::Pile {
+                            group: "foundation".into(),
+                            pile: 0,
+                        }))),
+                    ]),
+                ])),
+        ],
+        vec![
+            DealStep::to("tableau").each(2),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st = StockRules::to("waste").can_deal_if(Cond::Any(vec![
+        Cond::Empty(Target::AllIn("waste".into())),
+        Cond::All(vec![
+            Cond::Round { cmp: Cmp::Eq, n: 0 },
+            Cond::Not(Box::new(Cond::Empty(Target::AnyIn("tableau".into())))),
+        ]),
+    ]));
+    st.redeals = 1;
+    r_stock.stock = Some(st);
+    check(r_stock, 0..40);
 }

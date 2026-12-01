@@ -971,12 +971,308 @@
       },
       "additionalProperties": false
     },
+    "Cmp": {
+      "description": "Comparison operator used in [`Cond`] predicates.",
+      "type": "string",
+      "enum": [
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge"
+      ]
+    },
     "Color": {
       "description": "Red or black.",
       "type": "string",
       "enum": [
         "red",
         "black"
+      ]
+    },
+    "Cond": {
+      "description": "A boolean condition evaluated against the game state and move/pile context.",
+      "oneOf": [
+        {
+          "description": "Target pile(s) hold zero cards.",
+          "type": "object",
+          "required": [
+            "empty"
+          ],
+          "properties": {
+            "empty": {
+              "$ref": "#/definitions/Target"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Target pile(s) hold at least one card.",
+          "type": "object",
+          "required": [
+            "non_empty"
+          ],
+          "properties": {
+            "non_empty": {
+              "$ref": "#/definitions/Target"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Target pile(s) are full (`min(max_cards, nranks)` or `max_cards`).",
+          "type": "object",
+          "required": [
+            "full"
+          ],
+          "properties": {
+            "full": {
+              "$ref": "#/definitions/Target"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Card count of `target` satisfies `count <cmp> n`.",
+          "type": "object",
+          "required": [
+            "card_count"
+          ],
+          "properties": {
+            "card_count": {
+              "type": "object",
+              "required": [
+                "cmp",
+                "n",
+                "target"
+              ],
+              "properties": {
+                "cmp": {
+                  "$ref": "#/definitions/Cmp"
+                },
+                "n": {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0.0
+                },
+                "target": {
+                  "$ref": "#/definitions/Target"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Maximum pile length across all piles of `group` satisfies `max_len <cmp> n`.",
+          "type": "object",
+          "required": [
+            "max_pile_len"
+          ],
+          "properties": {
+            "max_pile_len": {
+              "type": "object",
+              "required": [
+                "cmp",
+                "group",
+                "n"
+              ],
+              "properties": {
+                "cmp": {
+                  "$ref": "#/definitions/Cmp"
+                },
+                "group": {
+                  "type": "string"
+                },
+                "n": {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Redeal / round counter (`redeals_used`) satisfies `redeals_used <cmp> n`.",
+          "type": "object",
+          "required": [
+            "round"
+          ],
+          "properties": {
+            "round": {
+              "type": "object",
+              "required": [
+                "cmp",
+                "n"
+              ],
+              "properties": {
+                "cmp": {
+                  "$ref": "#/definitions/Cmp"
+                },
+                "n": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Number of cards remaining in the stock satisfies `stock_len <cmp> n`.",
+          "type": "object",
+          "required": [
+            "stock_cards"
+          ],
+          "properties": {
+            "stock_cards": {
+              "type": "object",
+              "required": [
+                "cmp",
+                "n"
+              ],
+              "properties": {
+                "cmp": {
+                  "$ref": "#/definitions/Cmp"
+                },
+                "n": {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Auxiliary counter `slot` satisfies `aux[slot] <cmp> n`.",
+          "type": "object",
+          "required": [
+            "aux"
+          ],
+          "properties": {
+            "aux": {
+              "type": "object",
+              "required": [
+                "cmp",
+                "n",
+                "slot"
+              ],
+              "properties": {
+                "cmp": {
+                  "$ref": "#/definitions/Cmp"
+                },
+                "n": {
+                  "type": "integer",
+                  "format": "int16"
+                },
+                "slot": {
+                  "type": "integer",
+                  "format": "uint8",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "The rules' latch (`Rules::latch_group`) is currently set.",
+          "type": "string",
+          "enum": [
+            "latch"
+          ]
+        },
+        {
+          "description": "The move's source pile matches `Target`.",
+          "type": "object",
+          "required": [
+            "from"
+          ],
+          "properties": {
+            "from": {
+              "$ref": "#/definitions/Target"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "The 0-based local index of `SelfPile` within its group satisfies `idx <cmp> n`.",
+          "type": "object",
+          "required": [
+            "pile_index"
+          ],
+          "properties": {
+            "pile_index": {
+              "type": "object",
+              "required": [
+                "cmp",
+                "n"
+              ],
+              "properties": {
+                "cmp": {
+                  "$ref": "#/definitions/Cmp"
+                },
+                "n": {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Logical negation.",
+          "type": "object",
+          "required": [
+            "not"
+          ],
+          "properties": {
+            "not": {
+              "$ref": "#/definitions/Cond"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Logical conjunction (all sub-conditions hold).",
+          "type": "object",
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Cond"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Logical disjunction (at least one sub-condition holds).",
+          "type": "object",
+          "required": [
+            "any"
+          ],
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Cond"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
       ]
     },
     "CribbagePoints": {
@@ -1289,7 +1585,7 @@
           ]
         },
         "set_base": {
-          "description": "The first card this step deals sets the base rank for [`EmptyRule::DealtBase`].",
+          "description": "The first card this step deals sets the base rank for [`super::EmptyRule::DealtBase`].",
           "type": "boolean"
         },
         "skip_ranks": {
@@ -1444,14 +1740,14 @@
           "additionalProperties": false
         },
         {
-          "description": "Only a card of the rank turned up by the deal (Canfield). See [`DealStep::set_base`].",
+          "description": "Only a card of the rank turned up by the deal (Canfield). See [`DealStep::set_base`](super::DealStep::set_base).",
           "type": "string",
           "enum": [
             "dealt_base"
           ]
         },
         {
-          "description": "Only the card this many places after the rank turned up by the deal, going round the pack's ranks: `-1` is the rank below the base (Penguin's columns, which take the card that would sit under the foundations' base). See [`DealStep::set_base`].",
+          "description": "Only the card this many places after the rank turned up by the deal, going round the pack's ranks: `-1` is the rank below the base (Penguin's columns, which take the card that would sit under the foundations' base). See [`DealStep::set_base`](super::DealStep::set_base).",
           "type": "object",
           "required": [
             "dealt_base_offset"
@@ -1807,42 +2103,8 @@
           "description": "When the destination pile holds a single card, accept any single card regardless of `build` rules.",
           "type": "boolean"
         },
-        "accept_first_round_only": {
-          "description": "This group accepts cards only while `redeals_used == 0`.",
-          "type": "boolean"
-        },
         "accept_on_face_down": {
           "description": "A pile whose top card is face down takes any cards at all (Blind Patience).",
-          "type": "boolean"
-        },
-        "accept_only_when_empty": {
-          "description": "Accept cards only when the destination pile is empty (even if `build` is set for moving runs).",
-          "type": "boolean"
-        },
-        "accept_when_piles_full": {
-          "description": "Cards are accepted only while the listed piles of another group are all full.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/PilesFull"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "accept_when_same_index_empty": {
-          "description": "Pile `i` of this group accepts cards only while pile `i` of the named group is empty, except cards coming from that very pile (the groups must have the same pile count).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "accept_when_stock_empty": {
-          "description": "Accept cards only when the stock pile is empty.",
-          "type": "boolean"
-        },
-        "accept_when_waste_empty": {
-          "description": "Accept cards only when the waste pile is empty as well (with `accept_when_stock_empty`: Zodiac's foundations wait until the whole deal is played).",
           "type": "boolean"
         },
         "accept_whole_from_group": {
@@ -1873,6 +2135,39 @@
           "anyOf": [
             {
               "$ref": "#/definitions/Build"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_accept_if": {
+          "description": "Condition that must hold for a pile in this group to accept a move.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cond"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_empty_accept_if": {
+          "description": "Condition that must hold for an empty pile in this group to accept a move.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cond"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_leave_if": {
+          "description": "Condition that must hold for cards to leave a pile in this group.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cond"
             },
             {
               "type": "null"
@@ -1920,9 +2215,16 @@
           "description": "When a pile in this group becomes empty, shift the movable face-up run from the next pile into it, leaving any face-down cards behind.",
           "type": "boolean"
         },
-        "compact_when_stock_empty": {
-          "description": "With `compact`: close gaps only once the stock is empty; until then they are refilled from it (Quatorze).",
-          "type": "boolean"
+        "compact_if": {
+          "description": "Condition that must hold for `compact` to close gaps in this group.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cond"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "complete_runs": {
           "description": "Foundation only accepts a whole suit sequence at once, moved together (Spider).",
@@ -1978,17 +2280,6 @@
           "format": "uint16",
           "minimum": 0.0
         },
-        "empty_needs_first_full": {
-          "description": "Empty piles of this group take nothing until the group's first pile is full (The Plot's foundations after the first).",
-          "type": "boolean"
-        },
-        "empty_needs_group_empty": {
-          "description": "Empty piles take cards from the waste only while every pile of this named group is empty (Dutchess: an empty row takes a waste card once the reserves are gone).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "empty_open_after_bases": {
           "description": "With an `empty` rule of one rank: once this many piles of the group start with a card of that rank, empty piles accept any card (Scorpion Towers).",
           "type": [
@@ -2000,13 +2291,6 @@
         },
         "empty_open_when_full": {
           "description": "Empty piles take any card once the first pile of the named group is full (The Plot: once the first foundation holds a whole suit the empty rows are open).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "empty_requires_same_index_non_empty": {
-          "description": "Empty pile `i` of this group accepts cards only while pile `i % other.len()` of the named group is non-empty.",
           "type": [
             "string",
             "null"
@@ -2068,47 +2352,20 @@
           "description": "When a move empties pile `i` in this grid group, count contiguous non-empty piles directly above `i` (`k` piles) and shift the bottom `k / 2` of them down by one row.",
           "type": "boolean"
         },
-        "flip_after_prev_empty": {
-          "description": "A face-down top card turns up only once the previous pile of this group is empty (the first pile always qualifies).",
-          "type": "boolean"
+        "flip_if": {
+          "description": "Condition that must hold for an exposed face-down top card in this group to flip face up.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cond"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "flip_only_last": {
           "description": "Only automatically turn a pile's face-down top card face up when it is the sole card left in the pile.",
           "type": "boolean"
-        },
-        "flip_when_all_at_most": {
-          "description": "Only turn a face-down top card up once every pile of this group holds at most this many cards (Striptease: the turned card waits until the reserves are down to two).",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint16",
-          "minimum": 0.0
-        },
-        "flip_when_any_empty": {
-          "description": "A face-down top card turns up only while some pile of the named group is empty.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "flip_when_dealt_out": {
-          "description": "A face-down top card is turned up only once the stock and the waste are both empty (Last Chance's reserve).",
-          "type": "boolean"
-        },
-        "flip_when_same_index_full": {
-          "description": "Auto-flip the top card of pile `i` in this group once pile `i` of the named group reaches its `max_cards` capacity (overrides `no_flip`).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "flip_when_same_index_non_empty": {
-          "description": "Auto-flip the top card of pile `i` in this group once pile `i` of the named group is non-empty (overrides `no_flip`).",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "flush_at_len": {
           "description": "See [`FlushAtLen`].",
@@ -2146,10 +2403,6 @@
               "type": "null"
             }
           ]
-        },
-        "from_requires_left_empty": {
-          "description": "Only accept a card from a pile `p` in a grid group (with `cols` columns) when `p % cols > 0` and pile `p - 1` in that same source group is empty.",
-          "type": "boolean"
         },
         "joker_anywhere": {
           "description": "A joker (or a unit starting with one) may be placed on any pile of this group, empty or not, whatever the build and empty rules say. Capacity limits still apply, and nothing else is let onto a joker by this.",
@@ -2229,15 +2482,6 @@
           "format": "uint16",
           "minimum": 0.0
         },
-        "min_accept_len": {
-          "description": "A pile in this group accepts cards only when it already holds at least `n` cards.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint16",
-          "minimum": 0.0
-        },
         "min_cards": {
           "description": "Fewest cards that must remain on the pile (cards at or below this depth cannot leave).",
           "type": [
@@ -2279,50 +2523,6 @@
               "type": "null"
             }
           ]
-        },
-        "moves_when_any_empty": {
-          "description": "Cards may leave piles of this group only once at least one pile in the named group is empty.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "moves_when_group_cards_at_least": {
-          "description": "Cards in this group may only be moved out when the total number of cards across all piles of the named group is at least `n`.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "integer",
-              "format": "uint16",
-              "minimum": 0.0
-            }
-          ],
-          "maxItems": 2,
-          "minItems": 2
-        },
-        "moves_when_same_index_empty": {
-          "description": "Cards may leave pile `i` of this group only once pile `i` of the named group is empty.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "moves_when_slice_empty": {
-          "description": "Cards may leave pile `i` of this group only once every pile of the `i`-th equal slice of the named group is empty (that group's pile count must be a multiple of this group's).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "moves_when_stock_empty": {
-          "description": "Cards may leave piles of this group only once the stock pile is empty.",
-          "type": "boolean"
         },
         "name": {
           "description": "Name used in deal steps, solutions and states, e.g. \"tableau\".",
@@ -2452,6 +2652,17 @@
             }
           ]
         },
+        "refill_if": {
+          "description": "Condition that must hold for emptied piles in this group to automatically refill.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cond"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "refill_largest": {
           "description": "When refilling from a multi-pile group in `refill_from`, take from the pile with the most cards (ties broken by lowest index) rather than the first non-empty pile.",
           "type": "boolean"
@@ -2471,22 +2682,6 @@
         "refill_self_on_leave": {
           "description": "Whenever cards leave a pile of this group, the pile is topped up at once with the stock's top card, face up (if the stock has any), even when cards are left in it.",
           "type": "boolean"
-        },
-        "refill_when_empty": {
-          "description": "Refill emptied piles only while every pile of the named group is empty (Elevens Too: rows are refilled only when the reserves are empty).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "refill_when_stock_at_most": {
-          "description": "Refill empty piles of this group only while the stock pile holds at most this many cards.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint16",
-          "minimum": 0.0
         },
         "repeat_rank": {
           "description": "A pile takes this many cards of one rank in a row, then goes on to the next rank of the pack, wrapping round (Four by Four). Use with `build: any/any` so nothing is ruled out before the pile itself is looked at.",
@@ -2508,27 +2703,9 @@
           "description": "Only allow building onto a non-empty pile if its bottom card satisfies the pile's `empty` rule.",
           "type": "boolean"
         },
-        "requires_prev_non_empty": {
-          "description": "Each pile after the first may only be started (while empty) once the previous pile in the group is non-empty.",
-          "type": "boolean"
-        },
         "requires_rank_on_prev": {
           "description": "Each pile after the first only accepts a card whose rank is already present on the previous pile in the group (when empty, it must match the previous pile's bottom card).",
           "type": "boolean"
-        },
-        "requires_same_index_groups_non_empty": {
-          "description": "Pile `i` of this group accepts cards only while pile `i % other.len()` is non-empty in every listed group.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "requires_same_index_non_empty": {
-          "description": "Cards may be added to pile `i` of this group only once pile `i` of the named group is non-empty (the groups must have the same pile count).",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "row_start": {
           "description": "For a win by rows on a group whose `empty` rule is not `after_left`: the rank each row starts with (Rectangular Rovers).",
@@ -3199,29 +3376,6 @@
               "type": "null"
             }
           ]
-        }
-      },
-      "additionalProperties": false
-    },
-    "PilesFull": {
-      "description": "A condition on piles of another group being full. A pile is full when it holds one card per rank of the pack, or its `max_cards` if that is lower.",
-      "type": "object",
-      "required": [
-        "group"
-      ],
-      "properties": {
-        "group": {
-          "description": "The group whose piles are checked.",
-          "type": "string"
-        },
-        "piles": {
-          "description": "Pile indices within `group`; every pile of the group if empty.",
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "format": "uint16",
-            "minimum": 0.0
-          }
         }
       },
       "additionalProperties": false
@@ -4213,6 +4367,17 @@
             "null"
           ]
         },
+        "can_deal_if": {
+          "description": "Condition that must hold for the stock to deal from a non-empty stock.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Cond"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "count": {
           "description": "Cards per deal (or rounds per deal for multi-pile targets).",
           "type": "integer",
@@ -4268,7 +4433,7 @@
           "type": "boolean"
         },
         "fan_rows": {
-          "description": "Fan deal: `to` is a group of fan slots and this names a group of piles (one per rank, the ace's first). Counter 0 of [`Rules::aux`] (required, start it at -1) holds the open pile, or -1 for none. A deal first puts every fan card back on the open pile (slot by slot, each from its top). Then, with cards in the stock, it turns the stock's top card face up onto the first slot, opens the pile its rank names, and lays that pile's cards out on the other slots, bottom card on the second slot and so on up; a pile too tall for them sends its top cards to the last slot, the one before it and so on first. With the stock empty and redeals left, it instead gathers the piles of the named group face down into the stock (last pile first, each from its top) and deals them out again by the opening deal step that sets cards aside for that group, closing the open pile. Piles of the named group and the fan are not symmetric.",
+          "description": "Fan deal: `to` is a group of fan slots and this names a group of piles (one per rank, the ace's first). Counter 0 of [`super::Rules::aux`] (required, start it at -1) holds the open pile, or -1 for none. A deal first puts every fan card back on the open pile (slot by slot, each from its top). Then, with cards in the stock, it turns the stock's top card face up onto the first slot, opens the pile its rank names, and lays that pile's cards out on the other slots, bottom card on the second slot and so on up; a pile too tall for them sends its top cards to the last slot, the one before it and so on first. With the stock empty and redeals left, it instead gathers the piles of the named group face down into the stock (last pile first, each from its top) and deals them out again by the opening deal step that sets cards aside for that group, closing the open pile. Piles of the named group and the fan are not symmetric.",
           "type": [
             "string",
             "null"
@@ -4331,14 +4496,6 @@
           ],
           "format": "uint32",
           "minimum": 0.0
-        },
-        "only_when_empty": {
-          "description": "Deal only when the target pile is empty: each card must be played before the next is turned (Calculation, Sir Tommy).",
-          "type": "boolean"
-        },
-        "only_when_empty_first_round": {
-          "description": "In round 1 (`redeals_used == 0`), dealing requires `to` to be empty; in later rounds, normal stock dealing is allowed even when `to` is non-empty.",
-          "type": "boolean"
         },
         "open_next_on_rank": {
           "description": "For a multi-pile target: deal one card at a time; if its rank equals this rank, deal it to the first empty target pile (falling back to the last non-empty pile, or the first pile if all are empty); otherwise deal it to the last non-empty target pile (or the first pile if all are empty).",
@@ -4428,26 +4585,8 @@
           "format": "uint32",
           "minimum": 0.0
         },
-        "require_group_empty": {
-          "description": "The stock may deal only while every pile of this named group is empty (The Lucky Number's reserves).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "require_no_empty": {
-          "description": "The stock may not deal while any pile of the target group is empty (Spider).",
-          "type": "boolean"
-        },
-        "require_no_empty_group": {
-          "description": "The stock may not deal while any pile of this named group is empty.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "reshuffle_at_counter": {
-          "description": "For a multi-pile target: when counter 0 of [`Rules::aux`] (required) has reached this value, the next deal first uses up one of the `redeals`: every target pile is gathered back into the stock, face down, and the stock is shuffled. Then it deals as usual. Once the redeals are gone no deal is possible at that point. The aux updates are expected to count deals, and to reset the counter on that deal.",
+          "description": "For a multi-pile target: when counter 0 of [`super::Rules::aux`] (required) has reached this value, the next deal first uses up one of the `redeals`: every target pile is gathered back into the stock, face down, and the stock is shuffled. Then it deals as usual. Once the redeals are gone no deal is possible at that point. The aux updates are expected to count deals, and to reset the counter on that deal.",
           "type": [
             "integer",
             "null"
@@ -4598,6 +4737,145 @@
           "enum": [
             "crossing"
           ]
+        }
+      ]
+    },
+    "Target": {
+      "description": "Pile or group target referenced by a [`Cond`] predicate.",
+      "oneOf": [
+        {
+          "description": "The pile currently being evaluated (destination for accept/empty, source for leave, target pile for flip/refill/compact).",
+          "type": "string",
+          "enum": [
+            "self_pile"
+          ]
+        },
+        {
+          "description": "The pile immediately before `SelfPile` in the same group (`index - 1`).",
+          "type": "string",
+          "enum": [
+            "prev_pile"
+          ]
+        },
+        {
+          "description": "The pile immediately after `SelfPile` in the same group (`index + 1`).",
+          "type": "string",
+          "enum": [
+            "next_pile"
+          ]
+        },
+        {
+          "description": "The stock pile (if present).",
+          "type": "string",
+          "enum": [
+            "stock"
+          ]
+        },
+        {
+          "description": "The waste pile (if present).",
+          "type": "string",
+          "enum": [
+            "waste"
+          ]
+        },
+        {
+          "description": "The pile immediately to the left of the move's source pile in a grid group (`col > 0`).",
+          "type": "string",
+          "enum": [
+            "source_left"
+          ]
+        },
+        {
+          "description": "The named group as a whole (aggregate card count).",
+          "type": "object",
+          "required": [
+            "group"
+          ],
+          "properties": {
+            "group": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Any pile in the named group (existential quantifier).",
+          "type": "object",
+          "required": [
+            "any_in"
+          ],
+          "properties": {
+            "any_in": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Every pile in the named group (universal quantifier).",
+          "type": "object",
+          "required": [
+            "all_in"
+          ],
+          "properties": {
+            "all_in": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Pile `i % other.count` in the named group.",
+          "type": "object",
+          "required": [
+            "same_index"
+          ],
+          "properties": {
+            "same_index": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Every pile of the `i`-th equal-sized slice in the named group.",
+          "type": "object",
+          "required": [
+            "slice"
+          ],
+          "properties": {
+            "slice": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "Specific 0-based pile index within a named group.",
+          "type": "object",
+          "required": [
+            "pile"
+          ],
+          "properties": {
+            "pile": {
+              "type": "object",
+              "required": [
+                "group",
+                "pile"
+              ],
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "pile": {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0.0
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },

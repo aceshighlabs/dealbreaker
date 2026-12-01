@@ -274,7 +274,10 @@ fn bomb_game() -> Game {
                 .empty(EmptyRule::Any)
                 .joker_only()
                 .joker_anywhere()
-                .accept_when_piles_full("foundation", &[0]),
+                .can_accept_if(Cond::Full(Target::Pile {
+                    group: "foundation".into(),
+                    pile: 0,
+                })),
             GroupRules::new("tableau", PileKind::Tableau, 3)
                 .empty(EmptyRule::Rank(3))
                 .joker_anywhere()
