@@ -13,10 +13,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use dealbreaker::{
     autocomplete, find_deal, find_deal_with_cancel, grade, grade_with_cancel, hint,
     hint_with_cancel, hints, hints_with_cancel, last_winnable, last_winnable_with_cancel, maximize,
-    maximize_with_cancel, microsoft_deal, presets, safe_steps, solve, solve_with_cancel, Card,
-    FindDealOptions, Game, GradeOptions, HintOptions, Outcome, Rules, SolveOptions, State, Step,
+    maximize_with_cancel, microsoft_deal,
+    protocol::{
+        format_step_json, parse_cards_json, parse_opts_json, presets_json, to_json, BestOut,
+        SolveOut,
+    },
+    rules::migrate::migrate_v1_json,
+    safe_steps, solve, solve_with_cancel, FindDealOptions, Game, GradeOptions, HintOptions, Rules,
+    SolveOptions, State, Step,
 };
-use serde::Serialize;
 
 /// Opaque compiled game handle.
 pub struct DealbreakerSolver {
@@ -33,13 +38,13 @@ thread_local! {
 }
 
 fn clear_error() {
-    LAST_ERROR.with(|e| *e.borrow_mut() = None);
+    let _ = LAST_ERROR.try_with(|e| *e.borrow_mut() = None);
 }
 
 fn set_error(msg: impl Into<String>) {
     let s = msg.into().replace('\0', " ");
-    let c = CString::new(s).unwrap_or_else(|_| CString::new("unknown error").unwrap());
-    LAST_ERROR.with(|e| *e.borrow_mut() = Some(c));
+    let c = CString::new(s).unwrap_or_else(|_| c"unknown error".to_owned());
+    let _ = LAST_ERROR.try_with(|e| *e.borrow_mut() = Some(c));
 }
 
 fn into_c_string(s: String) -> *mut c_char {
@@ -78,42 +83,27 @@ unsafe fn solver_ref<'a>(p: *const DealbreakerSolver) -> Result<&'a Game, String
         .ok_or_else(|| "solver must not be NULL".to_string())
 }
 
-fn parse_opts<T: serde::de::DeserializeOwned + Default>(raw: Option<&str>) -> Result<T, String> {
-    match raw {
-        None => Ok(T::default()),
-        Some(j) => serde_json::from_str(j).map_err(|e| e.to_string()),
-    }
-}
-
 fn parse_state(game: &Game, json: &str) -> Result<State, String> {
     game.state_from_json(json).map_err(|e| e.to_string())
 }
 
-fn to_json<T: Serialize>(v: &T) -> String {
-    serde_json::to_string(v).expect("serializable")
-}
-
-fn run_ptr<T>(f: impl FnOnce() -> Result<*mut T, String>) -> *mut T {
+fn run_val<T>(err_val: T, f: impl FnOnce() -> Result<T, String>) -> T {
     clear_error();
     match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(Ok(p)) => p,
+        Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             set_error(e);
-            ptr::null_mut()
+            err_val
         }
         Err(_) => {
             set_error("internal panic");
-            ptr::null_mut()
+            err_val
         }
     }
 }
 
-#[derive(Serialize)]
-struct SolveOut {
-    outcome: &'static str,
-    states: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    steps: Option<Vec<Step>>,
+fn run_ptr<T>(f: impl FnOnce() -> Result<*mut T, String>) -> *mut T {
+    run_val(ptr::null_mut(), f)
 }
 
 /// Free a string returned by any `dealbreaker_*` function.
@@ -123,25 +113,31 @@ struct SolveOut {
 #[no_mangle]
 pub unsafe extern "C" fn dealbreaker_string_free(s: *mut c_char) {
     if !s.is_null() {
-        let _ = CString::from_raw(s);
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(CString::from_raw(s));
+        }));
     }
 }
 
 /// Return the last error message on the current thread, or NULL if none.
 #[no_mangle]
 pub extern "C" fn dealbreaker_last_error() -> *const c_char {
-    LAST_ERROR.with(|e| match &*e.borrow() {
-        Some(c) => c.as_ptr(),
-        None => ptr::null(),
-    })
+    LAST_ERROR
+        .try_with(|e| match &*e.borrow() {
+            Some(c) => c.as_ptr(),
+            None => ptr::null(),
+        })
+        .unwrap_or(ptr::null())
 }
 
 /// Create a new cancellation flag.
 #[no_mangle]
 pub extern "C" fn dealbreaker_cancel_new() -> *mut DealbreakerCancel {
-    Box::into_raw(Box::new(DealbreakerCancel {
-        flag: AtomicBool::new(false),
-    }))
+    run_ptr(|| {
+        Ok(Box::into_raw(Box::new(DealbreakerCancel {
+            flag: AtomicBool::new(false),
+        })))
+    })
 }
 
 /// Trigger cancellation on `cancel`. Safe to call from another thread.
@@ -162,19 +158,41 @@ pub unsafe extern "C" fn dealbreaker_cancel_trigger(cancel: *const DealbreakerCa
 #[no_mangle]
 pub unsafe extern "C" fn dealbreaker_cancel_free(cancel: *mut DealbreakerCancel) {
     if !cancel.is_null() {
-        let _ = Box::from_raw(cancel);
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(Box::from_raw(cancel));
+        }));
     }
 }
 
 /// Return built-in presets as JSON.
 #[no_mangle]
 pub extern "C" fn dealbreaker_presets() -> *mut c_char {
+    run_ptr(|| Ok(into_c_string(presets_json())))
+}
+
+/// Migrate a v1 rules JSON string into v2 format.
+///
+/// # Safety
+/// `rules_json` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_migrate_rules(rules_json: *const c_char) -> *mut c_char {
     run_ptr(|| {
-        let v: Vec<_> = presets::PRESETS
-            .iter()
-            .map(|p| serde_json::json!({ "id": p.id, "name": (p.rules)().name }))
-            .collect();
-        Ok(into_c_string(to_json(&v)))
+        let raw = read_str(rules_json, "rules_json")?;
+        let v1: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let v2 = migrate_v1_json(&v1)?;
+        Ok(into_c_string(to_json(&v2)))
+    })
+}
+
+/// Format a single step JSON object as human-readable text.
+///
+/// # Safety
+/// `step_json` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn dealbreaker_format_step(step_json: *const c_char) -> *mut c_char {
+    run_ptr(|| {
+        let raw = read_str(step_json, "step_json")?;
+        Ok(into_c_string(format_step_json(raw)?))
     })
 }
 
@@ -204,7 +222,7 @@ pub unsafe extern "C" fn dealbreaker_solver_from_preset(
 ) -> *mut DealbreakerSolver {
     run_ptr(|| {
         let id = read_str(preset_id, "preset_id")?;
-        let rules = presets::preset(id).ok_or_else(|| format!("no preset {id:?}"))?;
+        let rules = dealbreaker::presets::preset(id).ok_or_else(|| format!("no preset {id:?}"))?;
         let game = Game::new(rules).map_err(|e| e.to_string())?;
         Ok(Box::into_raw(Box::new(DealbreakerSolver { game })))
     })
@@ -222,7 +240,7 @@ pub unsafe extern "C" fn dealbreaker_solver_from_preset_with(
     run_ptr(|| {
         let id = read_str(preset_id, "preset_id")?;
         let patch = read_str(patch_json, "patch_json")?;
-        let rules = presets::preset(id)
+        let rules = dealbreaker::presets::preset(id)
             .ok_or_else(|| format!("no preset {id:?}"))?
             .patch_json(patch)
             .map_err(|e| e.to_string())?;
@@ -238,7 +256,9 @@ pub unsafe extern "C" fn dealbreaker_solver_from_preset_with(
 #[no_mangle]
 pub unsafe extern "C" fn dealbreaker_solver_free(solver: *mut DealbreakerSolver) {
     if !solver.is_null() {
-        let _ = Box::from_raw(solver);
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            drop(Box::from_raw(solver));
+        }));
     }
 }
 
@@ -299,11 +319,7 @@ pub unsafe extern "C" fn dealbreaker_solver_deal_ordered(
     run_ptr(|| {
         let game = solver_ref(solver)?;
         let raw = read_str(cards_json, "cards_json")?;
-        let names: Vec<String> = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-        let cards: Vec<Card> = names
-            .iter()
-            .map(|c| c.parse::<Card>().map_err(|e| e.to_string()))
-            .collect::<Result<_, _>>()?;
+        let cards = parse_cards_json(raw)?;
         let s = game.deal_ordered(&cards).map_err(|e| e.to_string())?;
         Ok(into_c_string(game.state_to_json(&s)))
     })
@@ -318,23 +334,12 @@ pub unsafe extern "C" fn dealbreaker_solver_validate(
     solver: *const DealbreakerSolver,
     state_json: *const c_char,
 ) -> i32 {
-    clear_error();
-    match catch_unwind(AssertUnwindSafe(|| {
+    run_val(-1, || {
         let game = solver_ref(solver)?;
         let raw = read_str(state_json, "state_json")?;
         parse_state(game, raw)?;
-        Ok::<(), String>(())
-    })) {
-        Ok(Ok(())) => 0,
-        Ok(Err(e)) => {
-            set_error(e);
-            -1
-        }
-        Err(_) => {
-            set_error("internal panic");
-            -1
-        }
-    }
+        Ok(0)
+    })
 }
 
 /// Solve a position. `options_json` and `cancel` may be NULL.
@@ -351,20 +356,13 @@ pub unsafe extern "C" fn dealbreaker_solver_solve(
     run_ptr(|| {
         let game = solver_ref(solver)?;
         let s = parse_state(game, read_str(state_json, "state_json")?)?;
-        let opts: SolveOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let opts: SolveOptions = parse_opts_json(read_opt_str(options_json, "options_json")?)?;
         let r = match cancel.as_ref() {
             Some(c) => solve_with_cancel(game, &s, &opts, &c.flag),
             None => solve(game, &s, &opts),
         };
-        let steps = match &r.outcome {
-            Outcome::Solved(m) => Some(game.steps(&s, m)),
-            _ => None,
-        };
-        Ok(into_c_string(to_json(&SolveOut {
-            outcome: r.outcome.label(),
-            states: r.states,
-            steps,
-        })))
+        let out = SolveOut::from_result(game, &s, &r, true);
+        Ok(into_c_string(to_json(&out)))
     })
 }
 
@@ -382,17 +380,13 @@ pub unsafe extern "C" fn dealbreaker_solver_best(
     run_ptr(|| {
         let game = solver_ref(solver)?;
         let s = parse_state(game, read_str(state_json, "state_json")?)?;
-        let opts: SolveOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let opts: SolveOptions = parse_opts_json(read_opt_str(options_json, "options_json")?)?;
         let r = match cancel.as_ref() {
             Some(c) => maximize_with_cancel(game, &s, &opts, &c.flag),
             None => maximize(game, &s, &opts),
         };
-        Ok(into_c_string(to_json(&serde_json::json!({
-            "score": r.score,
-            "proven": r.proven,
-            "states": r.states,
-            "steps": game.steps(&s, &r.moves),
-        }))))
+        let out = BestOut::from_result(game, &s, &r);
+        Ok(into_c_string(to_json(&out)))
     })
 }
 
@@ -412,7 +406,7 @@ pub unsafe extern "C" fn dealbreaker_solver_hint(
         let s = game
             .hint_state_from_json(read_str(state_json, "state_json")?)
             .map_err(|e| e.to_string())?;
-        let opts: HintOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let opts: HintOptions = parse_opts_json(read_opt_str(options_json, "options_json")?)?;
         let h = match cancel.as_ref() {
             Some(c) => hint_with_cancel(game, &s, &opts, &c.flag),
             None => hint(game, &s, &opts),
@@ -438,7 +432,7 @@ pub unsafe extern "C" fn dealbreaker_solver_hints(
         let s = game
             .hint_state_from_json(read_str(state_json, "state_json")?)
             .map_err(|e| e.to_string())?;
-        let opts: HintOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let opts: HintOptions = parse_opts_json(read_opt_str(options_json, "options_json")?)?;
         let report = match cancel.as_ref() {
             Some(c) => hints_with_cancel(game, &s, &opts, &c.flag),
             None => hints(game, &s, &opts),
@@ -461,7 +455,7 @@ pub unsafe extern "C" fn dealbreaker_solver_grade(
     run_ptr(|| {
         let game = solver_ref(solver)?;
         let s = parse_state(game, read_str(state_json, "state_json")?)?;
-        let opts: GradeOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let opts: GradeOptions = parse_opts_json(read_opt_str(options_json, "options_json")?)?;
         let res = match cancel.as_ref() {
             Some(c) => grade_with_cancel(game, &s, &opts, &c.flag),
             None => grade(game, &s, &opts),
@@ -483,7 +477,7 @@ pub unsafe extern "C" fn dealbreaker_solver_find_deal(
 ) -> *mut c_char {
     run_ptr(|| {
         let game = solver_ref(solver)?;
-        let opts: FindDealOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let opts: FindDealOptions = parse_opts_json(read_opt_str(options_json, "options_json")?)?;
         let found = match cancel.as_ref() {
             Some(c) => find_deal_with_cancel(game, &opts, &c.flag),
             None => find_deal(game, &opts),
@@ -586,7 +580,7 @@ pub unsafe extern "C" fn dealbreaker_solver_last_winnable(
         let s = parse_state(game, read_str(state_json, "state_json")?)?;
         let history: Vec<Step> = serde_json::from_str(read_str(history_json, "history_json")?)
             .map_err(|e| e.to_string())?;
-        let opts: SolveOptions = parse_opts(read_opt_str(options_json, "options_json")?)?;
+        let opts: SolveOptions = parse_opts_json(read_opt_str(options_json, "options_json")?)?;
         let res = match cancel.as_ref() {
             Some(c) => last_winnable_with_cancel(game, &s, &history, &opts, &c.flag),
             None => last_winnable(game, &s, &history, &opts),
@@ -641,23 +635,11 @@ pub unsafe extern "C" fn dealbreaker_solver_is_won(
     solver: *const DealbreakerSolver,
     state_json: *const c_char,
 ) -> i32 {
-    clear_error();
-    match catch_unwind(AssertUnwindSafe(|| {
+    run_val(-1, || {
         let game = solver_ref(solver)?;
         let s = parse_state(game, read_str(state_json, "state_json")?)?;
-        Ok::<bool, String>(game.is_won(&s))
-    })) {
-        Ok(Ok(true)) => 1,
-        Ok(Ok(false)) => 0,
-        Ok(Err(e)) => {
-            set_error(e);
-            -1
-        }
-        Err(_) => {
-            set_error("internal panic");
-            -1
-        }
-    }
+        Ok(i32::from(game.is_won(&s)))
+    })
 }
 
 /// Return score (>= 0), -1 if game is not scored, or -2 on error.
@@ -669,23 +651,11 @@ pub unsafe extern "C" fn dealbreaker_solver_score(
     solver: *const DealbreakerSolver,
     state_json: *const c_char,
 ) -> i64 {
-    clear_error();
-    match catch_unwind(AssertUnwindSafe(|| {
+    run_val(-2, || {
         let game = solver_ref(solver)?;
         let s = parse_state(game, read_str(state_json, "state_json")?)?;
-        Ok::<Option<u32>, String>(game.score(&s))
-    })) {
-        Ok(Ok(Some(v))) => v as i64,
-        Ok(Ok(None)) => -1,
-        Ok(Err(e)) => {
-            set_error(e);
-            -2
-        }
-        Err(_) => {
-            set_error("internal panic");
-            -2
-        }
-    }
+        Ok(game.score(&s).map_or(-1, i64::from))
+    })
 }
 
 #[cfg(test)]
@@ -947,6 +917,57 @@ mod tests {
             )
             .is_null());
             assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_migrate_rules(ptr::null()).is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_format_step(ptr::null()).is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_from_preset_with(ptr::null(), empty_c.as_ptr()).is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_hints(
+                ptr::null(),
+                empty_c.as_ptr(),
+                ptr::null(),
+                ptr::null()
+            )
+            .is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_grade(
+                ptr::null(),
+                empty_c.as_ptr(),
+                ptr::null(),
+                ptr::null()
+            )
+            .is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_find_deal(ptr::null(), ptr::null(), ptr::null()).is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_safe_steps(ptr::null(), empty_c.as_ptr()).is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_autocomplete(ptr::null(), empty_c.as_ptr()).is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_describe_step(
+                ptr::null(),
+                empty_c.as_ptr(),
+                empty_c.as_ptr()
+            )
+            .is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_describe_steps(
+                ptr::null(),
+                empty_c.as_ptr(),
+                empty_c.as_ptr()
+            )
+            .is_null());
+            assert!(last_err().unwrap().contains("NULL"));
+            assert!(dealbreaker_solver_last_winnable(
+                ptr::null(),
+                empty_c.as_ptr(),
+                empty_c.as_ptr(),
+                ptr::null(),
+                ptr::null()
+            )
+            .is_null());
+            assert!(last_err().unwrap().contains("NULL"));
             assert!(dealbreaker_solver_legal_steps(ptr::null(), empty_c.as_ptr()).is_null());
             assert!(last_err().unwrap().contains("NULL"));
             assert!(
@@ -964,15 +985,25 @@ mod tests {
             assert!(dealbreaker_solver_from_preset(bad_utf8.as_ptr() as *const c_char).is_null());
             assert!(last_err().unwrap().contains("UTF-8"));
 
-            // Invalid rules JSON, bad options JSON, NULL state, and illegal step.
+            // Invalid rules JSON, structured RulesError pointer path, bad options JSON, NULL state, and illegal step.
             let bad_json = CString::new("{not json").unwrap();
             assert!(dealbreaker_solver_new(bad_json.as_ptr()).is_null());
             assert!(last_err().is_some());
+
+            let bad_rules = CString::new(
+                r#"{"name":"Bad","groups":[{"name":"cell","kind":"cell","count":0}]}"#,
+            )
+            .unwrap();
+            assert!(dealbreaker_solver_new(bad_rules.as_ptr()).is_null());
+            let err_msg = last_err().unwrap();
+            assert!(err_msg.contains("/groups/0/count"), "err={err_msg}");
 
             let fc_id = CString::new("freecell").unwrap();
             let fc = dealbreaker_solver_from_preset(fc_id.as_ptr());
             let deal_c = CString::new(take_str(dealbreaker_solver_deal_microsoft(fc, 1))).unwrap();
 
+            assert!(dealbreaker_solver_from_preset_with(fc_id.as_ptr(), ptr::null()).is_null());
+            assert!(last_err().unwrap().contains("NULL"));
             assert_eq!(dealbreaker_solver_validate(fc, ptr::null()), -1);
             assert_eq!(dealbreaker_solver_validate(fc, bad_json.as_ptr()), -1);
             assert_eq!(dealbreaker_solver_is_won(fc, ptr::null()), -1);
@@ -990,6 +1021,48 @@ mod tests {
             assert!(last_err().is_some());
 
             dealbreaker_solver_free(fc);
+        }
+    }
+
+    #[test]
+    fn ffi_migrate_rules_and_format_step() {
+        unsafe {
+            let v1 = CString::new(
+                r#"{
+                    "name":"Migrated",
+                    "groups":[
+                        {"name":"stock","kind":"stock"},
+                        {"name":"waste","kind":"waste"},
+                        {"name":"foundation","kind":"foundation","count":4,"accept_when_stock_empty":true},
+                        {"name":"tableau","kind":"tableau","count":4}
+                    ],
+                    "stock":{"to":"waste","only_when_empty":true},
+                    "deal":[{"to":"tableau","count":7},{"to":"stock","rest":true,"face_up":false}]
+                }"#,
+            )
+            .unwrap();
+            let v2_s = take_str(dealbreaker_migrate_rules(v1.as_ptr()));
+            assert!(!v2_s.contains("accept_when_stock_empty"));
+            assert!(!v2_s.contains("only_when_empty"));
+            assert!(v2_s.contains("can_accept_if"));
+            assert!(v2_s.contains("can_deal_if"));
+
+            let v2_c = CString::new(v2_s).unwrap();
+            let solver = dealbreaker_solver_new(v2_c.as_ptr());
+            assert!(!solver.is_null(), "err={:?}", last_err());
+            dealbreaker_solver_free(solver);
+
+            let bad_v1 = CString::new("[1,2,3]").unwrap();
+            assert!(dealbreaker_migrate_rules(bad_v1.as_ptr()).is_null());
+            assert!(last_err().is_some());
+
+            let deal_step = CString::new(r#"{"type":"deal"}"#).unwrap();
+            let formatted = take_str(dealbreaker_format_step(deal_step.as_ptr()));
+            assert!(!formatted.is_empty());
+
+            let bad_step = CString::new(r#"{"type":"bogus"}"#).unwrap();
+            assert!(dealbreaker_format_step(bad_step.as_ptr()).is_null());
+            assert!(last_err().is_some());
         }
     }
 
