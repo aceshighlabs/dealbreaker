@@ -812,55 +812,19 @@ impl Game {
 
         // Fast path: standard piles with no rare compiled PlaceChecks.
         if tg.place_checks.is_empty() {
-            let mask = if dst.is_empty() {
-                tg.empty_accepts_from
-            } else {
-                tg.accepts_from
-            };
-            if !bypass_accept && mask & (1u64 << fgi) == 0 {
-                return false;
-            }
-            if !self.rounds_allow_place(s, fgi, to) {
-                return false;
-            }
-            if n < tr.min_accept as usize
-                || (!bypass_accept
-                    && (n > tr.max_accept as usize
-                        || (dst.is_empty() && n > tr.empty_max_accept as usize)
-                        || (!dst.is_empty() && n > tr.non_empty_max_accept as usize)))
-                || dst.len() + n > tr.max_cards as usize
-            {
-                return false;
-            }
-            if !self.available(s, to) && !self.dropdown_ok(s, from, to, n) {
-                return false;
-            }
-            if dst.is_empty() && !tg.empty_checks.is_empty() {
-                for check in &tg.empty_checks {
-                    if let EmptyCheck::Cond { cond, .. } = check {
-                        if !eval_cond(cond, s, to, Some(from), self) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            let card = src[src.len() - n];
-            if tr.complete_runs {
-                let want = tg.run_len.map_or(self.nranks as usize, |l| l as usize);
-                return (dst.is_empty() || tg.run_len.is_some())
-                    && self.is_complete_run(src, n, want, &tr.build);
-            }
-            let ok = self.standard_card_fit(s, tr, from, to, src, dst, card, n);
-            if !ok {
-                return false;
-            }
-            if dst.is_empty()
-                && !tg.empty_checks.is_empty()
-                && !self.check_empty_place_extras(s, tg, to, card)
-            {
-                return false;
-            }
-            return self.supermove_ok(s, from, to, fgi, n, supermove_cap);
+            return self.can_place_fast_path(
+                s,
+                tg,
+                tr,
+                from,
+                to,
+                fgi,
+                src,
+                dst,
+                n,
+                supermove_cap,
+                bypass_accept,
+            );
         }
 
         // General IR-driven path when `tg.place_checks` is non-empty.
@@ -876,113 +840,11 @@ impl Game {
         }
 
         let card = src[src.len() - n];
-        let mut unrestricted = false;
-        let mut final_same_index = false;
-        for check in &tg.place_checks {
-            match check {
-                PlaceCheck::Cond { cond, .. } => {
-                    if !eval_cond(cond, s, to, Some(from), self) {
-                        return false;
-                    }
-                }
-                PlaceCheck::UnrestrictedFrom => {
-                    unrestricted = tg.unrestricted_from & (1u64 << fgi) != 0;
-                }
-                PlaceCheck::FinalFromSameIndex => {
-                    if let Some(ref_gi) = tg.final_from_same_index {
-                        if dst.len() + n == tr.max_cards as usize {
-                            final_same_index = true;
-                            let expected_from =
-                                self.groups[ref_gi as usize].start + (to - tg.start);
-                            if from != expected_from {
-                                return false;
-                            }
-                        }
-                    }
-                }
-                PlaceCheck::Reach => {
-                    if !self.check_reach(tg, fgi, from, to) {
-                        return false;
-                    }
-                }
-                PlaceCheck::FirstRoundBans => {
-                    if s.redeals_used == 0
-                        && tg.first_round_bans.iter().any(|&(t, fg2, f)| {
-                            to - tg.start == t
-                                && fgi == fg2
-                                && from - self.groups[fg2 as usize].start == f
-                        })
-                    {
-                        return false;
-                    }
-                }
-                PlaceCheck::RunMustFitBuild => {
-                    if n > 1
-                        && src[src.len() - n..].windows(2).any(|w| {
-                            !w[0].is_joker()
-                                && !w[1].is_joker()
-                                && !self.fits(&tr.build, w[0], w[1])
-                        })
-                    {
-                        return false;
-                    }
-                }
-                PlaceCheck::AcceptWholeFromGroup => {
-                    if fgi == self.pile_group[to as usize] && n != src.len() {
-                        return false;
-                    }
-                }
-                PlaceCheck::GridBottomOpen => {
-                    let cols = tg.columns.unwrap_or(tg.count);
-                    let i = to - tg.start;
-                    if dst.is_empty() || (i >= cols && !s.piles[(to - cols) as usize].is_empty()) {
-                        return false;
-                    }
-                }
-                PlaceCheck::OneWaySplit => {
-                    if let Some(k) = tg.one_way_split {
-                        if fgi == self.pile_group[to as usize]
-                            && to - tg.start >= k
-                            && from - tg.start < k
-                        {
-                            return false;
-                        }
-                    }
-                }
-                PlaceCheck::Staging => {
-                    if let Some(stg) = &tg.staging {
-                        if n != 1 || !stg.accepts(dst, src[src.len() - 1]) {
-                            return false;
-                        }
-                    }
-                }
-                PlaceCheck::RequireValidBase => {
-                    if !dst.is_empty() && !self.empty_accepts(to, dst[0], s) {
-                        return false;
-                    }
-                }
-                PlaceCheck::NoBuildSingleWhileStock => {
-                    if !dst.is_empty()
-                        && self
-                            .stock_pile
-                            .is_some_and(|sp| !s.piles[sp as usize].is_empty())
-                        && (dst.len() == 1
-                            || (fgi == self.pile_group[to as usize] && src.len() == 1))
-                    {
-                        return false;
-                    }
-                }
-                PlaceCheck::FromPileMap { .. } => {
-                    if !self.pile_map_allows(s, tg, from, to, card) {
-                        return false;
-                    }
-                }
-                PlaceCheck::FromPileSets if !self.pile_sets_allows(tg, from, to) => {
-                    return false;
-                }
-                _ => {}
-            }
-        }
+        let Some((unrestricted, final_same_index)) =
+            self.eval_place_checks(s, tg, tr, from, to, fgi, src, dst, n, card)
+        else {
+            return false;
+        };
 
         if dst.is_empty() && !tg.empty_checks.is_empty() {
             for check in &tg.empty_checks {
@@ -1032,7 +894,228 @@ impl Game {
                 && self.is_complete_run(src, n, want, &tr.build);
         }
 
-        let ok = if let Some(ts) = &tg.tiered_set {
+        if !self.can_place_general_fit(s, tg, tr, from, to, src, dst, card, n, unrestricted) {
+            return false;
+        }
+        if !self.check_place_post_checks(s, tg, tr, src, dst, to, n, card, unrestricted) {
+            return false;
+        }
+        if dst.is_empty()
+            && !tg.empty_checks.is_empty()
+            && !self.check_empty_place_extras(s, tg, to, card)
+        {
+            return false;
+        }
+        self.supermove_ok(s, from, to, fgi, n, supermove_cap)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn can_place_fast_path(
+        &self,
+        s: &State,
+        tg: &Group,
+        tr: &PileRules,
+        from: u16,
+        to: u16,
+        fgi: u16,
+        src: &[Card],
+        dst: &[Card],
+        n: usize,
+        supermove_cap: Option<usize>,
+        bypass_accept: bool,
+    ) -> bool {
+        let mask = if dst.is_empty() {
+            tg.empty_accepts_from
+        } else {
+            tg.accepts_from
+        };
+        if !bypass_accept && mask & (1u64 << fgi) == 0 {
+            return false;
+        }
+        if !self.rounds_allow_place(s, fgi, to) {
+            return false;
+        }
+        if n < tr.min_accept as usize
+            || (!bypass_accept
+                && (n > tr.max_accept as usize
+                    || (dst.is_empty() && n > tr.empty_max_accept as usize)
+                    || (!dst.is_empty() && n > tr.non_empty_max_accept as usize)))
+            || dst.len() + n > tr.max_cards as usize
+        {
+            return false;
+        }
+        if !self.available(s, to) && !self.dropdown_ok(s, from, to, n) {
+            return false;
+        }
+        if dst.is_empty() && !tg.empty_checks.is_empty() {
+            for check in &tg.empty_checks {
+                if let EmptyCheck::Cond { cond, .. } = check {
+                    if !eval_cond(cond, s, to, Some(from), self) {
+                        return false;
+                    }
+                }
+            }
+        }
+        let card = src[src.len() - n];
+        if tr.complete_runs {
+            let want = tg.run_len.map_or(self.nranks as usize, |l| l as usize);
+            return (dst.is_empty() || tg.run_len.is_some())
+                && self.is_complete_run(src, n, want, &tr.build);
+        }
+        if !self.standard_card_fit(s, tr, from, to, src, dst, card, n) {
+            return false;
+        }
+        if dst.is_empty()
+            && !tg.empty_checks.is_empty()
+            && !self.check_empty_place_extras(s, tg, to, card)
+        {
+            return false;
+        }
+        self.supermove_ok(s, from, to, fgi, n, supermove_cap)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn eval_place_checks(
+        &self,
+        s: &State,
+        tg: &Group,
+        tr: &PileRules,
+        from: u16,
+        to: u16,
+        fgi: u16,
+        src: &[Card],
+        dst: &[Card],
+        n: usize,
+        card: Card,
+    ) -> Option<(bool, bool)> {
+        let mut unrestricted = false;
+        let mut final_same_index = false;
+        for check in &tg.place_checks {
+            match check {
+                PlaceCheck::Cond { cond, .. } => {
+                    if !eval_cond(cond, s, to, Some(from), self) {
+                        return None;
+                    }
+                }
+                PlaceCheck::UnrestrictedFrom => {
+                    unrestricted = tg.unrestricted_from & (1u64 << fgi) != 0;
+                }
+                PlaceCheck::FinalFromSameIndex => {
+                    if let Some(ref_gi) = tg.final_from_same_index {
+                        if dst.len() + n == tr.max_cards as usize {
+                            final_same_index = true;
+                            let expected_from =
+                                self.groups[ref_gi as usize].start + (to - tg.start);
+                            if from != expected_from {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                PlaceCheck::Reach => {
+                    if !self.check_reach(tg, fgi, from, to) {
+                        return None;
+                    }
+                }
+                PlaceCheck::FirstRoundBans => {
+                    if s.redeals_used == 0
+                        && tg.first_round_bans.iter().any(|&(t, fg2, f)| {
+                            to - tg.start == t
+                                && fgi == fg2
+                                && from - self.groups[fg2 as usize].start == f
+                        })
+                    {
+                        return None;
+                    }
+                }
+                PlaceCheck::RunMustFitBuild => {
+                    if n > 1
+                        && src[src.len() - n..].windows(2).any(|w| {
+                            !w[0].is_joker()
+                                && !w[1].is_joker()
+                                && !self.fits(&tr.build, w[0], w[1])
+                        })
+                    {
+                        return None;
+                    }
+                }
+                PlaceCheck::AcceptWholeFromGroup => {
+                    if fgi == self.pile_group[to as usize] && n != src.len() {
+                        return None;
+                    }
+                }
+                PlaceCheck::GridBottomOpen => {
+                    let cols = tg.columns.unwrap_or(tg.count);
+                    let i = to - tg.start;
+                    if dst.is_empty() || (i >= cols && !s.piles[(to - cols) as usize].is_empty()) {
+                        return None;
+                    }
+                }
+                PlaceCheck::OneWaySplit => {
+                    if let Some(k) = tg.one_way_split {
+                        if fgi == self.pile_group[to as usize]
+                            && to - tg.start >= k
+                            && from - tg.start < k
+                        {
+                            return None;
+                        }
+                    }
+                }
+                PlaceCheck::Staging => {
+                    if let Some(stg) = &tg.staging {
+                        if n != 1 || !stg.accepts(dst, src[src.len() - 1]) {
+                            return None;
+                        }
+                    }
+                }
+                PlaceCheck::RequireValidBase => {
+                    if !dst.is_empty() && !self.empty_accepts(to, dst[0], s) {
+                        return None;
+                    }
+                }
+                PlaceCheck::NoBuildSingleWhileStock => {
+                    if !dst.is_empty()
+                        && self
+                            .stock_pile
+                            .is_some_and(|sp| !s.piles[sp as usize].is_empty())
+                        && (dst.len() == 1
+                            || (fgi == self.pile_group[to as usize] && src.len() == 1))
+                    {
+                        return None;
+                    }
+                }
+                PlaceCheck::FromPileMap { .. } => {
+                    if !self.pile_map_allows(s, tg, from, to, card) {
+                        return None;
+                    }
+                }
+                PlaceCheck::FromPileSets if !self.pile_sets_allows(tg, from, to) => {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        Some((unrestricted, final_same_index))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn can_place_general_fit(
+        &self,
+        s: &State,
+        tg: &Group,
+        tr: &PileRules,
+        from: u16,
+        to: u16,
+        src: &[Card],
+        dst: &[Card],
+        card: Card,
+        n: usize,
+        unrestricted: bool,
+    ) -> bool {
+        if let Some(ts) = &tg.tiered_set {
             n == 1 && ts.accepts(dst, card)
         } else if unrestricted
             || (tg.accept_on_face_down && dst.last().is_some_and(|c| !c.is_face_up()))
@@ -1058,21 +1141,7 @@ impl Game {
             self.rank_sequence_fit(tg, tr, dst, card)
         } else {
             self.standard_card_fit(s, tr, from, to, src, dst, card, n)
-        };
-        if !ok {
-            return false;
         }
-
-        if !self.check_place_post_checks(s, tg, tr, src, dst, to, n, card, unrestricted) {
-            return false;
-        }
-        if dst.is_empty()
-            && !tg.empty_checks.is_empty()
-            && !self.check_empty_place_extras(s, tg, to, card)
-        {
-            return false;
-        }
-        self.supermove_ok(s, from, to, fgi, n, supermove_cap)
     }
 
     #[inline]

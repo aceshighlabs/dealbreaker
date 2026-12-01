@@ -6,11 +6,177 @@ use crate::rules::{Adjacency, RemovalKind, SumLimit};
 use super::super::{Action, Game, Move, State};
 
 impl Game {
+    #[inline]
+    fn removal_neighbours(&self, r: &crate::game::Removal, piles: &[u16]) -> bool {
+        let Some((adj, gi)) = r.adjacent else {
+            return true;
+        };
+        let g = &self.groups[gi as usize];
+        let Some(cols) = g.columns.filter(|&c| c > 0) else {
+            debug_assert!(false, "adjacent removal requires grid layout");
+            return false;
+        };
+        let cols = cols as i32;
+        let pos = |p: u16| {
+            let i = (p - g.start) as i32;
+            (i / cols, i % cols)
+        };
+        piles.windows(2).all(|w| {
+            let ((r1, c1), (r2, c2)) = (pos(w[0]), pos(w[1]));
+            let (dr, dc) = ((r1 - r2).abs(), (c1 - c2).abs());
+            match adj {
+                Adjacency::Eight => dr.max(dc) == 1,
+                Adjacency::Four => dr + dc == 1,
+                Adjacency::SameLine => dr == 0 || dc == 0,
+            }
+        })
+    }
+
+    fn gen_between_match_removals(
+        &self,
+        s: &State,
+        ri: usize,
+        r: &crate::game::Removal,
+        max_len: u8,
+        only: Option<u16>,
+        out: &mut Vec<Move>,
+    ) {
+        let max_l = (max_len as usize).min(4);
+        for (gi, g) in self.groups.iter().enumerate() {
+            if r.from & (1 << gi) == 0 {
+                continue;
+            }
+            let start = g.start;
+            let end = g.start + g.count;
+            for len in 1..=max_l {
+                for p in start + 1..end {
+                    let right = p as usize + len;
+                    if right >= end as usize {
+                        break;
+                    }
+                    let (Some(&lc), Some(&rc)) =
+                        (s.piles[p as usize - 1].last(), s.piles[right].last())
+                    else {
+                        continue;
+                    };
+                    if !lc.is_face_up() || !rc.is_face_up() {
+                        continue;
+                    }
+                    let match_lr = lc.is_joker()
+                        || rc.is_joker()
+                        || lc.suit() == rc.suit()
+                        || lc.rank() == rc.rank();
+                    if !match_lr {
+                        continue;
+                    }
+                    let mut buf = [0u16; 4];
+                    let mut ok = true;
+                    for (k, slot) in buf.iter_mut().enumerate().take(len) {
+                        let q = p + k as u16;
+                        if !self.available(s, q)
+                            || !s.piles[q as usize].last().is_some_and(|c| c.is_face_up())
+                        {
+                            ok = false;
+                            break;
+                        }
+                        *slot = q;
+                    }
+                    if ok
+                        && only.is_none_or(|o| buf[..len].contains(&o))
+                        && self.removal_neighbours(r, &buf[..len])
+                    {
+                        out.push(Move::new(removal_action(ri, &buf[..len])));
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gen_contiguous_sum_removals(
+        &self,
+        s: &State,
+        ri: usize,
+        r: &crate::game::Removal,
+        divisor: u8,
+        max_len: u8,
+        only: Option<u16>,
+        out: &mut Vec<Move>,
+    ) {
+        let div = (divisor as u32).max(1);
+        let min_l = r.min_len.unwrap_or(1) as usize;
+        let max_l = max_len as usize;
+        let max_s = r.max_sum.map(|m| m as u32);
+        let face_ten = r.face_ten;
+        let mut buf: Vec<u16> = Vec::with_capacity(max_l);
+        for (gi, g) in self.groups.iter().enumerate() {
+            if r.from & (1 << gi) == 0 {
+                continue;
+            }
+            let start = g.start;
+            let end = g.start + g.count;
+            for p in start..end {
+                let mut sum = 0u32;
+                buf.clear();
+                for k in 0..max_l {
+                    let q = p + k as u16;
+                    if q >= end || !self.available(s, q) {
+                        break;
+                    }
+                    let Some(&c) = s.piles[q as usize].last() else {
+                        break;
+                    };
+                    if !c.is_face_up() || c.is_joker() || r.exclude_ranks.contains(&c.rank()) {
+                        break;
+                    }
+                    let val = if face_ten && c.rank() > 10 {
+                        10
+                    } else {
+                        c.rank() as u32
+                    };
+                    sum += val;
+                    if max_s.is_some_and(|m| sum > m) {
+                        break;
+                    }
+                    buf.push(q);
+                    let len = k + 1;
+                    if len >= min_l
+                        && sum % div == 0
+                        && only.is_none_or(|o| o >= p && o <= q)
+                        && self.removal_neighbours(r, &buf)
+                    {
+                        let action = if len <= 4 {
+                            removal_action(ri, &buf)
+                        } else {
+                            Action::RemoveRange {
+                                rule: ri as u8,
+                                start: p,
+                                len: len as u16,
+                            }
+                        };
+                        out.push(Move::new(action));
+                    }
+                }
+            }
+        }
+    }
+
     /// Generate all legal removal moves in `s`, optionally restricted to removals involving `only`.
     pub(crate) fn gen_removals(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
         for (ri, r) in self.removal.iter().enumerate() {
             if r.needs_latch && s.base_rank.is_none() {
                 continue;
+            }
+            match &r.kind {
+                RemovalKind::BetweenMatch { max_len } => {
+                    self.gen_between_match_removals(s, ri, r, *max_len, only, out);
+                    continue;
+                }
+                RemovalKind::ContiguousSumMultiple { divisor, max_len } => {
+                    self.gen_contiguous_sum_removals(s, ri, r, *divisor, *max_len, only, out);
+                    continue;
+                }
+                _ => {}
             }
             let mut tops: Vec<(u16, Card)> = Vec::new();
             for (p, pile) in s.piles.iter().enumerate() {
@@ -24,32 +190,8 @@ impl Game {
                     }
                 }
             }
-            let neighbours = |piles: &[u16]| -> bool {
-                let Some((adj, gi)) = r.adjacent else {
-                    return true;
-                };
-                let g = &self.groups[gi as usize];
-                let Some(cols) = g.columns.filter(|&c| c > 0) else {
-                    debug_assert!(false, "adjacent removal requires grid layout");
-                    return false;
-                };
-                let cols = cols as i32;
-                let pos = |p: u16| {
-                    let i = (p - g.start) as i32;
-                    (i / cols, i % cols)
-                };
-                piles.windows(2).all(|w| {
-                    let ((r1, c1), (r2, c2)) = (pos(w[0]), pos(w[1]));
-                    let (dr, dc) = ((r1 - r2).abs(), (c1 - c2).abs());
-                    match adj {
-                        Adjacency::Eight => dr.max(dc) == 1,
-                        Adjacency::Four => dr + dc == 1,
-                        Adjacency::SameLine => dr == 0 || dc == 0,
-                    }
-                })
-            };
             let mut emit = |piles: &[u16]| {
-                if only.is_none_or(|o| piles.contains(&o)) && neighbours(piles) {
+                if only.is_none_or(|o| piles.contains(&o)) && self.removal_neighbours(r, piles) {
                     out.push(Move::new(removal_action(ri, piles)));
                 }
             };
@@ -199,117 +341,7 @@ impl Game {
                         }
                     }
                 }
-                RemovalKind::BetweenMatch { max_len } => {
-                    let max_l = (*max_len as usize).min(4);
-                    for (gi, g) in self.groups.iter().enumerate() {
-                        if r.from & (1 << gi) == 0 {
-                            continue;
-                        }
-                        let start = g.start;
-                        let end = g.start + g.count;
-                        for len in 1..=max_l {
-                            for p in start + 1..end {
-                                let right = p as usize + len;
-                                if right >= end as usize {
-                                    break;
-                                }
-                                let (Some(&lc), Some(&rc)) =
-                                    (s.piles[p as usize - 1].last(), s.piles[right].last())
-                                else {
-                                    continue;
-                                };
-                                if !lc.is_face_up() || !rc.is_face_up() {
-                                    continue;
-                                }
-                                let match_lr = lc.is_joker()
-                                    || rc.is_joker()
-                                    || lc.suit() == rc.suit()
-                                    || lc.rank() == rc.rank();
-                                if !match_lr {
-                                    continue;
-                                }
-                                let mut buf = [0u16; 4];
-                                let mut ok = true;
-                                for (k, slot) in buf.iter_mut().enumerate().take(len) {
-                                    let q = p + k as u16;
-                                    if !self.available(s, q)
-                                        || !s.piles[q as usize]
-                                            .last()
-                                            .is_some_and(|c| c.is_face_up())
-                                    {
-                                        ok = false;
-                                        break;
-                                    }
-                                    *slot = q;
-                                }
-                                if ok {
-                                    emit(&buf[..len]);
-                                }
-                            }
-                        }
-                    }
-                }
-                RemovalKind::ContiguousSumMultiple { divisor, max_len } => {
-                    let div = (*divisor as u32).max(1);
-                    let min_l = r.min_len.unwrap_or(1) as usize;
-                    let max_l = *max_len as usize;
-                    let max_s = r.max_sum.map(|m| m as u32);
-                    let face_ten = r.face_ten;
-                    let mut buf: Vec<u16> = Vec::with_capacity(max_l);
-                    for (gi, g) in self.groups.iter().enumerate() {
-                        if r.from & (1 << gi) == 0 {
-                            continue;
-                        }
-                        let start = g.start;
-                        let end = g.start + g.count;
-                        for p in start..end {
-                            let mut sum = 0u32;
-                            buf.clear();
-                            for k in 0..max_l {
-                                let q = p + k as u16;
-                                if q >= end || !self.available(s, q) {
-                                    break;
-                                }
-                                let Some(&c) = s.piles[q as usize].last() else {
-                                    break;
-                                };
-                                if !c.is_face_up()
-                                    || c.is_joker()
-                                    || r.exclude_ranks.contains(&c.rank())
-                                {
-                                    break;
-                                }
-                                let val = if face_ten && c.rank() > 10 {
-                                    10
-                                } else {
-                                    c.rank() as u32
-                                };
-                                sum += val;
-                                if max_s.is_some_and(|m| sum > m) {
-                                    break;
-                                }
-                                buf.push(q);
-                                let len = k + 1;
-                                if len >= min_l
-                                    && sum % div == 0
-                                    && only.is_none_or(|o| o >= p && o <= q)
-                                    && neighbours(&buf)
-                                {
-                                    let action = if len <= 4 {
-                                        removal_action(ri, &buf)
-                                    } else {
-                                        Action::RemoveRange {
-                                            rule: ri as u8,
-                                            start: p,
-                                            len: len as u16,
-                                        }
-                                    };
-                                    out.push(Move::new(action));
-                                }
-                            }
-                        }
-                    }
-                }
+                RemovalKind::BetweenMatch { .. } | RemovalKind::ContiguousSumMultiple { .. } => {}
             }
         }
     }

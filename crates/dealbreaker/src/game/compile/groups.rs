@@ -900,6 +900,48 @@ pub(super) fn compile_groups(
     })
 }
 
+struct GroupConds {
+    can_accept: Option<super::super::ir::CompiledCond>,
+    can_empty_accept: Option<super::super::ir::CompiledCond>,
+    can_leave: Option<super::super::ir::CompiledCond>,
+    flip: Option<super::super::ir::CompiledCond>,
+    refill: Option<super::super::ir::CompiledCond>,
+    compact: Option<super::super::ir::CompiledCond>,
+}
+
+fn compile_group_conds(
+    rules: &Rules,
+    groups: &[Group],
+    gi: usize,
+    g: &GroupRules,
+    stock_pile: Option<u16>,
+    waste_pile: Option<u16>,
+) -> Result<GroupConds, RulesError> {
+    let compile_opt = |cond: &Option<Cond>, field: &str| {
+        cond.as_ref()
+            .map(|c| {
+                compile_cond(
+                    c,
+                    rules,
+                    groups,
+                    gi as u16,
+                    stock_pile,
+                    waste_pile,
+                    &format!("/groups/{gi}/{field}"),
+                )
+            })
+            .transpose()
+    };
+    Ok(GroupConds {
+        can_accept: compile_opt(&g.can_accept_if, "can_accept_if")?,
+        can_empty_accept: compile_opt(&g.can_empty_accept_if, "can_empty_accept_if")?,
+        can_leave: compile_opt(&g.can_leave_if, "can_leave_if")?,
+        flip: compile_opt(&g.flip_if, "flip_if")?,
+        refill: compile_opt(&g.refill_if, "refill_if")?,
+        compact: compile_opt(&g.compact_if, "compact_if")?,
+    })
+}
+
 fn compile_group_ir(
     rules: &Rules,
     groups: &mut [Group],
@@ -917,96 +959,13 @@ fn compile_group_ir(
     let waste_pile = waste_group.map(|gi| groups[gi as usize].start);
 
     for (gi, g) in rules.groups.iter().enumerate() {
-        let can_accept_cond = g
-            .can_accept_if
-            .as_ref()
-            .map(|c| {
-                compile_cond(
-                    c,
-                    rules,
-                    groups,
-                    gi as u16,
-                    stock_pile,
-                    waste_pile,
-                    &format!("/groups/{gi}/can_accept_if"),
-                )
-            })
-            .transpose()?;
-        let can_empty_accept_cond = g
-            .can_empty_accept_if
-            .as_ref()
-            .map(|c| {
-                compile_cond(
-                    c,
-                    rules,
-                    groups,
-                    gi as u16,
-                    stock_pile,
-                    waste_pile,
-                    &format!("/groups/{gi}/can_empty_accept_if"),
-                )
-            })
-            .transpose()?;
-        let can_leave_cond = g
-            .can_leave_if
-            .as_ref()
-            .map(|c| {
-                compile_cond(
-                    c,
-                    rules,
-                    groups,
-                    gi as u16,
-                    stock_pile,
-                    waste_pile,
-                    &format!("/groups/{gi}/can_leave_if"),
-                )
-            })
-            .transpose()?;
-        let flip_cond = g
-            .flip_if
-            .as_ref()
-            .map(|c| {
-                compile_cond(
-                    c,
-                    rules,
-                    groups,
-                    gi as u16,
-                    stock_pile,
-                    waste_pile,
-                    &format!("/groups/{gi}/flip_if"),
-                )
-            })
-            .transpose()?;
-        let refill_cond = g
-            .refill_if
-            .as_ref()
-            .map(|c| {
-                compile_cond(
-                    c,
-                    rules,
-                    groups,
-                    gi as u16,
-                    stock_pile,
-                    waste_pile,
-                    &format!("/groups/{gi}/refill_if"),
-                )
-            })
-            .transpose()?;
-        let compact_cond = g
-            .compact_if
-            .as_ref()
-            .map(|c| {
-                compile_cond(
-                    c,
-                    rules,
-                    groups,
-                    gi as u16,
-                    stock_pile,
-                    waste_pile,
-                    &format!("/groups/{gi}/compact_if"),
-                )
-            })
-            .transpose()?;
+        let conds = compile_group_conds(rules, groups, gi, g, stock_pile, waste_pile)?;
+        let can_accept_cond = conds.can_accept;
+        let can_empty_accept_cond = conds.can_empty_accept;
+        let can_leave_cond = conds.can_leave;
+        let flip_cond = conds.flip;
+        let refill_cond = conds.refill;
+        let compact_cond = conds.compact;
 
         let mut leave_checks = Vec::new();
         if let Some(cond) = can_leave_cond.clone() {
@@ -1202,90 +1161,17 @@ fn compile_group_ir(
             empty_checks.push(EmptyCheck::EvenSegments);
         }
 
-        let mut settle_effects = Vec::new();
-        if let Some(cond) = flip_cond.clone() {
-            settle_effects.push(SettleEffect::FlipCond {
-                cond,
-                self_group: gi as u16,
-                stock_group,
-                waste_group,
-                stock_pile,
-                waste_pile,
-            });
-        }
-        if let Some(cond) = refill_cond.clone() {
-            settle_effects.push(SettleEffect::RefillCond {
-                cond,
-                self_group: gi as u16,
-                stock_group,
-                waste_group,
-                stock_pile,
-                waste_pile,
-            });
-        }
-        if let Some(cond) = compact_cond.clone() {
-            settle_effects.push(SettleEffect::CompactCond {
-                cond,
-                self_group: gi as u16,
-                stock_group,
-                waste_group,
-                stock_pile,
-                waste_pile,
-            });
-        }
-        if g.compact {
-            settle_effects.push(SettleEffect::Compact);
-        }
-        if g.compact_face_up {
-            settle_effects.push(SettleEffect::CompactFaceUp);
-        }
-        if !g.refill_from.is_empty() {
-            settle_effects.push(SettleEffect::RefillFrom {
-                positional: g.refill_same_index || g.refill_nearest,
-            });
-        }
-        if g.face_down_while_same_index_non_empty.is_some() {
-            settle_effects.push(SettleEffect::FaceDownWhileSameIndexNonEmpty);
-        }
-        if g.clear_when_full.is_some() {
-            settle_effects.push(SettleEffect::ClearWhenFull);
-        }
-        if g.clear_tops.is_some() {
-            settle_effects.push(SettleEffect::ClearTops);
-        }
-        if g.auto_foundation_rank.is_some() {
-            settle_effects.push(SettleEffect::AutoFoundationRank);
-        }
-        if g.spill_when_hollow {
-            settle_effects.push(SettleEffect::SpillWhenHollow);
-        }
-        if g.fission_shift {
-            settle_effects.push(SettleEffect::FissionShift);
-        }
-        if g.flush_at_len.is_some() {
-            settle_effects.push(SettleEffect::FlushAtLen);
-        }
-        if !g.pair_flush.is_empty() {
-            settle_effects.push(SettleEffect::PairFlush);
-        }
-        if g.staging.is_some() {
-            settle_effects.push(SettleEffect::Staging);
-        }
-        if g.tiered_set.is_some() {
-            settle_effects.push(SettleEffect::TieredSet);
-        }
-        if g.staged_empty.is_some() {
-            settle_effects.push(SettleEffect::StagedEmpty);
-        }
-        if g.refill_group_on_leave.is_some() {
-            settle_effects.push(SettleEffect::RefillGroupOnLeave);
-        }
-        if g.refill_self_on_leave {
-            settle_effects.push(SettleEffect::RefillSelfOnLeave);
-        }
-        if g.joker_bomb {
-            settle_effects.push(SettleEffect::JokerBomb);
-        }
+        let settle_effects = build_group_settle_effects(
+            g,
+            gi as u16,
+            &flip_cond,
+            &refill_cond,
+            &compact_cond,
+            stock_group,
+            waste_group,
+            stock_pile,
+            waste_pile,
+        );
 
         let mut effects = EffectFlags::EMPTY;
         for c in &leave_checks {
@@ -1321,6 +1207,89 @@ fn compile_group_ir(
             && !effects.contains(EffectFlags::BREAKS_GROUP_SYMMETRY);
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_group_settle_effects(
+    g: &GroupRules,
+    self_group: u16,
+    flip_cond: &Option<super::super::ir::CompiledCond>,
+    refill_cond: &Option<super::super::ir::CompiledCond>,
+    compact_cond: &Option<super::super::ir::CompiledCond>,
+    stock_group: Option<u16>,
+    waste_group: Option<u16>,
+    stock_pile: Option<u16>,
+    waste_pile: Option<u16>,
+) -> Vec<SettleEffect> {
+    let mut settle_effects = Vec::new();
+    if let Some(cond) = flip_cond.clone() {
+        settle_effects.push(SettleEffect::FlipCond {
+            cond,
+            self_group,
+            stock_group,
+            waste_group,
+            stock_pile,
+            waste_pile,
+        });
+    }
+    if let Some(cond) = refill_cond.clone() {
+        settle_effects.push(SettleEffect::RefillCond {
+            cond,
+            self_group,
+            stock_group,
+            waste_group,
+            stock_pile,
+            waste_pile,
+        });
+    }
+    if let Some(cond) = compact_cond.clone() {
+        settle_effects.push(SettleEffect::CompactCond {
+            cond,
+            self_group,
+            stock_group,
+            waste_group,
+            stock_pile,
+            waste_pile,
+        });
+    }
+    if !g.refill_from.is_empty() {
+        settle_effects.push(SettleEffect::RefillFrom {
+            positional: g.refill_same_index || g.refill_nearest,
+        });
+    }
+    let flags: &[(bool, SettleEffect)] = &[
+        (g.compact, SettleEffect::Compact),
+        (g.compact_face_up, SettleEffect::CompactFaceUp),
+        (
+            g.face_down_while_same_index_non_empty.is_some(),
+            SettleEffect::FaceDownWhileSameIndexNonEmpty,
+        ),
+        (g.clear_when_full.is_some(), SettleEffect::ClearWhenFull),
+        (g.clear_tops.is_some(), SettleEffect::ClearTops),
+        (
+            g.auto_foundation_rank.is_some(),
+            SettleEffect::AutoFoundationRank,
+        ),
+        (g.spill_when_hollow, SettleEffect::SpillWhenHollow),
+        (g.fission_shift, SettleEffect::FissionShift),
+        (g.flush_at_len.is_some(), SettleEffect::FlushAtLen),
+        (!g.pair_flush.is_empty(), SettleEffect::PairFlush),
+        (g.staging.is_some(), SettleEffect::Staging),
+        (g.tiered_set.is_some(), SettleEffect::TieredSet),
+        (g.staged_empty.is_some(), SettleEffect::StagedEmpty),
+        (
+            g.refill_group_on_leave.is_some(),
+            SettleEffect::RefillGroupOnLeave,
+        ),
+        (g.refill_self_on_leave, SettleEffect::RefillSelfOnLeave),
+        (g.joker_bomb, SettleEffect::JokerBomb),
+    ];
+    for (active, eff) in flags {
+        if *active {
+            settle_effects.push(eff.clone());
+        }
+    }
+    settle_effects
 }
 
 /// Groups that refill others or are referenced by index (`after_pile` / `final_from_same_index` /

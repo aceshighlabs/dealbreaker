@@ -745,103 +745,29 @@ pub(super) fn compile_stock(
                     Some(find_group(rules, n, "/stock/deal_after_play_to")?)
                 }
             };
-            let mut deal_checks = Vec::new();
-            if let Some(cond) = can_deal_cond.clone() {
-                deal_checks.push(DealCheck::Cond {
-                    cond,
-                    stock_group: sg as u16,
-                    target_group: target,
-                    target_kind: tk,
-                    waste_group,
-                    stock_pile,
-                    waste_pile,
-                });
-            }
-            if sr.skip_empty {
-                deal_checks.push(DealCheck::SkipEmpty);
-            }
-            if sr.first_empty {
-                deal_checks.push(DealCheck::FirstEmpty);
-            }
-            if sr.deal_empty_first {
-                deal_checks.push(DealCheck::DealEmptyFirst);
-            }
-            if sr.skip_built_from.is_some() {
-                deal_checks.push(DealCheck::SkipBuiltFrom);
-            }
-            if sr.skip_run_with_rank.is_some() {
-                deal_checks.push(DealCheck::SkipRunWithRank);
-            }
-            if sr.max_deals.is_some() {
-                deal_checks.push(DealCheck::MaxDeals);
-            }
-            if sr.open_next_on_rank.is_some() {
-                deal_checks.push(DealCheck::OpenNextOnRank);
-            }
-            if sr.fill_grid_holes_then_row || sr.fill_grid_holes_repeat {
-                deal_checks.push(DealCheck::FillGridHoles);
-            }
-            if sr.redeal_redistribute_reverse {
-                deal_checks.push(DealCheck::RedealRedistributeReverse);
-            }
-            if skip_when_same_index_full.is_some() {
-                deal_checks.push(DealCheck::SkipWhenSameIndexFull);
-            }
-            if drop_to_before_deal.is_some() {
-                deal_checks.push(DealCheck::DropToBeforeDeal);
-            }
-            if top_up_group_to.is_some() {
-                deal_checks.push(DealCheck::TopUpGroupTo);
-            }
-            if sweep_to_discard_round1.is_some() {
-                deal_checks.push(DealCheck::SweepToDiscardRound1);
-            }
-            if sweep_group_on_waste.is_some() {
-                deal_checks.push(DealCheck::SweepGroupOnWaste);
-            }
-            if bookend.is_some() {
-                deal_checks.push(DealCheck::Bookend);
-            }
-            if !redeal_from_groups.is_empty() {
-                deal_checks.push(DealCheck::RedealFromGroups);
-            }
-            if sr.fill_empty_or_reshuffle {
-                deal_checks.push(DealCheck::FillEmptyOrReshuffle);
-            }
-            if sr.reshuffle_at_counter.is_some() {
-                deal_checks.push(DealCheck::ReshuffleAtCounter);
-            }
-            if fan_rows.is_some() {
-                deal_checks.push(DealCheck::FanRows);
-            }
-            if sr.wrap_mid_deal {
-                deal_checks.push(DealCheck::WrapMidDeal);
-            }
-            if bonus_redeals.is_some() {
-                deal_checks.push(DealCheck::BonusRedeals);
-            }
-            if auto_for_empty.is_some() {
-                deal_checks.push(DealCheck::AutoForEmpty);
-            }
-            if redeal_switch_to_auto_refill.is_some() {
-                deal_checks.push(DealCheck::RedealSwitchToAutoRefill);
-            }
-            if redeal_bottom_count_from.is_some() {
-                deal_checks.push(DealCheck::RedealBottomCountFrom);
-            }
-            if sr.face_up {
-                deal_checks.push(DealCheck::FaceUp);
-            }
-            if redeals > 0 && tk != PileKind::Waste {
-                deal_checks.push(DealCheck::NonWasteRedeals);
-            }
-            let mut stock_effects = EffectFlags::EMPTY;
-            for dc in &deal_checks {
-                stock_effects |= dc.effects();
-            }
-            if sr.auto {
-                stock_effects |= SettleEffect::StockAuto.effects();
-            }
+            let stock_effects = compute_stock_effects(
+                sr,
+                &can_deal_cond,
+                sg as u16,
+                target,
+                tk,
+                waste_group,
+                stock_pile,
+                waste_pile,
+                redeals,
+                skip_when_same_index_full.is_some(),
+                drop_to_before_deal.is_some(),
+                top_up_group_to.is_some(),
+                sweep_to_discard_round1.is_some(),
+                sweep_group_on_waste.is_some(),
+                bookend.is_some(),
+                !redeal_from_groups.is_empty(),
+                fan_rows.is_some(),
+                bonus_redeals.is_some(),
+                auto_for_empty.is_some(),
+                redeal_switch_to_auto_refill.is_some(),
+                redeal_bottom_count_from.is_some(),
+            );
             let target_count = groups[target as usize].count;
             let only_when_target_empty = can_deal_cond.as_ref().is_some_and(|c| {
                 c.is_only_target_empty(target, target_count, tk == PileKind::Waste)
@@ -923,6 +849,103 @@ pub(super) fn compile_stock(
         }
     };
     Ok((stock, stock_pile))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_stock_effects(
+    sr: &StockRules,
+    can_deal_cond: &Option<super::super::ir::CompiledCond>,
+    stock_group: u16,
+    target_group: u16,
+    target_kind: PileKind,
+    waste_group: Option<u16>,
+    stock_pile: Option<u16>,
+    waste_pile: Option<u16>,
+    redeals: u32,
+    has_skip_when_same_index_full: bool,
+    has_drop_to_before_deal: bool,
+    has_top_up_group_to: bool,
+    has_sweep_to_discard_round1: bool,
+    has_sweep_group_on_waste: bool,
+    has_bookend: bool,
+    has_redeal_from_groups: bool,
+    has_fan_rows: bool,
+    has_bonus_redeals: bool,
+    has_auto_for_empty: bool,
+    has_redeal_switch_to_auto_refill: bool,
+    has_redeal_bottom_count_from: bool,
+) -> EffectFlags {
+    let mut effects = EffectFlags::EMPTY;
+    if let Some(cond) = can_deal_cond.clone() {
+        effects |= DealCheck::Cond {
+            cond,
+            stock_group,
+            target_group,
+            target_kind,
+            waste_group,
+            stock_pile,
+            waste_pile,
+        }
+        .effects();
+    }
+    let flags: &[(bool, DealCheck)] = &[
+        (sr.skip_empty, DealCheck::SkipEmpty),
+        (sr.first_empty, DealCheck::FirstEmpty),
+        (sr.deal_empty_first, DealCheck::DealEmptyFirst),
+        (sr.skip_built_from.is_some(), DealCheck::SkipBuiltFrom),
+        (sr.skip_run_with_rank.is_some(), DealCheck::SkipRunWithRank),
+        (sr.max_deals.is_some(), DealCheck::MaxDeals),
+        (sr.open_next_on_rank.is_some(), DealCheck::OpenNextOnRank),
+        (
+            sr.fill_grid_holes_then_row || sr.fill_grid_holes_repeat,
+            DealCheck::FillGridHoles,
+        ),
+        (
+            sr.redeal_redistribute_reverse,
+            DealCheck::RedealRedistributeReverse,
+        ),
+        (
+            has_skip_when_same_index_full,
+            DealCheck::SkipWhenSameIndexFull,
+        ),
+        (has_drop_to_before_deal, DealCheck::DropToBeforeDeal),
+        (has_top_up_group_to, DealCheck::TopUpGroupTo),
+        (has_sweep_to_discard_round1, DealCheck::SweepToDiscardRound1),
+        (has_sweep_group_on_waste, DealCheck::SweepGroupOnWaste),
+        (has_bookend, DealCheck::Bookend),
+        (has_redeal_from_groups, DealCheck::RedealFromGroups),
+        (sr.fill_empty_or_reshuffle, DealCheck::FillEmptyOrReshuffle),
+        (
+            sr.reshuffle_at_counter.is_some(),
+            DealCheck::ReshuffleAtCounter,
+        ),
+        (has_fan_rows, DealCheck::FanRows),
+        (sr.wrap_mid_deal, DealCheck::WrapMidDeal),
+        (has_bonus_redeals, DealCheck::BonusRedeals),
+        (has_auto_for_empty, DealCheck::AutoForEmpty),
+        (
+            has_redeal_switch_to_auto_refill,
+            DealCheck::RedealSwitchToAutoRefill,
+        ),
+        (
+            has_redeal_bottom_count_from,
+            DealCheck::RedealBottomCountFrom,
+        ),
+        (sr.face_up, DealCheck::FaceUp),
+        (
+            redeals > 0 && target_kind != PileKind::Waste,
+            DealCheck::NonWasteRedeals,
+        ),
+    ];
+    for (active, dc) in flags {
+        if *active {
+            effects |= dc.effects();
+        }
+    }
+    if sr.auto {
+        effects |= SettleEffect::StockAuto.effects();
+    }
+    effects
 }
 
 pub(super) fn can_compress_talon(
