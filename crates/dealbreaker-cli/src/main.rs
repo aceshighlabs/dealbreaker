@@ -41,6 +41,7 @@ fn run(argv: &[String]) -> Result<(), String> {
         "grade" => commands::grade::grade_cmd(&a, cmd),
         "bench" => commands::bench::bench_cmd(&a, cmd),
         "serve" => commands::serve::serve_cmd(&a, cmd),
+        "migrate-rules" => commands::migrate::migrate_rules_cmd(&a, cmd),
         "version" => commands::inspect::version(&a),
         "help" => {
             print!("{USAGE}");

@@ -3,6 +3,7 @@
 pub mod bench;
 pub mod grade;
 pub mod inspect;
+pub mod migrate;
 pub mod serve;
 pub mod solve;
 

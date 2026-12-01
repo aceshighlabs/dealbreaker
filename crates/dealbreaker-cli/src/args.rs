@@ -17,6 +17,7 @@ USAGE:
     dealbreaker grade <GAME> [DEAL | --seeds A..B [--microsoft]] [--playouts N] [--cutoffs E,M] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker bench <GAME> --seeds A..B [--microsoft] [--best] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker serve <GAME> [--search JSON]
+    dealbreaker migrate-rules <FILE> [--in-place]
     dealbreaker --version
 
 `validate` checks that a rules file (and optional `--state` JSON) is valid.
@@ -72,6 +73,7 @@ const BOOL_FLAGS: &[&str] = &[
     "--microsoft",
     "--best",
     "--verbose",
+    "--in-place",
     "--help",
     "-h",
     "--version",
