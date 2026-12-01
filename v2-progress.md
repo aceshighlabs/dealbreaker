@@ -19,5 +19,5 @@ Benchmark baseline: `docs/v1.4-baseline.json` (981 non-scored deals: 637 solved 
 | 4A | WASM + JS/TS hardening | done | `v2` (`0187984`) | Protocol DTOs, `Date.now()` clock hook, `migrateRules`, v2 TS types, 15 JS tests + `tsc` |
 | 4B | C FFI + sanitizers | done | `v2` (`24f4ab4`) | Protocol DTOs, `dealbreaker_migrate_rules`/`format_step`, hardened FFI, ASan/UBSan CI |
 | 4C | Python PyO3 hardening | done | `v2` (`b03335d`) | Protocol DTOs, panic/poison-safe `run_interruptible`, `migrate_rules`, 15 pytest tests |
-| 5A | Docs, migration guide & changelog | pending | — | |
-| 5B | Perf audit, fuzzing & `v2.0.0` cut | pending | — | |
+| 5A | Docs, migration guide & changelog | done | `v2` (`ac74856`) | Regenerated `docs/reference/*`, added `docs/how-to/migrate-v2.md`, updated `CHANGELOG.md`, VitePress build green |
+| 5B | Perf audit, fuzzing & `v2.0.0` cut | done | `v2` (`a44c190`) | Expanded `fuzz_inputs.rs`, added `benches/micro.rs`, cut `2.0.0` manifests, full release verification |
