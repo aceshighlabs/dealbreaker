@@ -17,6 +17,8 @@ default = []
 schema = ["dep:schemars"]
 ## Parallelize `hint()` rollouts across CPU cores via `rayon`.
 parallel = ["dep:rayon"]
+## Expose internal engine wrappers for micro-benchmarks and adversarial tests (not part of SemVer).
+internal-bench = []
 
 [dependencies]
 rayon = { version = "1", optional = true }
@@ -35,3 +37,4 @@ harness = false
 [[bench]]
 name = "micro"
 harness = false
+required-features = ["internal-bench"]

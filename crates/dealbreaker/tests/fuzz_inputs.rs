@@ -5,10 +5,12 @@
 //! Runs deterministically with zero extra dependencies so CI exercises every parser and
 //! compiler boundary on every push.
 
+#[cfg(feature = "internal-bench")]
 use dealbreaker::game::CompiledCond;
 use dealbreaker::protocol::{format_step_json, parse_cards_json, parse_opts_json, parse_strategy};
 use dealbreaker::rng::Rng;
 use dealbreaker::rules::migrate::migrate_v1_json;
+#[cfg(feature = "internal-bench")]
 use dealbreaker::solver::{BenchHasher, BoardArena};
 use dealbreaker::*;
 use serde_json::{json, Value};
@@ -654,6 +656,7 @@ fn migrate_v1_json_adversarial_and_idempotent() {
     }
 }
 
+#[cfg(feature = "internal-bench")]
 fn gen_random_target(rng: &mut Rng, group_names: &[&str], slice_ok: &[&str]) -> Target {
     let pick =
         |rng: &mut Rng, list: &[&str]| list[rng.below(list.len() as u64) as usize].to_string();
@@ -677,6 +680,7 @@ fn gen_random_target(rng: &mut Rng, group_names: &[&str], slice_ok: &[&str]) -> 
     }
 }
 
+#[cfg(feature = "internal-bench")]
 fn gen_random_cmp(rng: &mut Rng) -> Cmp {
     match rng.below(6) {
         0 => Cmp::Eq,
@@ -688,6 +692,7 @@ fn gen_random_cmp(rng: &mut Rng) -> Cmp {
     }
 }
 
+#[cfg(feature = "internal-bench")]
 fn gen_random_cond(rng: &mut Rng, depth: usize, group_names: &[&str], slice_ok: &[&str]) -> Cond {
     if depth == 0 || rng.below(3) == 0 {
         return match rng.below(11) {
@@ -752,6 +757,7 @@ fn gen_random_cond(rng: &mut Rng, depth: usize, group_names: &[&str], slice_ok: 
     }
 }
 
+#[cfg(feature = "internal-bench")]
 #[test]
 fn cond_dsl_adversarial_compile_and_randomized_eval() {
     // 1. Malformed Cond / Target / Cmp JSON deserialization must fail without panicking.
@@ -915,6 +921,7 @@ fn cond_dsl_adversarial_compile_and_randomized_eval() {
     }
 }
 
+#[cfg(feature = "internal-bench")]
 #[test]
 fn board_arena_and_hashing_consistency_adversarial() {
     let mut rng = Rng::new(0x5EED_0203);

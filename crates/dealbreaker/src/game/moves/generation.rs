@@ -788,7 +788,7 @@ mod tests {
                 let s = g.deal(seed);
                 let mut pruned = Vec::new();
                 let mut unpruned = Vec::new();
-                g.gen_actions_into(&s, None, &mut pruned);
+                g.gen_actions(&s, None, &mut pruned);
                 g.gen_actions_unpruned(&s, &mut unpruned);
 
                 let unpruned_set: HashSet<_> = unpruned.iter().copied().collect();
@@ -820,7 +820,7 @@ mod tests {
         let s = g.deal(42);
         let tab0 = g.pile_index("tableau", 0).unwrap();
         let mut out = Vec::new();
-        g.gen_actions_into(&s, Some(tab0), &mut out);
+        g.gen_actions(&s, Some(tab0), &mut out);
         assert!(!out.is_empty());
         for mv in &out {
             match mv.action {

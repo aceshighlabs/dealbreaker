@@ -1273,6 +1273,7 @@ impl Game {
     }
 
     /// Generate solver actions into `out` without allocating a fresh vector per call.
+    #[cfg(feature = "internal-bench")]
     #[doc(hidden)]
     #[inline]
     pub fn gen_actions_into(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
@@ -1280,6 +1281,7 @@ impl Game {
     }
 
     /// Apply a legal move, appending undo operations into `j` and returning the undo mark.
+    #[cfg(feature = "internal-bench")]
     #[doc(hidden)]
     #[inline]
     pub fn apply_recorded(&self, s: &mut State, mv: Move, j: &mut UndoJournal) -> usize {
@@ -1289,6 +1291,7 @@ impl Game {
     }
 
     /// Check legality and play a move, appending undo operations into `j` and returning the mark.
+    #[cfg(feature = "internal-bench")]
     #[doc(hidden)]
     #[inline]
     pub fn play_recorded(
@@ -1303,6 +1306,7 @@ impl Game {
     }
 
     /// Undo operations recorded in `j` back to `mark`.
+    #[cfg(feature = "internal-bench")]
     #[doc(hidden)]
     #[inline]
     pub fn undo_recorded(&self, s: &mut State, j: &mut UndoJournal, mark: usize) {
@@ -1311,10 +1315,12 @@ impl Game {
 }
 
 /// Opaque compiled condition wrapper for internal benchmarks and tests.
+#[cfg(feature = "internal-bench")]
 #[doc(hidden)]
 #[derive(Clone, Debug)]
 pub struct CompiledCond(ir::CompiledCond);
 
+#[cfg(feature = "internal-bench")]
 impl CompiledCond {
     /// Compile `cond` in the context of group `group_idx` of `game`.
     pub fn compile(game: &Game, group_idx: usize, cond: &Cond) -> Result<Self, RulesError> {
@@ -1351,10 +1357,12 @@ impl CompiledCond {
 }
 
 /// Opaque undo journal for internal benchmarks and tests.
+#[cfg(feature = "internal-bench")]
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
 pub struct UndoJournal(Vec<Op>);
 
+#[cfg(feature = "internal-bench")]
 impl UndoJournal {
     pub fn new() -> Self {
         Self(Vec::new())

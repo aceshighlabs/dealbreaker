@@ -36,6 +36,7 @@ pub use analysis::{
     autocomplete, last_winnable, last_winnable_with_cancel, safe_steps, AutoComplete, LastWinnable,
 };
 pub(crate) use best_first::run_playouts;
+#[cfg(feature = "internal-bench")]
 #[doc(hidden)]
 pub use best_first::BoardArena;
 pub use maximize::{maximize, maximize_with_cancel, maximize_with_clock, MaxResult};
@@ -1287,9 +1288,11 @@ impl<'g, 'c> Ctx<'g, 'c> {
 }
 
 /// Internal position hasher wrapper for benchmarks and fuzz tests.
+#[cfg(feature = "internal-bench")]
 #[doc(hidden)]
 pub struct BenchHasher<'g>(Ctx<'g, 'static>);
 
+#[cfg(feature = "internal-bench")]
 impl<'g> BenchHasher<'g> {
     pub fn new(game: &'g Game) -> Self {
         Self(Ctx::new(game, &SolveOptions::default(), Stop::none()))

@@ -1,0 +1,53 @@
+name: Nightly Sanitizers & Fuzzing
+
+on:
+  schedule:
+    # Weekly on Sunday at 04:00 UTC.
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ffi-asan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - uses: Swatinem/rust-cache@v2
+      - name: Build dealbreaker-ffi with Rust ASan and run C ABI smoke test
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+          ASAN_OPTIONS: detect_leaks=1
+        run: |
+          cargo +nightly build -Zbuild-std --release --target x86_64-unknown-linux-gnu -p dealbreaker-ffi
+          cc -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -I crates/dealbreaker-ffi/include \
+            crates/dealbreaker-ffi/tests/smoke.c \
+            -L target/x86_64-unknown-linux-gnu/release -ldealbreaker_ffi \
+            -Wl,-rpath,"$PWD/target/x86_64-unknown-linux-gnu/release" \
+            -o target/x86_64-unknown-linux-gnu/release/ffi-smoke-asan
+          ./target/x86_64-unknown-linux-gnu/release/ffi-smoke-asan
+
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-fuzz --locked
+      - name: Seed corpus from built-in presets
+        run: |
+          mkdir -p fuzz/corpus/rules_and_state fuzz/corpus/migrate_rules
+          cp crates/dealbreaker/presets/*.json fuzz/corpus/rules_and_state/
+          cp crates/dealbreaker/presets/*.json fuzz/corpus/migrate_rules/
+      - name: Fuzz rules_and_state (60s)
+        run: cargo +nightly fuzz run rules_and_state -- -max_total_time=60
+      - name: Fuzz migrate_rules (60s)
+        run: cargo +nightly fuzz run migrate_rules -- -max_total_time=60
