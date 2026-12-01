@@ -368,9 +368,10 @@ impl Game {
                                 format!("deal: no card of rank {r} left to take"),
                             )
                         })?;
-                    let c = deck.remove(at).unwrap();
-                    prev = Some(c);
-                    put(&mut s, piles[i % piles.len()], c);
+                    if let Some(c) = deck.remove(at) {
+                        prev = Some(c);
+                        put(&mut s, piles[i % piles.len()], c);
+                    }
                 }
             } else if let Some(ranks) = &step.ranks {
                 if let Some(n) = step.count {
@@ -390,8 +391,9 @@ impl Game {
                                         format!("deal: no matching card left for {p}"),
                                     )
                                 })?;
-                            let c = deck.remove(at).unwrap();
-                            put(&mut s, p, c);
+                            if let Some(c) = deck.remove(at) {
+                                put(&mut s, p, c);
+                            }
                         }
                     }
                 } else {
@@ -437,7 +439,9 @@ impl Game {
                                     format!("deal: no card of suit {suit:?} left to take"),
                                 )
                             })?;
-                        taken.push(deck.remove(at).unwrap());
+                        if let Some(c) = deck.remove(at) {
+                            taken.push(c);
+                        }
                     }
                 }
                 taken.sort_by_key(|c| c.suit() as u8);
