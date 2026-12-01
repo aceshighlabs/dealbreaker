@@ -16,3 +16,6 @@ docs/node_modules/
 docs/.vitepress/cache/
 docs/.vitepress/dist/
 _site/
+fuzz/artifacts/
+fuzz/corpus/
+fuzz/target/
