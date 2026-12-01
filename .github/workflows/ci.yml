@@ -83,8 +83,8 @@ jobs:
           CARGO_VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
           JS_VERSION="$(node -p 'require("./js/package.json").version')"
           test "$CARGO_VERSION" = "$JS_VERSION"
-      - name: Type-check JS/TS declarations
-        run: npx --yes -p typescript tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 js/src/index.d.ts js/src/worker.d.ts
+      - name: Type-check JS/TS declarations and consumer API
+        run: npx --yes -p typescript tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 js/src/index.d.ts js/src/worker.d.ts js/test/types-check.ts
 
   semver:
     runs-on: ubuntu-latest

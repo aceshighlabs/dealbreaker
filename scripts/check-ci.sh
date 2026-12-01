@@ -58,13 +58,13 @@ if [ "$CARGO_VERSION" != "$JS_VERSION" ] || [ "$CARGO_VERSION" != "$PY_VERSION" 
 fi
 
 if command -v tsc >/dev/null 2>&1; then
-  echo "[check-ci] TypeScript declarations (tsc)..."
+  echo "[check-ci] TypeScript declarations & consumer check (tsc)..."
   tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 \
-    js/src/index.d.ts js/src/worker.d.ts
+    js/src/index.d.ts js/src/worker.d.ts js/test/types-check.ts
 elif command -v npx >/dev/null 2>&1; then
-  echo "[check-ci] TypeScript declarations (npx tsc)..."
+  echo "[check-ci] TypeScript declarations & consumer check (npx tsc)..."
   npx --yes -p typescript tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 \
-    js/src/index.d.ts js/src/worker.d.ts
+    js/src/index.d.ts js/src/worker.d.ts js/test/types-check.ts
 fi
 
 if [ -d docs/node_modules ]; then
