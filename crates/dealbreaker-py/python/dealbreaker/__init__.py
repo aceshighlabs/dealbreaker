@@ -227,6 +227,13 @@ class Solver:
     """
 
     def __init__(self, rules: Mapping[str, Any] | str) -> None:
+        """Compile a solver from v2 rules JSON or a dictionary.
+
+        Raises ``ValueError`` on invalid JSON or invalid rules; rules validation errors
+        include an RFC 6901 JSON Pointer path when applicable (e.g.
+        ``"invalid rules at /groups/0/count: ..."``). Use :func:`migrate_rules` to
+        convert v1 rules dictionaries first.
+        """
         self._inner = _Solver(_as_json(rules))
 
     @classmethod

@@ -26,6 +26,8 @@ void dealbreaker_string_free(char *s);
 
 /**
  * Return the last error message on the current thread, or NULL if none.
+ * Rules validation errors include an RFC 6901 JSON Pointer path when applicable
+ * (e.g. `"invalid rules at /groups/0/count: ..."`).
  * The returned pointer is owned by Dealbreaker and valid until the next FFI call on this thread.
  * Do NOT pass it to `dealbreaker_string_free`.
  */

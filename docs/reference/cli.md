@@ -23,6 +23,7 @@ USAGE:
     dealbreaker grade <GAME> [DEAL | --seeds A..B [--microsoft]] [--playouts N] [--cutoffs E,M] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker bench <GAME> --seeds A..B [--microsoft] [--best] [--jobs N] [SEARCH] [--json] [--verbose]
     dealbreaker serve <GAME> [--search JSON]
+    dealbreaker migrate-rules <FILE> [--in-place]
     dealbreaker --version
 
 `validate` checks that a rules file (and optional `--state` JSON) is valid.
@@ -54,6 +55,23 @@ SEARCH:
                       (speed only: verdicts never change)
 ```
 
+## Migrating v1 Rules (`dealbreaker migrate-rules`)
+
+Rules v2 replaces the legacy boolean and group-name gating fields on `groups[*]` and `stock` with composable [`Cond`](/reference/rules-schema#cond) predicates. Convert v1 rules JSON files with:
+
+```sh
+# Preview migrated v2 JSON on stdout
+dealbreaker migrate-rules my-game-v1.json > my-game-v2.json
+
+# Migrate a file in place
+dealbreaker migrate-rules my-game.json --in-place
+
+# Read from stdin (cannot be combined with --in-place)
+cat my-game-v1.json | dealbreaker migrate-rules -
+```
+
+See the [v1 to v2 Migration Guide](/how-to/migrate-v2) for details on every converted field.
+
 ## JSONL Stdio Server (`dealbreaker serve`)
 
 `dealbreaker serve <GAME>` compiles the game once and processes one JSON request per line on `stdin`, writing one JSON response line per request to `stdout` (echoing any optional `"id"` field).
@@ -63,11 +81,19 @@ SEARCH:
 | `rules` | — | `rules` |
 | `deal` | `seed` \| `ms` \| `cards` | `state` |
 | `validate` | `state` | — |
-| `solve` | `state`, `options?` | `outcome`, `states`, `steps?` |
+| `solve` | `state`, `options?`, `steps?` | `outcome`, `states`, `steps?` |
 | `best` | `state`, `options?` | `score`, `proven`, `states`, `steps` |
 | `hint` | `state`, `options?` | `hint` (or `null`) |
+| `hints` | `state`, `options?` | `report` |
+| `grade` | `state`, `options?` | `grade` |
+| `find_deal` | `options?` | `deal` (or `null`) |
+| `safe_steps` | `state` | `steps` |
+| `autocomplete` | `state` | `completes_game`, `steps` |
+| `describe_step` | `state`, `step` | `details`, `state` |
+| `describe_steps` | `state`, `steps` | `details` |
+| `last_winnable` | `state`, `history`, `options?` | `index?`, `undo_steps?`, `states` |
 | `legal_steps` | `state` | `steps` |
-| `play_step` | `state`, `step` | `state` |
+| `play_step` | `state`, `step` | `state`, `won`, `score?` |
 | `is_won` | `state` | `won` |
 | `score` | `state` | `score` (or `null`) |
 | `quit` | — | closes stdin loop |

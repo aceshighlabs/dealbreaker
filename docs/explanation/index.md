@@ -8,4 +8,4 @@ Background concepts, design trade-offs, and how Dealbreaker works under the hood
 - [Engine & Search Architecture](/explanation/engine-and-search) — bit-table rules, journal undo, 128-bit canonical hashing, talon compression, and safe autoplay.
 - [Scoring & Branch-and-Bound](/explanation/scoring-and-bounds) — how points games compute admissible upper bounds and prove optimal scores.
 - [Benchmarks](/explanation/benchmarks) — FreeCell solver comparisons and 32,000 Microsoft FreeCell results.
-- [Stability & SemVer](/explanation/stability) — 1.x API and Rules JSON compatibility guarantees.
+- [Stability & SemVer](/explanation/stability) — 2.x API and Rules JSON compatibility guarantees.

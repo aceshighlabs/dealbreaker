@@ -7,6 +7,40 @@ releases. Build values with their constructors (`Rules::new`, `GroupRules::new`,
 give `match`es on rule enums a wildcard arm. Changes to search heuristics or preset tuning may
 change which solution is found and how fast, never a verdict ("unsolvable" stays a proof).
 
+## [2.0.0] - Unreleased
+
+See the [v1 to v2 Migration Guide](docs/how-to/migrate-v2.md) for step-by-step upgrade instructions and the full legacy field mapping table.
+
+### Breaking Changes
+
+- **Core (`dealbreaker`):** Replaced 33 legacy one-off gating fields on `GroupRules` and `StockRules` with composable [`Cond`](docs/reference/rules-schema.md#cond) / `Target` / `Cmp` predicate hooks (`can_accept_if`, `can_empty_accept_if`, `can_leave_if`, `flip_if`, `refill_if`, `compact_if`, and `stock.can_deal_if`). `Rules::from_json` strictly parses v2 JSON with no implicit v1 fallback.
+- **Core (`dealbreaker`):** Changed `RulesError` from a tuple struct `RulesError(pub String)` to a `#[non_exhaustive]` struct `{ path: String, kind: RulesErrorKind, message: String }` using RFC 6901 JSON Pointer paths (constructed via `RulesError::at`).
+- **Presets & Schemas:** Migrated built-in presets and checked-in JSON Schemas (`docs/schemas/rules.schema.json`) to v2 `Cond` hooks.
+
+### Added
+
+- **Core (`dealbreaker`):** Added `Cond`, `Target`, `Cmp`, `RulesErrorKind`, and `dealbreaker::rules::migrate::migrate_v1_json` for idempotent v1 → v2 JSON migration.
+- **Core (`dealbreaker`):** Added compiled IR (`game/ir.rs`) with `EffectFlags` tracking state dependencies and soundness invariants across `Cond` predicates.
+- **Core (`dealbreaker`):** Added `solve_with_clock` and `maximize_with_clock` cooperative clock hooks (`now_ms`) to support `SolveOptions::timeout_ms` on targets without `std::time::Instant`.
+- **Core (`dealbreaker`):** Added internal flat slab-backed `Board` and `BoardArena` snapshots for low-allocation search and solution shortening.
+- **Core (`dealbreaker`):** Added shared `protocol` DTOs (`SolveOut`, `BestOut`, `parse_opts_json`, `parse_cards_json`, `format_step_json`, `presets_json`) used consistently across CLI, WASM, C FFI, and Python.
+- **CLI (`dealbreaker-cli`):** Added `dealbreaker migrate-rules <FILE> [--in-place]` (supporting `-` for stdin).
+- **WASM / JS (`dealbreaker` npm):** Added `migrateRules(rules)` and `WorkerSolver.migrateRules(rules)`, cooperative `SolveOptions.timeout_ms` enforcement in WebAssembly via `Date.now()`, and TypeScript definitions for `Cond`, `Target`, `Cmp`, `RulesError`, `RulesErrorKind`, `StateData.aux`, and `Step` (`pick`, `deal_secondary`, `extract`).
+- **C ABI (`dealbreaker-ffi`):** Added `dealbreaker_migrate_rules` and `dealbreaker_format_step` to `dealbreaker.h`, plus ASan/UBSan sanitizer coverage in CI.
+- **Python (`dealbreaker-py`):** Added `dealbreaker.migrate_rules(rules)` (backed by `migrate_rules_json`) and documented structured `RulesError` paths in `ValueError`.
+- **Docs:** Added the v1 → v2 migration guide (`docs/how-to/migrate-v2.md`) and updated reference and architecture documentation.
+
+### Changed
+
+- **Core (`dealbreaker`):** Split monolithic `rules.rs`, `solver.rs`, `game/moves.rs`, and `game/play.rs` into focused module trees (`rules/{cond,deal,group,migrate,stock}`, `solver/{analysis,best_first,dfs,hash,heuristic,maximize,shorten}`, `game/moves/{generation,placement,removal}`, `game/play/{ops,settle,stock}`).
+- **CLI (`dealbreaker-cli`):** Split `main.rs` into `args.rs` and `commands/{bench,grade,inspect,migrate,serve,solve}.rs`.
+- **WASM / JS, C FFI, Python:** Adopted shared `dealbreaker::protocol` DTOs and helpers across bindings, eliminating duplicated JSON serialization and option-parsing logic.
+
+### Fixed
+
+- **Python (`dealbreaker-py`):** Hardened `run_interruptible` against panics and mutex poisoning while preserving GIL release, `CancelToken`, and `KeyboardInterrupt` handling.
+- **C ABI (`dealbreaker-ffi`):** Hardened FFI error handling and string/handle lifetime checks, surfacing structured `RulesError` paths in `dealbreaker_last_error()`.
+
 ## 1.4.0
 
 ### App-Dev APIs, Bindings & Presets

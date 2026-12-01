@@ -205,6 +205,9 @@ function genRulesSchema() {
     "Color",
     "GroupRules",
     "PileKind",
+    "Cond",
+    "Target",
+    "Cmp",
     "Build",
     "BuildBy",
     "Dir",
@@ -388,6 +391,23 @@ function genCliRef() {
     helpText,
     "```",
     "",
+    "## Migrating v1 Rules (`dealbreaker migrate-rules`)",
+    "",
+    "Rules v2 replaces the legacy boolean and group-name gating fields on `groups[*]` and `stock` with composable [`Cond`](/reference/rules-schema#cond) predicates. Convert v1 rules JSON files with:",
+    "",
+    "```sh",
+    "# Preview migrated v2 JSON on stdout",
+    "dealbreaker migrate-rules my-game-v1.json > my-game-v2.json",
+    "",
+    "# Migrate a file in place",
+    "dealbreaker migrate-rules my-game.json --in-place",
+    "",
+    "# Read from stdin (cannot be combined with --in-place)",
+    "cat my-game-v1.json | dealbreaker migrate-rules -",
+    "```",
+    "",
+    "See the [v1 to v2 Migration Guide](/how-to/migrate-v2) for details on every converted field.",
+    "",
     "## JSONL Stdio Server (`dealbreaker serve`)",
     "",
     "`dealbreaker serve <GAME>` compiles the game once and processes one JSON request per line on `stdin`, writing one JSON response line per request to `stdout` (echoing any optional `\"id\"` field).",
@@ -397,11 +417,19 @@ function genCliRef() {
     "| `rules` | — | `rules` |",
     "| `deal` | `seed` \\| `ms` \\| `cards` | `state` |",
     "| `validate` | `state` | — |",
-    "| `solve` | `state`, `options?` | `outcome`, `states`, `steps?` |",
+    "| `solve` | `state`, `options?`, `steps?` | `outcome`, `states`, `steps?` |",
     "| `best` | `state`, `options?` | `score`, `proven`, `states`, `steps` |",
     "| `hint` | `state`, `options?` | `hint` (or `null`) |",
+    "| `hints` | `state`, `options?` | `report` |",
+    "| `grade` | `state`, `options?` | `grade` |",
+    "| `find_deal` | `options?` | `deal` (or `null`) |",
+    "| `safe_steps` | `state` | `steps` |",
+    "| `autocomplete` | `state` | `completes_game`, `steps` |",
+    "| `describe_step` | `state`, `step` | `details`, `state` |",
+    "| `describe_steps` | `state`, `steps` | `details` |",
+    "| `last_winnable` | `state`, `history`, `options?` | `index?`, `undo_steps?`, `states` |",
     "| `legal_steps` | `state` | `steps` |",
-    "| `play_step` | `state`, `step` | `state` |",
+    "| `play_step` | `state`, `step` | `state`, `won`, `score?` |",
     "| `is_won` | `state` | `won` |",
     "| `score` | `state` | `score` (or `null`) |",
     "| `quit` | — | closes stdin loop |",
@@ -509,11 +537,31 @@ function genJsRef() {
     parts.push("");
   }
 
-  // Extract result & option types from the bottom of types.d.ts (from StateData onward)
+  // Extract v2 condition & error types from the top of types.d.ts, and result & option types from the bottom.
+  const cmpIdx = typesSrc.indexOf("export type Cmp =");
+  const buildByIdx = typesSrc.indexOf("export type BuildBy =");
+  const condAndErrorTypes =
+    cmpIdx >= 0 && buildByIdx > cmpIdx
+      ? typesSrc.slice(cmpIdx, buildByIdx).trim()
+      : "";
+
   const stateIdx = typesSrc.indexOf("/**\n * A position keyed by group name.");
   const coreTypes = stateIdx >= 0 ? typesSrc.slice(stateIdx).trim() : typesSrc.trim();
 
   parts.push(
+    "## Timeouts & Cancellation",
+    "",
+    "- **`Solver.solve()` and `Solver.best()`** enforce `SolveOptions.timeout_ms` cooperatively inside WebAssembly via `Date.now()`.",
+    "- **`WorkerSolver`** additionally enforces `WorkerCallOptions.timeoutMs` / `AbortSignal` (or `options.timeout_ms`) by terminating and transparently respawning the Web Worker on the next call, cancelling any search (`solve`, `best`, `hint`, `hints`, `grade`, `findDeal`, `lastWinnable`).",
+    "",
+    "## v2 Condition & Error Types",
+    "",
+    "Rules v2 gating hooks (`can_accept_if`, `can_empty_accept_if`, `can_leave_if`, `flip_if`, `refill_if`, `compact_if`, and `stock.can_deal_if`) use `Cond`, `Target`, and `Cmp`. Rules compilation errors format structured `RulesError` details (with RFC 6901 JSON Pointer `path` values):",
+    "",
+    "```ts",
+    condAndErrorTypes,
+    "```",
+    "",
     "## Core Data & Result Types",
     "",
     "For the full `Rules` type tree, see the [Rules Schema Reference](/reference/rules-schema).",

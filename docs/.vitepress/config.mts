@@ -53,6 +53,7 @@ export default defineConfig({
           text: 'How-to Guides',
           items: [
             { text: 'Overview', link: '/how-to/' },
+            { text: 'Migrate from v1 to v2', link: '/how-to/migrate-v2' },
             { text: 'CLI & Scripting', link: '/how-to/cli-and-scripting' },
             { text: 'Fair Hints & Cancellation', link: '/how-to/fair-hints' },
             { text: 'Solve Points Games', link: '/how-to/points-games' },

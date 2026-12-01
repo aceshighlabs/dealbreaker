@@ -26,6 +26,10 @@ List all built-in game presets.
 
 Format a single step as human-readable text (e.g. `"tableau 4 -> cell 1"`).
 
+### `migrateRules(rules: Record<string, unknown> | string): Rules`
+
+Migrate a v1 rules JSON object or string into v2 format (converting legacy gating fields to `Cond` hooks).
+
 ## `class Solver`
 
 One game's compiled rules. Create once, reuse across many positions.
@@ -69,6 +73,7 @@ the worker on the next call. Call `terminate()` to permanently stop the worker.
 | `static fromPreset(id: string, wasmUrl?: URL \| string): Promise<WorkerSolver>` |  |
 | `static fromPresetWith( id: string, patch: Record<string, unknown> \| string, wasmUrl?: URL \| string, ): Promise<WorkerSolver>` |  |
 | `static fromRules(rules: Rules \| string, wasmUrl?: URL \| string): Promise<WorkerSolver>` |  |
+| `static migrateRules(rules: Record<string, unknown> \| string, wasmUrl?: URL \| string): Promise<Rules>` | Migrate a v1 rules JSON object or string into v2 format inside a worker. |
 | `rules(): Promise<Rules>` |  |
 | `deal(seed: number): Promise<StateData>` |  |
 | `dealMicrosoft(n: number): Promise<StateData>` |  |
@@ -92,6 +97,63 @@ the worker on the next call. Call `terminate()` to permanently stop the worker.
 | `render(state: StateData \| string): Promise<string>` |  |
 | `terminate(): void` | Terminate the worker immediately (also cancels any in-flight search). |
 
+## Timeouts & Cancellation
+
+- **`Solver.solve()` and `Solver.best()`** enforce `SolveOptions.timeout_ms` cooperatively inside WebAssembly via `Date.now()`.
+- **`WorkerSolver`** additionally enforces `WorkerCallOptions.timeoutMs` / `AbortSignal` (or `options.timeout_ms`) by terminating and transparently respawning the Web Worker on the next call, cancelling any search (`solve`, `best`, `hint`, `hints`, `grade`, `findDeal`, `lastWinnable`).
+
+## v2 Condition & Error Types
+
+Rules v2 gating hooks (`can_accept_if`, `can_empty_accept_if`, `can_leave_if`, `flip_if`, `refill_if`, `compact_if`, and `stock.can_deal_if`) use `Cond`, `Target`, and `Cmp`. Rules compilation errors format structured `RulesError` details (with RFC 6901 JSON Pointer `path` values):
+
+```ts
+export type Cmp = "eq" | "ne" | "lt" | "le" | "gt" | "ge";
+
+export type Target =
+  | "self_pile"
+  | "prev_pile"
+  | "next_pile"
+  | "stock"
+  | "waste"
+  | "source_left"
+  | { group: string }
+  | { any_in: string }
+  | { all_in: string }
+  | { same_index: string }
+  | { slice: string }
+  | { pile: { group: string; pile: number } };
+
+export type Cond =
+  | { empty: Target }
+  | { non_empty: Target }
+  | { full: Target }
+  | { card_count: { target: Target; cmp: Cmp; n: number } }
+  | { max_pile_len: { group: string; cmp: Cmp; n: number } }
+  | { round: { cmp: Cmp; n: number } }
+  | { stock_cards: { cmp: Cmp; n: number } }
+  | { aux: { slot: number; cmp: Cmp; n: number } }
+  | "latch"
+  | { from: Target }
+  | { pile_index: { cmp: Cmp; n: number } }
+  | { not: Cond }
+  | { all: Cond[] }
+  | { any: Cond[] };
+
+export type RulesErrorKind =
+  | "unknown_group"
+  | "duplicate_group"
+  | "invalid_count"
+  | "incompatible_rules"
+  | "capacity_exceeded"
+  | "invalid_value";
+
+export interface RulesError {
+  path: string;
+  kind: RulesErrorKind;
+  message: string;
+}
+```
+
 ## Core Data & Result Types
 
 For the full `Rules` type tree, see the [Rules Schema Reference](/reference/rules-schema).
@@ -106,6 +168,7 @@ export interface StateData {
   redeals_used?: number;
   base_rank?: number;
   seed?: number;
+  aux?: [number, number];
 }
 
 export interface PileRef {
@@ -117,14 +180,17 @@ export type Step =
   | { type: "deal" }
   | { type: "redeal" }
   | { type: "move"; from: PileRef; to: PileRef; count: number }
-  | { type: "remove"; piles: PileRef[] };
+  | { type: "remove"; piles: PileRef[] }
+  | { type: "pick"; from: PileRef; to: PileRef; index: number }
+  | { type: "deal_secondary"; from: PileRef; to: PileRef }
+  | { type: "extract"; from: PileRef; to: PileRef };
 
 export type Strategy = "auto" | "depth_first" | "best_first";
 
 export interface SolveOptions {
   strategy?: Strategy;
   max_states?: number;
-  /** Wall-clock timeout in milliseconds (enforced on native targets). */
+  /** Wall-clock timeout in milliseconds for `solve()` and `best()`. */
   timeout_ms?: number;
   autoplay?: boolean;
   shorten?: boolean;

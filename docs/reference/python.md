@@ -18,6 +18,10 @@ Return all built-in game presets as `[{"id": ..., "name": ...}, ...]`.
 
 Format a step dict or JSON string as human-readable text (e.g. `"tableau 4 -> cell 1"`).
 
+### `migrate_rules(rules: Mapping[str, Any] | str) -> dict[str, Any]`
+
+Migrate v1 rules JSON or dict into v2 format using `Cond` hooks.
+
 ## `class Solver`
 
 Compiled solitaire game rules. Create once and reuse across many deals.
@@ -27,6 +31,13 @@ multiple threads can search concurrently, and respond to `Ctrl-C`
 (`KeyboardInterrupt`) in interactive sessions and notebooks.
 
 ### `__init__(rules: Mapping[str, Any] | str) -> None`
+
+Compile a solver from v2 rules JSON or a dictionary.
+
+Raises `ValueError` on invalid JSON or invalid rules; rules validation errors
+include an RFC 6901 JSON Pointer path when applicable (e.g.
+`"invalid rules at /groups/0/count: ..."`). Use `migrate_rules()` to
+convert v1 rules dictionaries first.
 
 ### `@classmethod from_preset(preset_id: str) -> Solver`
 
