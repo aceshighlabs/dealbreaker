@@ -9,8 +9,8 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use dealbreaker::game::{Board, CompiledCond, UndoJournal};
-use dealbreaker::solver::BenchHasher;
+use dealbreaker::game::{CompiledCond, UndoJournal};
+use dealbreaker::solver::{BenchHasher, BoardArena};
 use dealbreaker::{presets, Cmp, Cond, Game, Move, Rules, State, Target};
 
 struct Config {
@@ -213,27 +213,21 @@ fn bench_board_and_hash(cfg: &Config) {
     for (label, rules) in suite {
         let game = Game::new(rules).unwrap();
         let states = sample_states(&game, 16);
-        let boards: Vec<Board> = states.iter().map(Board::from_state).collect();
 
+        let mut arena = BoardArena::with_capacity(game.num_piles(), 16, 60);
+        let mut restored = states[0].clone();
         let mut idx = 0usize;
-        run_bench(cfg, &format!("board_from_state/{label}"), cfg.iters, || {
-            let s = &states[idx & 15];
-            idx = idx.wrapping_add(1);
-            let b = Board::from_state(black_box(s));
-            black_box(b.num_piles() as u64)
-        });
-
-        let mut reusable = Board::from_state(&states[0]);
-        let mut idx2 = 0usize;
         run_bench(
             cfg,
-            &format!("board_sync_from_state/{label}"),
+            &format!("board_arena_push_restore/{label}"),
             cfg.iters,
             || {
-                let s = &states[idx2 & 15];
-                idx2 = idx2.wrapping_add(1);
-                reusable.sync_from_state(black_box(s));
-                black_box(reusable.pile_len(0) as u64)
+                let s = &states[idx & 15];
+                idx = idx.wrapping_add(1);
+                arena.clear();
+                let id = arena.push_state(black_box(s));
+                arena.restore_into(id, &mut restored);
+                black_box(restored.piles[0].len() as u64)
             },
         );
 
@@ -244,16 +238,6 @@ fn bench_board_and_hash(cfg: &Config) {
             idx3 = idx3.wrapping_add(1);
             hasher_s.forget_all();
             let h = hasher_s.hash_state(black_box(s));
-            black_box(h as u64)
-        });
-
-        let mut hasher_b = BenchHasher::new(&game);
-        let mut idx4 = 0usize;
-        run_bench(cfg, &format!("hash_board/{label}"), cfg.iters, || {
-            let b = &boards[idx4 & 15];
-            idx4 = idx4.wrapping_add(1);
-            hasher_b.forget_all();
-            let h = hasher_b.hash_board(black_box(b));
             black_box(h as u64)
         });
     }

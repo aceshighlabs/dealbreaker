@@ -3,7 +3,7 @@ use std::collections::BinaryHeap;
 use std::sync::atomic::AtomicBool;
 
 use crate::card::Card;
-use crate::game::{Action, Board, Game, Move, State};
+use crate::game::{Action, Game, Move, State};
 
 use super::{Ctx, Outcome, SolveOptions, SolveResult, Stop};
 
@@ -460,7 +460,6 @@ pub(crate) fn run_playouts(
         st.redeal_shuffle || st.fill_empty_or_reshuffle || st.reshuffle_at_counter.is_some()
     });
 
-    let start_board = Board::from_state(start);
     let mut arena = BoardArena::with_capacity(
         game.num_piles(),
         PLAYOUT_BUDGET as usize,
@@ -475,7 +474,14 @@ pub(crate) fn run_playouts(
         if stop.is_stopped_now() {
             break;
         }
-        start_board.sync_to_state(&mut s);
+        for (dst, src) in s.piles.iter_mut().zip(&start.piles) {
+            dst.clear();
+            dst.extend_from_slice(src);
+        }
+        s.redeals_used = start.redeals_used;
+        s.base_rank = start.base_rank;
+        s.seed = start.seed;
+        s.aux = start.aux;
         if random_future {
             s.seed = rng.next_u64();
         }

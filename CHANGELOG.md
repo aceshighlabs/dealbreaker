@@ -22,7 +22,7 @@ See the [v1 to v2 Migration Guide](docs/how-to/migrate-v2.md) for step-by-step u
 - **Core (`dealbreaker`):** Added `Cond`, `Target`, `Cmp`, `RulesErrorKind`, and `dealbreaker::rules::migrate::migrate_v1_json` for idempotent v1 → v2 JSON migration.
 - **Core (`dealbreaker`):** Added compiled IR (`game/ir.rs`) with `EffectFlags` tracking state dependencies and soundness invariants across `Cond` predicates.
 - **Core (`dealbreaker`):** Added `solve_with_clock` and `maximize_with_clock` cooperative clock hooks (`now_ms`) to support `SolveOptions::timeout_ms` on targets without `std::time::Instant`.
-- **Core (`dealbreaker`):** Added internal flat slab-backed `Board` and `BoardArena` snapshots for low-allocation search and solution shortening.
+- **Core (`dealbreaker`):** Added internal flat slab-backed `BoardArena` snapshots for low-allocation search and solution shortening.
 - **Core (`dealbreaker`):** Added shared `protocol` DTOs (`SolveOut`, `BestOut`, `parse_opts_json`, `parse_cards_json`, `format_step_json`, `presets_json`) used consistently across CLI, WASM, C FFI, and Python.
 - **CLI (`dealbreaker-cli`):** Added `dealbreaker migrate-rules <FILE> [--in-place]` (supporting `-` for stdin).
 - **WASM / JS (`dealbreaker` npm):** Added `migrateRules(rules)` and `WorkerSolver.migrateRules(rules)`, cooperative `SolveOptions.timeout_ms` enforcement in WebAssembly via `Date.now()`, and TypeScript definitions for `Cond`, `Target`, `Cmp`, `RulesError`, `RulesErrorKind`, `StateData.aux`, and `Step` (`pick`, `deal_secondary`, `extract`).

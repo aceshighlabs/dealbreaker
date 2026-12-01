@@ -5,7 +5,7 @@
 //! Runs deterministically with zero extra dependencies so CI exercises every parser and
 //! compiler boundary on every push.
 
-use dealbreaker::game::{Board, CompiledCond};
+use dealbreaker::game::CompiledCond;
 use dealbreaker::protocol::{format_step_json, parse_cards_json, parse_opts_json, parse_strategy};
 use dealbreaker::rng::Rng;
 use dealbreaker::rules::migrate::migrate_v1_json;
@@ -931,7 +931,6 @@ fn board_arena_and_hashing_consistency_adversarial() {
     for game in &games {
         let mut arena = BoardArena::new(game.num_piles());
         let mut arena_copy = BoardArena::with_capacity(game.num_piles(), 4, 60);
-        let mut board = Board::from_state(&game.deal(1));
         let mut states = Vec::new();
 
         // Normal deals + short random walks.
@@ -990,26 +989,12 @@ fn board_arena_and_hashing_consistency_adversarial() {
         states.push(last_heavy);
 
         let mut ids = Vec::with_capacity(states.len());
-        let mut h_state = BenchHasher::new(game);
-        let mut h_board = BenchHasher::new(game);
+        let mut h_pref = BenchHasher::new(game);
+        let mut h_fast = BenchHasher::new(game);
+        h_pref.set_use_prefix(true);
+        h_fast.set_use_prefix(false);
 
         for s in &states {
-            // Board::from_state / to_state / sync_from_state / sync_to_state round-trips.
-            let b_fresh = Board::from_state(s);
-            assert_eq!(b_fresh.to_state(), *s);
-            board.sync_from_state(s);
-            assert_eq!(board, b_fresh);
-            assert_eq!(board.num_piles(), s.piles.len());
-            for (pi, pile) in s.piles.iter().enumerate() {
-                assert_eq!(board.pile(pi), pile.as_slice());
-                assert_eq!(board.pile_len(pi), pile.len());
-                assert_eq!(board.is_empty(pi), pile.is_empty());
-                assert_eq!(board.top(pi), pile.last().copied());
-            }
-            let mut restored_via_board = states[0].clone();
-            board.sync_to_state(&mut restored_via_board);
-            assert_eq!(restored_via_board, *s);
-
             // BoardArena push_state / copy_from / restore_into round-trips.
             let id = arena.push_state(s);
             ids.push(id);
@@ -1027,22 +1012,18 @@ fn board_arena_and_hashing_consistency_adversarial() {
             assert_eq!(from_copy.base_rank, s.base_rank);
             assert_eq!(from_copy.aux, s.aux);
 
-            // Hashing consistency across prefix and fast modes, State vs Board.
-            h_state.set_use_prefix(true);
-            h_board.set_use_prefix(true);
-            h_state.forget_all();
-            h_board.forget_all();
-            let hs_pref = h_state.hash_state(s);
-            let hb_pref = h_board.hash_board(&board);
-            assert_eq!(hs_pref, hb_pref, "prefix hash mismatch in {}", game.name());
+            // Hashing determinism across prefix and fast modes (fresh vs reused hasher).
+            h_pref.forget_all();
+            let hp1 = h_pref.hash_state(s);
+            h_pref.forget_all();
+            let hp2 = h_pref.hash_state(s);
+            assert_eq!(hp1, hp2, "prefix hash non-determinism in {}", game.name());
 
-            h_state.set_use_prefix(false);
-            h_board.set_use_prefix(false);
-            h_state.forget_all();
-            h_board.forget_all();
-            let hs_fast = h_state.hash_state(s);
-            let hb_fast = h_board.hash_board(&board);
-            assert_eq!(hs_fast, hb_fast, "fast hash mismatch in {}", game.name());
+            h_fast.forget_all();
+            let hf1 = h_fast.hash_state(s);
+            h_fast.forget_all();
+            let hf2 = h_fast.hash_state(s);
+            assert_eq!(hf1, hf2, "fast hash non-determinism in {}", game.name());
         }
 
         // Permutation invariance for symmetric groups (e.g. FreeCell's cells and foundations).
@@ -1056,15 +1037,8 @@ fn board_arena_and_hashing_consistency_adversarial() {
             let mut s2 = s1.clone();
             s2.piles.swap(0, 3);
             s2.piles.swap(1, 2);
-            let b1 = Board::from_state(&s1);
-            let b2 = Board::from_state(&s2);
-            h_state.set_use_prefix(true);
-            h_board.set_use_prefix(true);
-            h_state.forget_all();
-            h_board.forget_all();
-            assert_eq!(h_state.hash_state(&s1), h_state.hash_state(&s2));
-            assert_eq!(h_board.hash_board(&b1), h_board.hash_board(&b2));
-            assert_eq!(h_state.hash_state(&s1), h_board.hash_board(&b2));
+            h_pref.forget_all();
+            assert_eq!(h_pref.hash_state(&s1), h_pref.hash_state(&s2));
         }
 
         // Random-order arena restore verification, then clear + reuse.

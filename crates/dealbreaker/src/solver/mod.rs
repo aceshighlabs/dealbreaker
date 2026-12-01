@@ -1278,11 +1278,6 @@ impl<'g> BenchHasher<'g> {
     pub fn hash_state(&mut self, s: &State) -> u128 {
         self.0.hash(s)
     }
-
-    #[inline]
-    pub fn hash_board(&mut self, board: &crate::game::Board) -> u128 {
-        self.0.hash_board(board)
-    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 //! The engine: rules compiled into lookup tables, positions, legal moves, and reversible play.
 
-mod board;
 mod compile;
 mod counters;
 mod deal;
@@ -14,8 +13,6 @@ use std::fmt;
 use crate::card::{Card, FACES};
 use crate::rules::*;
 
-#[doc(hidden)]
-pub use board::Board;
 pub(crate) use error::err_at;
 pub use error::{RulesError, RulesErrorKind};
 pub(crate) use ir::EffectFlags;
