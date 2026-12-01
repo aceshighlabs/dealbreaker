@@ -407,6 +407,8 @@ struct Ctx<'g, 'c> {
     pile_heur: Vec<PileHeur>,
     /// True if the stock deals to a building tableau.
     stock_deals_to_building: bool,
+    /// True if the stock deals to a reserve group gated by a deal condition (e.g. reserve empty).
+    stock_deals_to_gated_reserve: bool,
     /// True if any foundation or reserve is gated on stock being empty.
     needs_empty_stock: bool,
     /// True if any foundation is gated on waste being empty.
@@ -461,6 +463,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     .first()
                     .is_some_and(|&tp| g.pile_rules[tp as usize].build.by != BuildBy::None)
         });
+        let stock_deals_to_gated_reserve = g
+            .stock
+            .as_ref()
+            .is_some_and(|st| st.target_kind == PileKind::Reserve && st.can_deal_cond.is_some());
         let stock_group = g.stock_pile.map(|sp| g.pile_group[sp as usize]);
         let waste_group = g.waste.map(|wp| g.pile_group[wp as usize]);
         let needs_empty_stock = g.groups.iter().any(|gr| {
@@ -571,6 +577,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             touched: Vec::new(),
             pile_heur,
             stock_deals_to_building,
+            stock_deals_to_gated_reserve,
             needs_empty_stock,
             needs_empty_waste,
             stock_finite_redeals,
@@ -925,6 +932,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             gr.moves,
             crate::rules::MoveUnit::Run
                 | crate::rules::MoveUnit::SuitRun
+                | crate::rules::MoveUnit::SuitRunOrSameRank
                 | crate::rules::MoveUnit::AnyFaceUp
                 | crate::rules::MoveUnit::Supermove
                 | crate::rules::MoveUnit::TopOrWhole

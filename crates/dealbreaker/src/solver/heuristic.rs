@@ -189,32 +189,18 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         .row_win_fits
                         .as_ref()
                         .unwrap_or(&g.pile_rules[gr.start as usize].fits);
-                    for row in 0..rows {
-                        let pref = g.row_prefix(s, gi, row);
-                        h += pw * (len as u32).saturating_sub(pref as u32);
-                        let base = gr.start as usize + row as usize * cols as usize;
-                        for col in pref.max(1)..cols as usize {
-                            let right = match s.piles[base + col].last() {
-                                Some(&c) if c.is_face_up() && !c.is_joker() => c,
-                                _ => continue,
-                            };
-                            let ok = s.piles[base + col - 1].last().is_some_and(|&left| {
-                                left.is_face_up()
-                                    && !left.is_joker()
-                                    && (win_fits[left.face() as usize] >> right.face()) & 1 != 0
-                            });
-                            if !ok {
-                                h += wt.disorder_weight;
-                            }
-                        }
-                    }
-                    // For sliding-grid row puzzles, add Manhattan distance to each card's target
-                    // column and its suit's best row so moves across plateaus have a gradient.
-                    if gr.reach_grid {
-                        if let Some(start_rank) = gr.row_start {
+                    // For sliding-grid row puzzles, assign suits to distinct rows to minimize
+                    // total Manhattan distance: this is 0 iff every card is in its winning slot,
+                    // avoiding local-minimum traps where breaking a finished row looks too costly.
+                    let sliding_manh = if gr.reach_grid {
+                        gr.row_start.and_then(|start_rank| {
                             let start_ri = g.rank_idx[start_rank as usize] as usize;
-                            let mut suit_row_counts = [[0u16; 8]; 4];
-                            let n_rows = (rows as usize).min(8);
+                            let n_rows = rows as usize;
+                            if n_rows == 0 || n_rows > 4 {
+                                return None;
+                            }
+                            let mut col_dist = 0u32;
+                            let mut suit_row_counts = [[0u16; 4]; 4];
                             #[allow(clippy::needless_range_loop)]
                             for row in 0..n_rows {
                                 let base = gr.start as usize + row * cols as usize;
@@ -227,23 +213,77 @@ impl<'g, 'c> Ctx<'g, 'c> {
                                     }
                                     let ri = g.rank_idx[c.rank() as usize] as usize;
                                     if ri >= start_ri && ri - start_ri < len as usize {
-                                        let target_col = ri - start_ri;
-                                        h += col.abs_diff(target_col) as u32;
+                                        col_dist += col.abs_diff(ri - start_ri) as u32;
                                         suit_row_counts[c.suit() as usize][row] += 1;
                                     }
                                 }
                             }
-                            for counts in &suit_row_counts {
-                                let mut best = u32::MAX;
-                                for target_row in 0..n_rows {
-                                    let mut dist = 0u32;
-                                    for (r, &cnt) in counts[..n_rows].iter().enumerate() {
-                                        dist += cnt as u32 * r.abs_diff(target_row) as u32;
+                            let mut cost = [[0u32; 4]; 4];
+                            for (su, cost_row) in cost.iter_mut().enumerate() {
+                                for (target_row, slot) in
+                                    cost_row.iter_mut().enumerate().take(n_rows)
+                                {
+                                    let mut d = 0u32;
+                                    for (r, &cnt) in
+                                        suit_row_counts[su][..n_rows].iter().enumerate()
+                                    {
+                                        d += cnt as u32 * r.abs_diff(target_row) as u32;
                                     }
-                                    best = best.min(dist);
+                                    *slot = d;
                                 }
-                                if best != u32::MAX {
-                                    h += best;
+                            }
+                            fn best_assignment(
+                                depth: usize,
+                                n: usize,
+                                perm: &mut [usize; 4],
+                                cost: &[[u32; 4]; 4],
+                                best: &mut u32,
+                            ) {
+                                if depth == n {
+                                    let mut total = 0u32;
+                                    for su in 0..n {
+                                        total += cost[su][perm[su]];
+                                    }
+                                    *best = (*best).min(total);
+                                    return;
+                                }
+                                for i in depth..n {
+                                    perm.swap(depth, i);
+                                    best_assignment(depth + 1, n, perm, cost, best);
+                                    perm.swap(depth, i);
+                                }
+                            }
+                            let mut perm = [0usize, 1, 2, 3];
+                            let mut best_row_dist = u32::MAX;
+                            best_assignment(0, n_rows, &mut perm, &cost, &mut best_row_dist);
+                            Some(col_dist + best_row_dist)
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(manh) = sliding_manh {
+                        h += pw * manh;
+                        for row in 0..rows {
+                            let pref = g.row_prefix(s, gi, row);
+                            h += wt.disorder_weight * (len as u32).saturating_sub(pref as u32);
+                        }
+                    } else {
+                        for row in 0..rows {
+                            let pref = g.row_prefix(s, gi, row);
+                            h += pw * (len as u32).saturating_sub(pref as u32);
+                            let base = gr.start as usize + row as usize * cols as usize;
+                            for col in pref.max(1)..cols as usize {
+                                let right = match s.piles[base + col].last() {
+                                    Some(&c) if c.is_face_up() && !c.is_joker() => c,
+                                    _ => continue,
+                                };
+                                let ok = s.piles[base + col - 1].last().is_some_and(|&left| {
+                                    left.is_face_up()
+                                        && !left.is_joker()
+                                        && (win_fits[left.face() as usize] >> right.face()) & 1 != 0
+                                });
+                                if !ok {
+                                    h += wt.disorder_weight;
                                 }
                             }
                         }
@@ -445,11 +485,21 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 .count() as u32;
             h += (pw / 2).max(1) * empty;
         }
+        let piles_built_group = match &g.win {
+            crate::game::Win::PilesBuilt {
+                group,
+                has_build: true,
+                ..
+            } => Some(*group),
+            _ => None,
+        };
         for (p, pile) in s.piles.iter().enumerate() {
             let ph = self.pile_heur[p];
             if ph.kind == PileKind::Stock {
                 if self.needs_empty_stock {
                     h += pw * pile.len() as u32;
+                } else if self.stock_deals_to_gated_reserve {
+                    h += (pw / 2).max(1) * pile.len() as u32;
                 } else if self.stock_deals_to_building {
                     h += wt.stock_weight * pile.len() as u32;
                 }
@@ -504,23 +554,21 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 // Only penalize cards buried in a stacked reserve; single-card reserve slots
                 // (e.g. a bouquet) are exposed and act like free cards unless the stock requires
                 // the reserve group to be emptied before dealing again.
-                let buried = if ph.is_empty_gated_reserve {
-                    pile.len()
+                if ph.is_empty_gated_reserve {
+                    h += (pw / 2).max(1) * pile.len() as u32;
                 } else {
-                    pile.len() - 1
-                };
-                h += wt.down_weight * buried as u32;
+                    h += wt.down_weight * (pile.len() - 1) as u32;
+                }
             }
             if ph.kind == PileKind::Waste {
                 if self.needs_empty_waste {
                     h += pw * pile.len() as u32;
-                } else if self
-                    .stock_finite_redeals
-                    .is_some_and(|max_r| s.redeals_used >= max_r)
-                {
-                    // On the final pass through a waste talon, cards buried below the top of the
-                    // waste can't come back around and must be dug out.
-                    h += (pile.len() - 1) as u32;
+                } else if let Some(max_r) = self.stock_finite_redeals {
+                    if s.redeals_used >= max_r || !self.has_tableau {
+                        // On the final pass (or in talon-only games with finite passes), cards
+                        // buried below the top of the waste cost a pass or must be dug out.
+                        h += (pile.len() - 1) as u32;
+                    }
                 }
             }
             // Cards out of sequence in a building pile.
@@ -534,7 +582,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             if ph.check_valid_base && !g.empty_accepts(p as u16, pile[0], s) {
                 h += pw;
             }
-            if ph.builds {
+            if ph.builds && piles_built_group != Some(g.pile_group[p]) {
                 if ph.kind == PileKind::Tableau {
                     h += wt.disorder_weight;
                 }
