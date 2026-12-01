@@ -37,6 +37,7 @@ Its `Display` format is `"invalid rules at <path>: <message>"` (or `"invalid rul
 
 ### 3. Module & API Cleanups
 
+- **Removed no-op `json` Cargo feature:** JSON serialization and deserialization are now always enabled on `dealbreaker`; remove `features = ["json"]` from your `Cargo.toml` if present.
 - **Rules module split:** `dealbreaker::rules` is organized into `cond`, `deal`, `group`, `stock`, and `migrate` submodules, all re-exported from `dealbreaker::rules` (and `dealbreaker::*`) for normal callers.
 - **Cooperative clock support for `timeout_ms`:** `dealbreaker-wasm` now enforces `SolveOptions::timeout_ms` inside WebAssembly `solve()` and `best()` via `Date.now()` using the hidden `solve_with_clock` / `maximize_with_clock` entry points.
 - **New `Step` variants and `StateData.aux`:** `Step` includes `pick`, `deal_secondary`, and `extract` variants, and `StateData` exposes optional `aux?: [number, number]` counters across TS/Python/schema types.

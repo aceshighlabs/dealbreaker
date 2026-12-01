@@ -235,20 +235,17 @@ impl Game {
         Ok(())
     }
 
-    #[cfg(feature = "json")]
     pub fn state_from_json(&self, json: &str) -> Result<State, StateError> {
         let d: StateData = serde_json::from_str(json).map_err(|e| StateError(e.to_string()))?;
         self.state_from_data(&d)
     }
 
     /// JSON form of [`Game::hint_state_from_data`].
-    #[cfg(feature = "json")]
     pub fn hint_state_from_json(&self, json: &str) -> Result<State, StateError> {
         let d: StateData = serde_json::from_str(json).map_err(|e| StateError(e.to_string()))?;
         self.hint_state_from_data(&d)
     }
 
-    #[cfg(feature = "json")]
     pub fn state_to_json(&self, s: &State) -> String {
         serde_json::to_string_pretty(&self.state_to_data(s)).expect("state serializes")
     }
@@ -335,7 +332,6 @@ mod tests {
         assert!(err.0.contains("too many cards"), "{err}");
     }
 
-    #[cfg(feature = "json")]
     #[test]
     fn state_from_json_rejects_bad_json() {
         let g = Game::new(presets::freecell()).unwrap();

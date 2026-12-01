@@ -12,11 +12,9 @@ rust-version.workspace = true
 repository.workspace = true
 
 [features]
-default = ["json"]
-## Load and save rules, states and solutions as JSON (kept for SemVer compatibility).
-json = []
+default = []
 ## Generate JSON Schemas for rules, states, steps, and options.
-schema = ["json", "dep:schemars"]
+schema = ["dep:schemars"]
 ## Parallelize `hint()` rollouts across CPU cores via `rayon`.
 parallel = ["dep:rayon"]
 

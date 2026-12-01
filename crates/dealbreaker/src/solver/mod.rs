@@ -332,7 +332,11 @@ fn search(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_>) -> So
             // escaping greedy local minima that trap best-first in a single basin.
             if r1.outcome == Outcome::GaveUp && fast_budget >= 4_000 {
                 let rem = fast_budget.saturating_sub(spent);
-                let p2_budget = (rem / 2).min(rem);
+                let p2_budget = if fast_budget >= 8_000 {
+                    rem * 5 / 12
+                } else {
+                    rem / 2
+                };
                 if p2_budget > 0 {
                     let mut ctx_beam = Ctx::new(game, opts, stop);
                     ctx_beam.fast = true;
@@ -343,6 +347,31 @@ fn search(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_>) -> So
                     if rb.outcome.is_solved() {
                         return SolveResult {
                             outcome: rb.outcome,
+                            states: spent,
+                        };
+                    }
+                    if stop.is_stopped_now() {
+                        return SolveResult {
+                            outcome: Outcome::GaveUp,
+                            states: spent,
+                        };
+                    }
+                }
+            }
+            // Phase 2b: restarting noisy-greedy rollouts reach deep lines with zero heap
+            // overhead on high-branching games where best-first and narrow beams stall.
+            if r1.outcome == Outcome::GaveUp && fast_budget >= 8_000 && fast_budget > spent {
+                let rem = fast_budget.saturating_sub(spent);
+                let p2b_budget = rem * 3 / 7;
+                if p2b_budget > 0 {
+                    let mut ctx_roll = Ctx::new(game, opts, stop);
+                    ctx_roll.fast = true;
+                    ctx_roll.eager_autoplay = true;
+                    let rr = ctx_roll.rollout_search(start, p2b_budget);
+                    spent += rr.states;
+                    if rr.outcome.is_solved() {
+                        return SolveResult {
+                            outcome: rr.outcome,
                             states: spent,
                         };
                     }
@@ -1372,7 +1401,6 @@ mod tests {
         assert_eq!(mr.states, 0);
 
         // JSON serialization round-trips timeout_ms and omits it when None.
-        #[cfg(feature = "json")]
         {
             let def_json = serde_json::to_string(&SolveOptions::default()).unwrap();
             assert!(!def_json.contains("timeout_ms"), "{def_json}");

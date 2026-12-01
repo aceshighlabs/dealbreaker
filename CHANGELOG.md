@@ -15,6 +15,7 @@ See the [v1 to v2 Migration Guide](docs/how-to/migrate-v2.md) for step-by-step u
 
 - **Core (`dealbreaker`):** Replaced 33 legacy one-off gating fields on `GroupRules` and `StockRules` with composable [`Cond`](docs/reference/rules-schema.md#cond) / `Target` / `Cmp` predicate hooks (`can_accept_if`, `can_empty_accept_if`, `can_leave_if`, `flip_if`, `refill_if`, `compact_if`, and `stock.can_deal_if`). `Rules::from_json` strictly parses v2 JSON with no implicit v1 fallback.
 - **Core (`dealbreaker`):** Changed `RulesError` from a tuple struct `RulesError(pub String)` to a `#[non_exhaustive]` struct `{ path: String, kind: RulesErrorKind, message: String }` using RFC 6901 JSON Pointer paths (constructed via `RulesError::at`).
+- **Core (`dealbreaker`):** Removed the no-op `json` Cargo feature flag (JSON serialization and deserialization are always enabled).
 - **Presets & Schemas:** Migrated built-in presets and checked-in JSON Schemas (`docs/schemas/rules.schema.json`) to v2 `Cond` hooks.
 
 ### Added

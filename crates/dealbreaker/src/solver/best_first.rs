@@ -416,6 +416,117 @@ impl<'g, 'c> Ctx<'g, 'c> {
             states,
         }
     }
+
+    /// Deterministic restarting noisy-greedy rollouts. Explores deep lines linearly with no
+    /// open-list heap, cycling noise amplitude across restarts to escape local minima on deep or
+    /// high-branching games. Unsound (never returns `Unsolvable`).
+    pub(super) fn rollout_search(&mut self, start: &State, budget: u64) -> SolveResult {
+        if self.stop.is_stopped_now() || budget == 0 {
+            return SolveResult {
+                outcome: Outcome::GaveUp,
+                states: 0,
+            };
+        }
+        self.use_prefix = false;
+        let g = self.g;
+        if g.is_won(start) {
+            return SolveResult {
+                outcome: Outcome::Solved(Vec::new()),
+                states: 1,
+            };
+        }
+        let root_hash = self.hash(start);
+        let mut rng = crate::rng::Rng::new(
+            (root_hash as u64) ^ ((root_hash >> 64) as u64) ^ 0x9e37_79b9_7f4a_7c15,
+        );
+        let max_depth = (g.total_cards as usize * 4).clamp(128, 1024);
+        let mut states = 1u64;
+        let mut s = start.clone();
+        let mut line: Vec<Move> = Vec::with_capacity(max_depth.min(256));
+        let mut attempt = 0u32;
+
+        while states < budget && !self.stop.is_stopped_now() {
+            for (dst, src) in s.piles.iter_mut().zip(&start.piles) {
+                dst.clear();
+                dst.extend_from_slice(src);
+            }
+            s.redeals_used = start.redeals_used;
+            s.base_rank = start.base_rank;
+            s.seed = start.seed;
+            s.aux = start.aux;
+            self.seen.clear();
+            self.seen.insert(root_hash);
+            self.journal.clear();
+            self.forget_all();
+            line.clear();
+
+            let noise_mask: u32 = match attempt & 3 {
+                0 => 3,
+                1 => 7,
+                2 => 15,
+                _ => 31,
+            };
+            attempt = attempt.wrapping_add(1);
+
+            for _ in 0..max_depth {
+                if states >= budget || self.stop.should_stop(states) {
+                    return SolveResult {
+                        outcome: Outcome::GaveUp,
+                        states,
+                    };
+                }
+                let mut won_mv: Option<Move> = None;
+                let mut best: Option<(u32, Move, u128)> = None;
+                let mut hit_budget = false;
+                self.visit_children(&mut s, |ctx, st, mv, need| {
+                    let hash = ctx.hash(st);
+                    if ctx.seen.contains(&hash) {
+                        return false;
+                    }
+                    states += 1;
+                    if ctx.g.is_won(st) {
+                        won_mv = Some(mv);
+                        return true;
+                    }
+                    let h = ctx.heuristic_with_need(st, need);
+                    let jitter = (rng.next_u64() as u32) & noise_mask;
+                    let score = h.saturating_add(jitter);
+                    if best.is_none_or(|(b, _, _)| score < b) {
+                        best = Some((score, mv, hash));
+                    }
+                    if states >= budget || ctx.stop.should_stop(states) {
+                        hit_budget = true;
+                        return true;
+                    }
+                    false
+                });
+                if let Some(mv) = won_mv {
+                    line.push(mv);
+                    return SolveResult {
+                        outcome: Outcome::Solved(line),
+                        states,
+                    };
+                }
+                if hit_budget {
+                    return SolveResult {
+                        outcome: Outcome::GaveUp,
+                        states,
+                    };
+                }
+                let Some((_, mv, hash)) = best else {
+                    break;
+                };
+                self.seen.insert(hash);
+                let mark = self.play(&mut s, mv);
+                self.journal.truncate(mark);
+                line.push(mv);
+            }
+        }
+        SolveResult {
+            outcome: Outcome::GaveUp,
+            states,
+        }
+    }
 }
 
 /// Run `count` fast, bounded noisy best-first playouts from `start` without peeking at
