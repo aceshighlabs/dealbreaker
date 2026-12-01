@@ -163,8 +163,12 @@ impl Game {
         if g.cyclic_ranks && !self.cyclic_fits(g, pile, card.rank(), s) {
             return false;
         }
-        if g.empty_needs_first_full && !self.first_pile_full(self.pile_group[pile as usize], s) {
-            return false;
+        if s.piles[pile as usize].is_empty() {
+            if let Some(cond) = &g.can_empty_accept_cond {
+                if !cond.depends_on_from() && !super::ir::eval_cond(cond, s, pile, None, self) {
+                    return false;
+                }
+            }
         }
         if self.empty_is_open(pile, s) {
             return true;
@@ -241,8 +245,12 @@ impl Game {
                 }
             }
         }
-        if g.empty_needs_first_full && !self.first_pile_full(self.pile_group[pile as usize], s) {
-            return 0;
+        if s.piles[pile as usize].is_empty() {
+            if let Some(cond) = &g.can_empty_accept_cond {
+                if !cond.depends_on_from() && !super::ir::eval_cond(cond, s, pile, None, self) {
+                    return 0;
+                }
+            }
         }
         if g.cyclic_ranks {
             for r in 1..14u8 {
@@ -579,12 +587,8 @@ impl Game {
             {
                 return 0;
             }
-            if let Some((ref_gi, min_cards)) = grp.moves_when_group_cards_at_least {
-                let total: usize = self.groups[ref_gi as usize]
-                    .piles()
-                    .map(|p| s.piles[p as usize].len())
-                    .sum();
-                if total < min_cards as usize {
+            if let Some(cond) = &grp.can_leave_cond {
+                if !super::ir::eval_cond(cond, s, pile, None, self) {
                     return 0;
                 }
             }
@@ -594,21 +598,6 @@ impl Game {
             if let Some(n) = self.hooks.as_ref().and_then(|h| h.movable(self, s, pile)) {
                 return n.min(cards.len());
             }
-            if grp.moves_when_stock_empty
-                && self
-                    .stock_pile
-                    .is_some_and(|sp| !s.piles[sp as usize].is_empty())
-            {
-                return 0;
-            }
-            if let Some(ref_gi) = grp.moves_when_any_empty {
-                if !self.groups[ref_gi as usize]
-                    .piles()
-                    .any(|p| s.piles[p as usize].is_empty())
-                {
-                    return 0;
-                }
-            }
             if let Some(fr) = grp.move_from_frontier {
                 let mut rest = grp.piles().filter(|&q| !s.piles[q as usize].is_empty());
                 let edge = match fr {
@@ -616,20 +605,6 @@ impl Game {
                     crate::rules::Frontier::First => rest.next(),
                 };
                 if edge != Some(pile) {
-                    return 0;
-                }
-            }
-            if let Some(ref_gi) = grp.moves_when_same_index_empty {
-                let ref_pile = self.groups[ref_gi as usize].start + (pile - grp.start);
-                if !s.piles[ref_pile as usize].is_empty() {
-                    return 0;
-                }
-            }
-            if let Some(ref_gi) = grp.moves_when_slice_empty {
-                let rg = &self.groups[ref_gi as usize];
-                let k = rg.count / grp.count;
-                let lo = rg.start + (pile - grp.start) * k;
-                if (lo..lo + k).any(|p| !s.piles[p as usize].is_empty()) {
                     return 0;
                 }
             }
@@ -1281,22 +1256,6 @@ impl Game {
         out
     }
 
-    /// Is `tg`'s `accept_when_piles_full` condition met (always, if it has none)?
-    pub(crate) fn piles_full_ok(&self, s: &State, tg: &crate::game::Group) -> bool {
-        let Some((rg, piles)) = &tg.accept_when_piles_full else {
-            return true;
-        };
-        let full = |p: u16| {
-            s.piles[p as usize].len() >= (self.rule(p).max_cards as usize).min(self.nranks as usize)
-        };
-        let g = &self.groups[*rg as usize];
-        if piles.is_empty() {
-            g.piles().all(full)
-        } else {
-            piles.iter().all(|&i| full(g.start + i))
-        }
-    }
-
     /// Does `tg`'s `from_pile_sets` let pile `from` send cards to pile `to`?
     pub(crate) fn pile_sets_allows(&self, tg: &crate::game::Group, from: u16, to: u16) -> bool {
         match &tg.from_pile_sets {
@@ -1481,15 +1440,6 @@ impl Game {
         {
             return false;
         }
-        if tg.accept_first_round_only && s.redeals_used > 0 {
-            return false;
-        }
-        if !self.piles_full_ok(s, tg) {
-            return false;
-        }
-        if tg.min_accept_len.is_some_and(|n| dst.len() < n as usize) {
-            return false;
-        }
         if let Some(sl) = &tg.sum_limit {
             let src = &s.piles[from as usize];
             if n > src.len() || !sum_within(sl, dst, &src[src.len() - n..], tr.max_cards) {
@@ -1498,6 +1448,18 @@ impl Game {
         }
         if self.can_swap(s, from, to) {
             return n == 1 && self.available(s, to);
+        }
+        if let Some(cond) = &tg.can_accept_cond {
+            if !super::ir::eval_cond(cond, s, to, Some(from), self) {
+                return false;
+            }
+        }
+        if dst.is_empty() {
+            if let Some(cond) = &tg.can_empty_accept_cond {
+                if !super::ir::eval_cond(cond, s, to, Some(from), self) {
+                    return false;
+                }
+            }
         }
         let unrestricted = tg.unrestricted_from & (1 << fgi) != 0;
         let is_final_same_index =
@@ -1540,9 +1502,6 @@ impl Game {
             }
         }
         let src = &s.piles[from as usize];
-        if tg.accept_only_when_empty && !dst.is_empty() {
-            return false;
-        }
         if s.redeals_used == 0
             && tg.first_round_bans.iter().any(|&(t, fg2, f)| {
                 to - tg.start == t
@@ -1551,16 +1510,6 @@ impl Game {
             })
         {
             return false;
-        }
-        if dst.is_empty() && self.waste == Some(from) {
-            if let Some(gi) = tg.empty_needs_group_empty {
-                if self.groups[gi as usize]
-                    .piles()
-                    .any(|q| !s.piles[q as usize].is_empty())
-                {
-                    return false;
-                }
-            }
         }
         if tg.run_must_fit_build
             && n > 1
@@ -1575,15 +1524,6 @@ impl Game {
             && n != src.len()
         {
             return false;
-        }
-        if tg.from_requires_left_empty {
-            let fg = &self.groups[fgi as usize];
-            if let Some(cols) = fg.columns {
-                let local_p = from - fg.start;
-                if local_p % cols == 0 || !s.piles[from as usize - 1].is_empty() {
-                    return false;
-                }
-            }
         }
         if tg.grid_bottom_open {
             let cols = tg.columns.unwrap_or(tg.count);
@@ -1606,17 +1546,6 @@ impl Game {
             }
         }
         if tg.require_valid_base && !dst.is_empty() && !self.empty_accepts(to, dst[0], s) {
-            return false;
-        }
-        if tg.accept_when_waste_empty && self.waste.is_some_and(|w| !s.piles[w as usize].is_empty())
-        {
-            return false;
-        }
-        if tg.accept_when_stock_empty
-            && self
-                .stock_pile
-                .is_some_and(|sp| !s.piles[sp as usize].is_empty())
-        {
             return false;
         }
         if let Some(r) = &self.rounds {
@@ -1797,34 +1726,6 @@ impl Game {
                 }
             }
         }
-        if let Some(ref_gi) = tg.requires_same_index_non_empty {
-            let ref_pile = self.groups[ref_gi as usize].start + (to - tg.start);
-            if s.piles[ref_pile as usize].is_empty() {
-                return false;
-            }
-        }
-        for &ref_gi in &tg.requires_same_index_groups_non_empty {
-            let ref_g = &self.groups[ref_gi as usize];
-            let ref_pile = ref_g.start + ((to - tg.start) % ref_g.count);
-            if s.piles[ref_pile as usize].is_empty() {
-                return false;
-            }
-        }
-        if let Some(ref_gi) = tg.accept_when_same_index_empty {
-            let ref_pile = self.groups[ref_gi as usize].start + (to - tg.start);
-            if from != ref_pile && !s.piles[ref_pile as usize].is_empty() {
-                return false;
-            }
-        }
-        if let Some(ref_gi) = tg.empty_requires_same_index_non_empty {
-            if dst.is_empty() {
-                let ref_g = &self.groups[ref_gi as usize];
-                let ref_pile = ref_g.start + ((to - tg.start) % ref_g.count);
-                if s.piles[ref_pile as usize].is_empty() {
-                    return false;
-                }
-            }
-        }
         if let Some(ref_gi) = tg.empty_match_suit_of {
             if dst.is_empty() {
                 let ref_g = &self.groups[ref_gi as usize];
@@ -1836,13 +1737,6 @@ impl Game {
                     return false;
                 }
             }
-        }
-        if tg.requires_prev_non_empty
-            && dst.is_empty()
-            && to > tg.start
-            && s.piles[to as usize - 1].is_empty()
-        {
-            return false;
         }
         if let Some((stride, src_gi)) = tg.staged_empty {
             if dst.is_empty() {
@@ -2113,13 +2007,24 @@ impl Game {
                     continue;
                 }
                 let dst = &s.piles[to as usize];
-                if (tg.accept_first_round_only && s.redeals_used > 0)
-                    || !self.piles_full_ok(s, tg)
-                    || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize)
-                {
-                    continue;
-                }
                 let dst_empty = dst.is_empty();
+                if tg.swap_bases.is_none() {
+                    if let Some(cond) = &tg.can_accept_cond {
+                        if !cond.depends_on_from() && !super::ir::eval_cond(cond, s, to, None, self)
+                        {
+                            continue;
+                        }
+                    }
+                    if dst_empty {
+                        if let Some(cond) = &tg.can_empty_accept_cond {
+                            if !cond.depends_on_from()
+                                && !super::ir::eval_cond(cond, s, to, None, self)
+                            {
+                                continue;
+                            }
+                        }
+                    }
+                }
                 if dst_empty {
                     if self.is_group_symmetric(tgi, s) {
                         if first_empty.0[tgi] != to {
@@ -2153,9 +2058,6 @@ impl Game {
                         && tg.push_off_to.is_empty()
                         && dst.len() >= tr.max_cards as usize
                     {
-                        continue;
-                    }
-                    if tg.accept_only_when_empty && tg.swap_bases.is_none() {
                         continue;
                     }
                     if !tr.complete_runs
@@ -2346,14 +2248,24 @@ impl Game {
                     continue;
                 }
                 let dst = &s.piles[to as usize];
-                if !use_active
-                    && ((tg.accept_first_round_only && s.redeals_used > 0)
-                        || !self.piles_full_ok(s, tg)
-                        || tg.min_accept_len.is_some_and(|n| dst.len() < n as usize))
-                {
-                    continue;
-                }
                 let dst_empty = dst.is_empty();
+                if !use_active && tg.swap_bases.is_none() {
+                    if let Some(cond) = &tg.can_accept_cond {
+                        if !cond.depends_on_from() && !super::ir::eval_cond(cond, s, to, None, self)
+                        {
+                            continue;
+                        }
+                    }
+                    if dst_empty {
+                        if let Some(cond) = &tg.can_empty_accept_cond {
+                            if !cond.depends_on_from()
+                                && !super::ir::eval_cond(cond, s, to, None, self)
+                            {
+                                continue;
+                            }
+                        }
+                    }
+                }
                 let tg_sym = self.is_group_symmetric(tgi, s);
                 if !use_active && dst_empty {
                     if tg_sym {
@@ -3185,27 +3097,15 @@ impl Game {
                 return false;
             }
             let rtargets = st.round_targets(s.redeals_used);
-            let any_non_empty = || rtargets.iter().any(|&p| !s.piles[p as usize].is_empty());
             let any_empty = || rtargets.iter().any(|&p| s.piles[p as usize].is_empty());
             let final_to_active = st
                 .final_to
                 .is_some_and(|ft| stock_len <= self.groups[ft as usize].count);
-            if let Some(req_gi) = st.require_no_empty_group {
-                if self.groups[req_gi as usize]
-                    .piles()
-                    .any(|p| s.piles[p as usize].is_empty())
-                {
-                    return false;
-                }
-            }
             if st.max_deals.is_some_and(|m| s.redeals_used >= m) {
                 return false;
             }
-            if let Some(req_gi) = st.require_group_empty {
-                if self.groups[req_gi as usize]
-                    .piles()
-                    .any(|p| !s.piles[p as usize].is_empty())
-                {
+            if let Some(cond) = &st.can_deal_cond {
+                if !super::ir::eval_cond(cond, s, st.pile, None, self) {
                     return false;
                 }
             }
@@ -3221,16 +3121,7 @@ impl Game {
                     .piles()
                     .any(|p| s.piles[p as usize].len() < n as usize)
             });
-            if !top_up_active
-                && (st.only_when_empty || (st.only_when_empty_first_round && s.redeals_used == 0))
-                && any_non_empty()
-            {
-                return false;
-            }
             if !top_up_active && st.first_empty && !any_empty() {
-                return false;
-            }
-            if !top_up_active && st.require_no_empty && !final_to_active && any_empty() {
                 return false;
             }
             if let Some(r) = st.skip_run_with_rank {
@@ -3247,14 +3138,6 @@ impl Game {
                     .targets
                     .iter()
                     .all(|&p| self.is_built_from(p, &s.piles[p as usize], from))
-                {
-                    return false;
-                }
-            }
-            if let Some(req_gi) = st.require_group_empty {
-                if self.groups[req_gi as usize]
-                    .piles()
-                    .any(|p| !s.piles[p as usize].is_empty())
                 {
                     return false;
                 }

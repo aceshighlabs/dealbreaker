@@ -457,14 +457,27 @@ impl<'g, 'c> Ctx<'g, 'c> {
             st.target_kind == PileKind::Tableau
                 && st.targets.first().is_some_and(|&tp| builds[tp as usize])
         });
+        let stock_group = g.stock_pile.map(|sp| g.pile_group[sp as usize]);
+        let waste_group = g.waste.map(|wp| g.pile_group[wp as usize]);
         let needs_empty_stock = g.groups.iter().any(|gr| {
-            (gr.kind == PileKind::Foundation && gr.accept_when_stock_empty)
-                || (gr.kind == PileKind::Reserve && gr.moves_when_stock_empty)
+            (gr.kind == PileKind::Foundation
+                && gr
+                    .can_accept_cond
+                    .as_ref()
+                    .is_some_and(|c| c.mentions_empty_stock(stock_group)))
+                || (gr.kind == PileKind::Reserve
+                    && gr
+                        .can_leave_cond
+                        .as_ref()
+                        .is_some_and(|c| c.mentions_empty_stock(stock_group)))
         });
-        let needs_empty_waste = g
-            .groups
-            .iter()
-            .any(|gr| gr.kind == PileKind::Foundation && gr.accept_when_waste_empty);
+        let needs_empty_waste = g.groups.iter().any(|gr| {
+            gr.kind == PileKind::Foundation
+                && gr
+                    .can_accept_cond
+                    .as_ref()
+                    .is_some_and(|c| c.mentions_empty_waste(waste_group))
+        });
         let stock_finite_redeals = g
             .stock
             .as_ref()
@@ -781,7 +794,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 g.gen_actions(s, Some(waste), &mut buf);
             }
             let mut talon_forced = false;
-            if st.only_when_empty
+            if st.only_when_target_empty
                 || (g.free_draw1_talon && self.autoplay)
                 || (self.fast && st.deal_count(s.redeals_used) == 1)
             {
@@ -925,7 +938,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 if tg.replace_on_drop.is_none()
                     && tg.swap_bases.is_none()
                     && tg.push_off_to.is_empty()
-                    && !tg.empty_needs_first_full
+                    && tg.can_empty_accept_cond.is_none()
                 {
                     let counts = on_found.get_or_insert_with(|| self.foundation_counts(s));
                     let all_safe = s.piles[from as usize].iter().all(|c| {
@@ -1026,23 +1039,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
                             ) && matches!(
                                 tg.build.dir,
                                 crate::rules::Dir::Up | crate::rules::Dir::Down
-                            ) && !tgr.requires_prev_non_empty
-                                && tgr.requires_same_index_non_empty.is_none()
-                                && tgr.accept_when_same_index_empty.is_none()
+                            ) && !tgr
+                                .effects
+                                .contains(crate::game::EffectFlags::DISABLES_SAFE_AUTOPLAY)
                                 && !tgr.accept_any_on_single
-                                && tgr.empty_requires_same_index_non_empty.is_none()
                                 && tgr.empty_match_suit_of.is_none()
                                 && !tgr.requires_rank_on_prev
                                 && !tgr.match_longest_rank
                                 && !tgr.match_depth_suit
-                                && tgr.requires_same_index_groups_non_empty.is_empty()
                                 && tgr.flush_at_len.is_none()
                                 && tgr.from_pile_map.is_none()
                                 && tgr.from_pile_sets.is_none()
                                 && !tg.wild_permissive
-                                && tg.min_accept <= 1
-                                && !tgr.accept_first_round_only
-                                && tgr.min_accept_len.is_none()));
+                                && tg.min_accept <= 1));
                     if !self.autoplay || count != 1 || (!tg.autoplay && !fast_found) {
                         continue;
                     }

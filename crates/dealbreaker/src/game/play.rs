@@ -225,14 +225,27 @@ impl Game {
         st.redeals != u32::MAX
             || (s.redeals_used as usize) + 1 < st.count_per_round.len()
             || (s.redeals_used as usize) + 1 < st.piles_per_round.len()
+            || st
+                .can_deal_cond
+                .as_ref()
+                .is_some_and(|c| c.round_still_changes(s.redeals_used))
             || (s.redeals_used == 0
-                && (st.only_when_empty_first_round
-                    || st.redeal_switch_to_auto_refill.is_some()
+                && (st.redeal_switch_to_auto_refill.is_some()
                     || st.sweep_to_discard_round1.is_some()
-                    || self
-                        .groups
-                        .iter()
-                        .any(|gr| gr.accept_first_round_only || !gr.first_round_bans.is_empty())))
+                    || self.groups.iter().any(|gr| !gr.first_round_bans.is_empty())))
+            || self.groups.iter().any(|gr| {
+                [
+                    &gr.can_accept_cond,
+                    &gr.can_empty_accept_cond,
+                    &gr.can_leave_cond,
+                    &gr.flip_cond,
+                    &gr.refill_cond,
+                    &gr.compact_cond,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|c| c.round_still_changes(s.redeals_used))
+            })
     }
 
     /// Gather cards back into an empty stock. Returns `true` if the talon step is complete
@@ -1863,38 +1876,12 @@ impl Game {
         if !s.piles[p as usize].last().is_some_and(|c| !c.is_face_up()) {
             return false;
         }
-        if let Some(tg) = g.flip_when_same_index_full {
-            let idx = p - g.start;
-            let tp = self.groups[tg as usize].start + idx;
-            return s.piles[tp as usize].len() >= self.rule(tp).max_cards as usize;
-        }
-        if let Some(tg) = g.flip_when_same_index_non_empty {
-            let idx = p - g.start;
-            let tp = self.groups[tg as usize].start + idx;
-            return !s.piles[tp as usize].is_empty();
-        }
-        if let Some(n) = g.flip_when_all_at_most {
-            if g.piles().any(|q| s.piles[q as usize].len() > n as usize) {
+        if let Some(cond) = &g.flip_cond {
+            if !super::ir::eval_cond(cond, s, p, None, self) {
                 return false;
             }
-        }
-        if g.flip_after_prev_empty && p > g.start && !s.piles[p as usize - 1].is_empty() {
-            return false;
-        }
-        if g.flip_when_dealt_out
-            && (self
-                .stock_pile
-                .is_some_and(|sp| !s.piles[sp as usize].is_empty())
-                || self.waste.is_some_and(|w| !s.piles[w as usize].is_empty()))
-        {
-            return false;
-        }
-        if let Some(ng) = g.flip_when_any_empty {
-            if !self.groups[ng as usize]
-                .piles()
-                .any(|q| s.piles[q as usize].is_empty())
-            {
-                return false;
+            if g.no_flip {
+                return true;
             }
         }
         !g.no_flip
@@ -1907,12 +1894,10 @@ impl Game {
     fn settle_compact(&self, s: &mut State, j: &mut Vec<Op>) -> bool {
         let mut changed = false;
         for g in self.groups.iter().filter(|g| g.compact) {
-            if g.compact_when_stock_empty
-                && self
-                    .stock_pile
-                    .is_some_and(|sp| !s.piles[sp as usize].is_empty())
-            {
-                continue;
+            if let Some(cond) = &g.compact_cond {
+                if !super::ir::eval_cond(cond, s, g.start, None, self) {
+                    continue;
+                }
             }
             let mut write = g.start;
             for p in g.piles() {
@@ -2148,18 +2133,9 @@ impl Game {
             if !self.aux_allows(s, AuxCtx::Refill { group: gi as u16 }) {
                 continue;
             }
-            if let Some(gate) = g.refill_when_empty {
-                if self.groups[gate as usize]
-                    .piles()
-                    .any(|q| !s.piles[q as usize].is_empty())
-                {
-                    continue;
-                }
-            }
-            if let Some(max_stock) = g.refill_when_stock_at_most {
-                if self
-                    .stock_pile
-                    .is_none_or(|sp| s.piles[sp as usize].len() > max_stock as usize)
+            if let Some(cond) = &g.refill_cond {
+                if !cond.depends_on_self_pile()
+                    && !super::ir::eval_cond(cond, s, g.start, None, self)
                 {
                     continue;
                 }
@@ -2170,6 +2146,12 @@ impl Game {
                     || (g.refill_on_empty && !emptied.contains(&p))
                 {
                     continue;
+                }
+                if let Some(cond) = &g.refill_cond {
+                    if cond.depends_on_self_pile() && !super::ir::eval_cond(cond, s, p, None, self)
+                    {
+                        continue;
+                    }
                 }
                 if self.refill_pile(s, j, g, p, next_emptied) {
                     changed = true;

@@ -4,6 +4,7 @@ mod compile;
 mod counters;
 mod deal;
 mod error;
+mod ir;
 mod moves;
 mod play;
 
@@ -14,6 +15,7 @@ use crate::rules::*;
 
 pub(crate) use error::err_at;
 pub use error::{RulesError, RulesErrorKind};
+pub(crate) use ir::EffectFlags;
 
 /// A position: the cards on every pile, bottom first, plus the bits of game state that aren't
 /// cards. Piles are numbered across groups in the order the rules list them.
@@ -162,7 +164,6 @@ pub(crate) struct Group {
     /// With `reach`: also accept from piles earlier in the group.
     pub reach_both_ways: bool,
     pub reach_grid: bool,
-    pub empty_needs_group_empty: Option<u16>,
     pub accept_whole_from_group: bool,
     /// A run of several cards put here must also be a valid run under this pile's build rule.
     pub run_must_fit_build: bool,
@@ -184,39 +185,19 @@ pub(crate) struct Group {
     pub requires_rank_on_prev: bool,
     /// Shorter piles must match the rank at the same depth of the longest pile in this group.
     pub match_longest_rank: bool,
-    /// Accept cards only when the destination pile is empty.
-    pub accept_only_when_empty: bool,
-    /// Accept cards only when the stock pile is empty.
-    pub accept_when_stock_empty: bool,
-    pub accept_when_waste_empty: bool,
     /// Shift the movable face-up run from the next pile into an emptied pile.
     pub compact_face_up: bool,
     /// Pick the largest pile when refilling from a multi-pile group.
     pub refill_largest: bool,
     /// Refill a pile only when a move just emptied it.
     pub refill_on_empty: bool,
-    /// Each pile after the first may only start once the previous pile is non-empty.
-    pub requires_prev_non_empty: bool,
     /// Most consecutive face-up cards of the same rank allowed at the top of a pile.
     pub max_same_rank: Option<u8>,
-    /// Cards may leave piles of this group only once the stock pile is empty.
-    pub moves_when_stock_empty: bool,
-    /// Cards may leave piles of this group only once at least one pile in this group is empty.
-    pub moves_when_any_empty: Option<u16>,
-    /// Cards may leave pile `i` of this group only once pile `i` of this group is empty.
-    pub moves_when_same_index_empty: Option<u16>,
-    /// Cards may leave pile `i` only once every pile of slice `i` of this group is empty.
-    pub moves_when_slice_empty: Option<u16>,
-    /// Cards may be added to pile `i` only once pile `i` of this group is non-empty.
-    pub requires_same_index_non_empty: Option<u16>,
-    /// Pile `i` accepts cards (except from the same-index pile of this group) only while that pile is empty.
-    pub accept_when_same_index_empty: Option<u16>,
     /// Cards may leave only the first or last non-empty pile.
     pub move_from_frontier: Option<crate::rules::Frontier>,
     /// Empty piles accept any card once this many piles start with the `empty` rank.
     pub empty_open_after_bases: Option<u16>,
     pub empty_open_when_full: Option<u16>,
-    pub empty_needs_first_full: bool,
     /// Only auto-flip the top card of a pile when it is the last remaining card.
     pub flip_only_last: bool,
     /// When a pile is one card shy of `max_cards`, its final card must come from the same-index
@@ -261,36 +242,19 @@ pub(crate) struct Group {
     pub clear_when_full: Option<u16>,
     pub clear_same_rank: bool,
     pub run_len: Option<u8>,
-    pub compact_when_stock_empty: bool,
-    pub flip_when_dealt_out: bool,
     pub spill_when_hollow: bool,
     pub auto_foundation_rank: Option<u8>,
-    /// Refill only while every pile of this group is empty.
-    pub refill_when_empty: Option<u16>,
     /// While stock is non-empty, forbid building onto or moving from single-card piles onto non-empty piles.
     pub no_build_single_while_stock: bool,
     /// When refilling from stock with `refill_count > 1`, deal the first card face down unless it is the last card.
     pub refill_first_face_down: bool,
-    /// Auto-flip pile `i` when pile `i` of this group reaches `max_cards`.
-    pub flip_when_same_index_full: Option<u16>,
-    /// Auto-flip pile `i` when pile `i` of this group is non-empty.
-    pub flip_when_same_index_non_empty: Option<u16>,
     /// Keep the top card of pile `i` face down while pile `i` of this group is non-empty.
     pub face_down_while_same_index_non_empty: Option<u16>,
-    /// A face-down top turns up only once the previous pile is empty.
-    pub flip_after_prev_empty: bool,
-    pub flip_when_all_at_most: Option<u16>,
-    /// A face-down top turns up only while some pile of this group is empty.
-    pub flip_when_any_empty: Option<u16>,
     /// When the destination pile holds a single card, accept any single card regardless of `build`.
     pub accept_any_on_single: bool,
-    /// Empty pile `i` accepts cards only while pile `i % other.count` of this group is non-empty.
-    pub empty_requires_same_index_non_empty: Option<u16>,
     /// Empty pile `i` accepts cards only while pile `i % other.count` of this group is non-empty
     /// and the card's suit matches that pile's bottom card's suit.
     pub empty_match_suit_of: Option<u16>,
-    /// Only accept cards from a source pile `p` in a grid group when `p % cols > 0` and `p - 1` is empty.
-    pub from_requires_left_empty: bool,
     /// `Layout::GridVertical`: pile `i` is blocked iff both vertical neighbours are non-empty.
     pub grid_vertical: bool,
     /// `Layout::GridBottomOpen`: movable iff `i + cols` is out of bounds or empty; accepts iff non-empty and vertically isolated.
@@ -301,8 +265,6 @@ pub(crate) struct Group {
     pub push_off_bypasses_accept: bool,
     /// Shift bottom `k / 2` contiguous piles above an emptied pile down by one row.
     pub fission_shift: bool,
-    /// Pile `i` accepts cards only while pile `i % other.count` is non-empty in every listed group.
-    pub requires_same_index_groups_non_empty: Vec<u16>,
     /// (source group, for each source pile the allowed destination pile indices in this group).
     pub from_pile_sets: Option<(u16, Vec<Vec<u16>>)>,
     /// Auto-flush when a pile reaches `len` cards.
@@ -310,11 +272,6 @@ pub(crate) struct Group {
     /// Placing a card at depth `k` requires matching suit with `other[k]` in this group.
     pub match_depth_suit: bool,
     pub secondary_stock: Option<CompiledSecondaryStock>,
-    pub moves_when_group_cards_at_least: Option<(u16, u16)>,
-    pub accept_first_round_only: bool,
-    pub min_accept_len: Option<u16>,
-    /// Accept only while these piles (group, indices; empty = all) are full.
-    pub accept_when_piles_full: Option<(u16, Vec<u16>)>,
     pub joker_bomb: bool,
     pub sum_limit: Option<crate::rules::SumLimit>,
     pub refill_divert_ranks: Vec<u8>,
@@ -326,7 +283,23 @@ pub(crate) struct Group {
     /// `(stride, source_group_index)` for [`GroupRules::staged_empty`].
     pub staged_empty: Option<(u16, u16)>,
     pub even_segments: Option<u8>,
-    pub refill_when_stock_at_most: Option<u16>,
+    /// Compiled `Cond` hooks.
+    pub can_accept_cond: Option<ir::CompiledCond>,
+    pub can_empty_accept_cond: Option<ir::CompiledCond>,
+    pub can_leave_cond: Option<ir::CompiledCond>,
+    pub flip_cond: Option<ir::CompiledCond>,
+    pub refill_cond: Option<ir::CompiledCond>,
+    pub compact_cond: Option<ir::CompiledCond>,
+    /// Lowered IR checks and settle effects (used for `EffectFlags` now and runtime in Phase 3A).
+    #[allow(dead_code)]
+    pub leave_checks: Vec<ir::LeaveCheck>,
+    #[allow(dead_code)]
+    pub place_checks: Vec<ir::PlaceCheck>,
+    #[allow(dead_code)]
+    pub empty_checks: Vec<ir::EmptyCheck>,
+    #[allow(dead_code)]
+    pub settle_effects: Vec<ir::SettleEffect>,
+    pub effects: ir::EffectFlags,
     /// Precomputed fast-path flag: `movable()` can skip all rare move-gating checks.
     pub simple_movable: bool,
     /// Precomputed fast-path flag: `gen_actions_with_empty` can bypass `can_place_impl` once
@@ -570,51 +543,8 @@ impl Group {
 
     /// True if pile position/order within this group affects legality or transitions.
     pub(crate) fn has_positional_rules(&self) -> bool {
-        self.reach.is_some()
-            || self.swap_on_waste_match.is_some()
-            || self.compact
-            || self.compact_face_up
-            || self.requires_rank_on_prev
-            || self.requires_prev_non_empty
-            || self.final_from_same_index.is_some()
-            || self.moves_when_same_index_empty.is_some()
-            || self.moves_when_slice_empty.is_some()
-            || self.requires_same_index_non_empty.is_some()
-            || self.accept_when_same_index_empty.is_some()
-            || self.empty_requires_same_index_non_empty.is_some()
-            || self.empty_match_suit_of.is_some()
-            || self.move_from_frontier.is_some()
-            || self.empty_open_after_bases.is_some()
-            || self.empty_open_when_full.is_some()
-            || self.empty_needs_first_full
-            || self.flip_when_same_index_full.is_some()
-            || self.flip_when_same_index_non_empty.is_some()
-            || self.spill_when_hollow
-            || self.face_down_while_same_index_non_empty.is_some()
-            || self.flip_after_prev_empty
-            || self.flip_when_any_empty.is_some()
-            || self.refill_same_index
-            || self.refill_nearest
-            || self.one_way_split.is_some()
-            || self.from_requires_left_empty
-            || self.from_pile_map.is_some()
-            || self.fission_shift
-            || !self.requires_same_index_groups_non_empty.is_empty()
-            || self.from_pile_sets.is_some()
-            || self.even_segments.is_some()
-    }
-
-    /// True if moves to or from this group are gated on the stock being empty.
-    pub(crate) fn depends_on_stock_empty(&self) -> bool {
-        self.accept_when_stock_empty
-            || self.accept_when_waste_empty
-            || self.moves_when_stock_empty
-            || self.no_build_single_while_stock
-            || self.refill_when_stock_at_most.is_some()
-            || self
-                .from_pile_map
-                .as_ref()
-                .is_some_and(|m| m.only_when_stock_non_empty)
+        self.effects
+            .contains(ir::EffectFlags::BREAKS_GROUP_SYMMETRY)
     }
 
     /// True if this group participates in automatic post-move compaction or refilling.
@@ -625,13 +555,8 @@ impl Group {
             || self.clear_when_full.is_some()
             || self.clear_tops.is_some()
             || self.auto_foundation_rank.is_some()
-            || self.flip_when_same_index_full.is_some()
-            || self.flip_when_same_index_non_empty.is_some()
             || self.face_down_while_same_index_non_empty.is_some()
-            || self.flip_after_prev_empty
-            || self.flip_when_all_at_most.is_some()
-            || self.flip_when_any_empty.is_some()
-            || self.flip_when_dealt_out
+            || self.flip_cond.is_some()
             || self.spill_when_hollow
             || self.fission_shift
             || self.flush_at_len.is_some()
@@ -661,7 +586,6 @@ impl Group {
             reach: None,
             reach_both_ways: false,
             reach_grid: false,
-            empty_needs_group_empty: None,
             accept_whole_from_group: false,
             run_must_fit_build: false,
             move_fits: Vec::new(),
@@ -675,24 +599,13 @@ impl Group {
             compact: false,
             requires_rank_on_prev: false,
             match_longest_rank: false,
-            accept_only_when_empty: false,
-            accept_when_stock_empty: false,
-            accept_when_waste_empty: false,
             compact_face_up: false,
             refill_largest: false,
             refill_on_empty: false,
-            requires_prev_non_empty: false,
             max_same_rank: None,
-            moves_when_stock_empty: false,
-            moves_when_any_empty: None,
-            moves_when_same_index_empty: None,
-            moves_when_slice_empty: None,
-            requires_same_index_non_empty: None,
-            accept_when_same_index_empty: None,
             move_from_frontier: None,
             empty_open_after_bases: None,
             empty_open_when_full: None,
-            empty_needs_first_full: false,
             flip_only_last: false,
             final_from_same_index: None,
             lock_build_dir: false,
@@ -719,40 +632,25 @@ impl Group {
             clear_when_full: None,
             clear_same_rank: false,
             run_len: None,
-            compact_when_stock_empty: false,
-            flip_when_dealt_out: false,
             spill_when_hollow: false,
             auto_foundation_rank: None,
-            refill_when_empty: None,
             no_build_single_while_stock: false,
             refill_first_face_down: false,
-            flip_when_same_index_full: None,
-            flip_when_same_index_non_empty: None,
             face_down_while_same_index_non_empty: None,
-            flip_after_prev_empty: false,
-            flip_when_all_at_most: None,
-            flip_when_any_empty: None,
             accept_any_on_single: false,
-            empty_requires_same_index_non_empty: None,
             empty_match_suit_of: None,
-            from_requires_left_empty: false,
             grid_vertical: false,
             grid_bottom_open: false,
             push_off_to: Vec::new(),
             push_off_bypasses_accept: false,
             fission_shift: false,
-            requires_same_index_groups_non_empty: Vec::new(),
             from_pile_sets: None,
             flush_at_len: None,
             match_depth_suit: false,
             secondary_stock: None,
-            moves_when_group_cards_at_least: None,
-            accept_first_round_only: false,
-            accept_when_piles_full: None,
             joker_bomb: false,
             sum_limit: None,
             refill_divert_ranks: Vec::new(),
-            min_accept_len: None,
             refill_group_on_leave: None,
             refill_self_on_leave: false,
             staging: None,
@@ -760,7 +658,17 @@ impl Group {
             tiered_set: None,
             staged_empty: None,
             even_segments: None,
-            refill_when_stock_at_most: None,
+            can_accept_cond: None,
+            can_empty_accept_cond: None,
+            can_leave_cond: None,
+            flip_cond: None,
+            refill_cond: None,
+            compact_cond: None,
+            leave_checks: Vec::new(),
+            place_checks: Vec::new(),
+            empty_checks: Vec::new(),
+            settle_effects: Vec::new(),
+            effects: ir::EffectFlags::EMPTY,
             simple_movable: false,
             simple_accept: false,
         }
@@ -780,9 +688,7 @@ pub(crate) struct Stock {
     pub piles_per_round: Vec<Vec<u16>>,
     pub final_piles: Option<Vec<u16>>,
     pub redeals: u32,
-    pub require_no_empty: bool,
     pub auto: bool,
-    pub only_when_empty: bool,
     pub first_empty: bool,
     pub skip_empty: bool,
     pub face_up: bool,
@@ -798,8 +704,6 @@ pub(crate) struct Stock {
     pub divert_ranks: Vec<u8>,
     pub final_split_to: Option<u16>,
     pub final_also_to: Option<u16>,
-    pub require_no_empty_group: Option<u16>,
-    pub require_group_empty: Option<u16>,
     pub auto_for_empty: Option<u16>,
     pub skip_built_from: Option<u8>,
     pub max_deals: Option<u32>,
@@ -812,7 +716,6 @@ pub(crate) struct Stock {
     pub redeal_from_groups: Vec<u16>,
     pub redeal_waste_onto_group: bool,
     pub bookend: Option<u16>,
-    pub only_when_empty_first_round: bool,
     pub top_up_group_to: Option<(u16, u16)>,
     pub redeal_switch_to_auto_refill: Option<u16>,
     pub sweep_to_discard_round1: Option<u16>,
@@ -826,6 +729,12 @@ pub(crate) struct Stock {
     pub fan_rows: Option<u16>,
     pub wrap_mid_deal: bool,
     pub bonus_redeals: Option<CompiledBonusRedeals>,
+    pub can_deal_cond: Option<ir::CompiledCond>,
+    #[allow(dead_code)]
+    pub deal_checks: Vec<ir::DealCheck>,
+    /// True if `can_deal_cond` solely gates on the stock's target (waste) being empty.
+    pub only_when_target_empty: bool,
+    pub effects: ir::EffectFlags,
 }
 
 #[derive(Clone, Debug)]
@@ -854,35 +763,6 @@ impl Stock {
             let i = (redeals_used as usize).min(self.piles_per_round.len() - 1);
             &self.piles_per_round[i]
         }
-    }
-
-    /// True if emptying a target pile can block or alter how a stock deal behaves.
-    pub fn sensitive_to_empty_piles(&self) -> bool {
-        self.require_no_empty
-            || self.require_no_empty_group.is_some()
-            || self.require_group_empty.is_some()
-            || self.auto_for_empty.is_some()
-            || self.skip_built_from.is_some()
-            || self.max_deals.is_some()
-            || self.skip_run_with_rank.is_some()
-            || self.skip_empty
-            || self.first_empty
-            || self.deal_empty_first
-            || self.open_next_on_rank.is_some()
-            || self.fill_grid_holes_then_row
-            || self.fill_grid_holes_repeat
-            || self.redeal_redistribute_reverse
-            || self.skip_when_same_index_full.is_some()
-            || self.top_up_group_to.is_some()
-            || self.redeal_switch_to_auto_refill.is_some()
-            || self.sweep_to_discard_round1.is_some()
-            || self.sweep_group_on_waste.is_some()
-            || self.bookend.is_some()
-            || self.fill_empty_or_reshuffle
-            || self.reshuffle_at_counter.is_some()
-            || self.fan_rows.is_some()
-            || self.wrap_mid_deal
-            || self.bonus_redeals.is_some()
     }
 }
 
@@ -1020,6 +900,8 @@ pub struct Game {
     /// Source group and destination groups (in order) of the second-card draw.
     pub(crate) extract: Option<(u16, Vec<u16>)>,
     pub(crate) rounds: Option<Rounds>,
+    /// Union of [`ir::EffectFlags`] across all compiled rules, hooks, and stock/redeal items.
+    pub(crate) effects: ir::EffectFlags,
 }
 
 /// Compiled [`RoundRules`].
@@ -1756,7 +1638,7 @@ mod tests {
                     .moves(MoveUnit::Top)
                     .empty(EmptyRule::Any)
                     .accept_any_on_single()
-                    .empty_requires_same_index_non_empty("foundation")
+                    .can_empty_accept_if(Cond::NonEmpty(Target::SameIndex("foundation".into())))
                     .empty_match_suit_of("foundation"),
             ],
             vec![DealStep::to("stock").rest().down()],

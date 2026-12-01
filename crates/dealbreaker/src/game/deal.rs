@@ -216,9 +216,9 @@ impl Game {
                 let tr = self.rule(p);
                 if pile.len() >= tr.max_cards as usize
                     || tr.complete_runs
-                    || (g.accept_first_round_only && s.redeals_used > 0)
-                    || !self.piles_full_ok(s, g)
-                    || g.min_accept_len.is_some_and(|n| pile.len() < n as usize)
+                    || g.can_accept_cond
+                        .as_ref()
+                        .is_some_and(|cond| !super::ir::eval_auto_foundation_cond(cond, s, p, self))
                 {
                     continue;
                 }
@@ -239,7 +239,12 @@ impl Game {
                         }
                 } else {
                     match pile.last() {
-                        None => self.empty_accepts(p, c, s),
+                        None => {
+                            self.empty_accepts(p, c, s)
+                                && g.can_empty_accept_cond.as_ref().is_none_or(|cond| {
+                                    super::ir::eval_auto_foundation_cond(cond, s, p, self)
+                                })
+                        }
                         Some(&top) => match g.repeat_rank {
                             Some(n) => top.is_face_up() && self.repeat_ok(pile, top, c, n),
                             None => {
