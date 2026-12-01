@@ -415,6 +415,12 @@ struct Ctx<'g, 'c> {
     stock_finite_redeals: Option<u32>,
     /// Foundation piles built in a fixed direction, for the "needed sooner" blocker term.
     ordered_foundations: Vec<u16>,
+    /// Cell groups with `clear_when_full` (filling them is progress, not a penalty).
+    clear_cell_groups: Vec<u16>,
+    /// Ordered foundation groups whose empty piles gate later piles (e.g. `requires_prev_non_empty`).
+    ordered_empty_foundations: Vec<u16>,
+    /// True if the game has at least one tableau group.
+    has_tableau: bool,
     /// True if any foundation requires complete same-suit runs (e.g. Spider, Black Widow).
     suit_complete_runs: bool,
     /// Effective heuristic weights (explicit rules override, or derived from game structure).
@@ -480,6 +486,28 @@ impl<'g, 'c> Ctx<'g, 'c> {
             .stock
             .as_ref()
             .and_then(|st| (st.redeals != u32::MAX).then_some(st.redeals));
+        let clear_cell_groups: Vec<u16> = g
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(gi, gr)| {
+                (gr.kind == PileKind::Cell && gr.clear_when_full.is_some()).then_some(gi as u16)
+            })
+            .collect();
+        let ordered_empty_foundations: Vec<u16> = g
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(gi, gr)| {
+                (gr.kind == PileKind::Foundation
+                    && gr
+                        .effects
+                        .contains(crate::game::EffectFlags::BREAKS_GROUP_SYMMETRY)
+                    && gr.can_empty_accept_cond.is_some())
+                .then_some(gi as u16)
+            })
+            .collect();
+        let has_tableau = g.groups.iter().any(|gr| gr.kind == PileKind::Tableau);
         let pile_heur: Vec<PileHeur> = (0..g.num_piles())
             .map(|p| {
                 let gi = g.pile_group[p] as usize;
@@ -509,6 +537,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     check_valid_base: gr.kind == PileKind::Tableau
                         && (gr.require_valid_base || gr.swap_bases.is_some())
                         && !matches!(g.win, crate::game::Win::AllFull(wgi) if wgi as usize == gi),
+                    is_clear_cell: gr.kind == PileKind::Cell && gr.clear_when_full.is_some(),
+                    is_stacking_cell: gr.kind == PileKind::Cell
+                        && pr.max_cards > 1
+                        && gr.clear_when_full.is_none(),
+                    is_empty_gated_reserve: gr.kind == PileKind::Reserve
+                        && g.stock.as_ref().is_some_and(|st| {
+                            st.target as usize == gi && st.can_deal_cond.is_some()
+                        }),
+                    is_free_step_found: gr.kind == PileKind::Foundation
+                        && matches!(
+                            pr.build.dir,
+                            crate::rules::Dir::UpAny | crate::rules::Dir::DownAny
+                        ),
                 }
             })
             .collect();
@@ -534,6 +575,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
             needs_empty_waste,
             stock_finite_redeals,
             ordered_foundations,
+            clear_cell_groups,
+            ordered_empty_foundations,
+            has_tableau,
             suit_complete_runs,
             search,
             fast: false,
@@ -846,6 +890,20 @@ impl<'g, 'c> Ctx<'g, 'c> {
         }
     }
 
+    /// True if filling foundation pile `p` directly advances the win condition.
+    #[inline]
+    fn is_foundation_goal(&self, p: u16) -> bool {
+        let g = self.g;
+        match &g.win {
+            crate::game::Win::AllOnFoundations => true,
+            crate::game::Win::Count(gi, _) | crate::game::Win::CountAndEmpty(gi, _, _) => {
+                g.pile_group[p as usize] == *gi
+            }
+            crate::game::Win::Empty(gs) => !gs.contains(&g.pile_group[p as usize]),
+            _ => false,
+        }
+    }
+
     /// Splitting a movable run onto another non-foundation pile, when the card it uncovers
     /// can't go to a foundation, rarely helps.
     fn pointless_split(&self, s: &State, m: Move) -> bool {
@@ -857,9 +915,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             return false;
         }
         // Pulling a card back off a foundation rarely helps when the goal is to fill foundations.
-        if g.pile_kind(from) == PileKind::Foundation
-            && matches!(g.win, crate::game::Win::AllOnFoundations)
-        {
+        if g.pile_kind(from) == PileKind::Foundation && self.is_foundation_goal(from) {
             return true;
         }
         let gr = g.rule(from);
@@ -1022,15 +1078,56 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         return Some(m);
                     }
                     let tgr = g.group_of(to);
+                    // In the eager fast phase, a push-off move that pushes `to`'s top card onto a
+                    // foundation directly advances the foundation goal.
+                    if self.fast && self.eager_autoplay && count == 1 && !tgr.push_off_to.is_empty()
+                    {
+                        if let Some(&pushed) = s.piles[to as usize].last() {
+                            if tgr.push_off_to.iter().any(|&dgi| {
+                                let dgr = &g.groups[dgi as usize];
+                                dgr.kind == PileKind::Foundation
+                                    && dgr.piles().any(|dp| {
+                                        let dpr = g.rule(dp);
+                                        match s.piles[dp as usize].last() {
+                                            None => g.empty_accepts(dp, pushed, s),
+                                            Some(t) => {
+                                                s.piles[dp as usize].len() < dpr.max_cards as usize
+                                                    && (dpr.fits[t.face() as usize]
+                                                        >> pushed.face())
+                                                        & 1
+                                                        != 0
+                                            }
+                                        }
+                                    })
+                            }) {
+                                return Some(m);
+                            }
+                        }
+                    }
+                    let unique_competing = self.fast
+                        && self.eager_autoplay
+                        && tg.competing_foundation
+                        && g.pile_kind(to) == PileKind::Foundation
+                        && !moves.iter().any(|other| {
+                            matches!(
+                                other.action,
+                                Action::Transfer {
+                                    from: of,
+                                    to: ot,
+                                    count: 1
+                                } if of == from && ot != to && g.pile_kind(ot) == PileKind::Foundation
+                            )
+                        });
                     let fast_found = self.fast
                         && g.pile_kind(to) == PileKind::Foundation
                         && count == 1
                         && g.score.is_none()
                         && (g.redeal.is_none() || tg.build.by == BuildBy::Suit)
                         && !tg.complete_runs
-                        && !tg.competing_foundation
+                        && (!tg.competing_foundation || unique_competing)
                         && (tg.autoplay
                             || tg.build.dir == crate::rules::Dir::Same
+                            || !tgr.rank_sequence.is_empty()
                             || (matches!(
                                 tg.build.by,
                                 BuildBy::Suit | BuildBy::Alternate | BuildBy::Any
@@ -1060,8 +1157,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     }
                     if fast_found
                         && (tg.build.dir == crate::rules::Dir::Same
-                            || (self.eager_autoplay
-                                && matches!(g.win, crate::game::Win::AllOnFoundations)))
+                            || (self.eager_autoplay && self.is_foundation_goal(to)))
                     {
                         return Some(m);
                     }

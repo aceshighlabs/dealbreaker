@@ -16,8 +16,8 @@ Benchmark baseline: `docs/v1.4-baseline.json` (981 non-scored deals: 637 solved 
 | 2C | Migrate 50 presets, tests & JSON schemas | done | `v2` (`ca2dd32`) | All 324 tests pass, 0% solve-rate/state delta vs baseline |
 | 3A | IR-driven `moves/` & `play/` + unit tests | done | `v2` (`19f930a`) | 0 `unwrap`/`expect` in non-test `moves/`/`play/`, 330 tests pass |
 | 3B | Flat internal `Board` + solver migration | done | `v2` (`06a48d6`) | `Board` + `BoardArena`, 0% solve-rate/state delta |
-| 4A | WASM + JS/TS hardening | pending | — | |
-| 4B | C FFI + sanitizers | pending | — | |
-| 4C | Python PyO3 hardening | pending | — | |
+| 4A | WASM + JS/TS hardening | done | `v2` (`0187984`) | Protocol DTOs, `Date.now()` clock hook, `migrateRules`, v2 TS types, 15 JS tests + `tsc` |
+| 4B | C FFI + sanitizers | done | `v2` (`24f4ab4`) | Protocol DTOs, `dealbreaker_migrate_rules`/`format_step`, hardened FFI, ASan/UBSan CI |
+| 4C | Python PyO3 hardening | done | `v2` (`b03335d`) | Protocol DTOs, panic/poison-safe `run_interruptible`, `migrate_rules`, 15 pytest tests |
 | 5A | Docs, migration guide & changelog | pending | — | |
 | 5B | Perf audit, fuzzing & `v2.0.0` cut | pending | — | |

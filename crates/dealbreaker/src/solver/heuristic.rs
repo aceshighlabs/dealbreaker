@@ -14,6 +14,10 @@ pub(super) struct PileHeur {
     pub(super) is_free_cell_tab: bool,
     pub(super) is_supply_tab: bool,
     pub(super) check_valid_base: bool,
+    pub(super) is_clear_cell: bool,
+    pub(super) is_stacking_cell: bool,
+    pub(super) is_empty_gated_reserve: bool,
+    pub(super) is_free_step_found: bool,
 }
 
 /// Derive search weights from the compiled game when the rules leave `search` at its default.
@@ -27,7 +31,16 @@ pub(super) fn effective_search(g: &Game, ordered_foundations: &[u16]) -> crate::
         .stock
         .as_ref()
         .is_some_and(|st| st.target_kind == PileKind::Tableau);
-    if has_complete_runs && deals_to_tableau {
+    let spider_like = deals_to_tableau
+        && (has_complete_runs
+            || matches!(
+                g.win,
+                crate::game::Win::PilesBuilt {
+                    has_build: true,
+                    ..
+                }
+            ));
+    if spider_like {
         // Spider-like games: spend most of the budget in the fast best-first phase. With four
         // suits, disorder and face-down cards matter more; keep stock weight at least equal to
         // disorder weight so dealing a row isn't avoided indefinitely.
@@ -138,6 +151,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 if let crate::game::Win::PackOrder(gi) = g.win {
                     let n = g.nranks as usize;
                     let (suits, ranks) = (&g.rules().pack.suits, &g.rules().pack.ranks);
+                    let use_grid = g.groups[gi as usize].columns.is_some() && n > 0;
                     for (i, p) in g.groups[gi as usize].piles().enumerate() {
                         let ok = matches!(
                             s.piles[p as usize].as_slice(),
@@ -147,6 +161,23 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         );
                         if !ok {
                             h += pw;
+                            if use_grid {
+                                if let [c] = s.piles[p as usize].as_slice() {
+                                    if !c.is_joker() {
+                                        let ri = g.rank_idx[c.rank() as usize] as usize;
+                                        if ri < n && ri != i % n {
+                                            h += 1;
+                                        }
+                                        if let Some(si) =
+                                            suits.iter().position(|&su| su == c.suit())
+                                        {
+                                            if si != i / n {
+                                                h += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -174,6 +205,46 @@ impl<'g, 'c> Ctx<'g, 'c> {
                             });
                             if !ok {
                                 h += wt.disorder_weight;
+                            }
+                        }
+                    }
+                    // For sliding-grid row puzzles, add Manhattan distance to each card's target
+                    // column and its suit's best row so moves across plateaus have a gradient.
+                    if gr.reach_grid {
+                        if let Some(start_rank) = gr.row_start {
+                            let start_ri = g.rank_idx[start_rank as usize] as usize;
+                            let mut suit_row_counts = [[0u16; 8]; 4];
+                            let n_rows = (rows as usize).min(8);
+                            #[allow(clippy::needless_range_loop)]
+                            for row in 0..n_rows {
+                                let base = gr.start as usize + row * cols as usize;
+                                for col in 0..cols as usize {
+                                    let Some(&c) = s.piles[base + col].last() else {
+                                        continue;
+                                    };
+                                    if !c.is_face_up() || c.is_joker() {
+                                        continue;
+                                    }
+                                    let ri = g.rank_idx[c.rank() as usize] as usize;
+                                    if ri >= start_ri && ri - start_ri < len as usize {
+                                        let target_col = ri - start_ri;
+                                        h += col.abs_diff(target_col) as u32;
+                                        suit_row_counts[c.suit() as usize][row] += 1;
+                                    }
+                                }
+                            }
+                            for counts in &suit_row_counts {
+                                let mut best = u32::MAX;
+                                for target_row in 0..n_rows {
+                                    let mut dist = 0u32;
+                                    for (r, &cnt) in counts[..n_rows].iter().enumerate() {
+                                        dist += cnt as u32 * r.abs_diff(target_row) as u32;
+                                    }
+                                    best = best.min(dist);
+                                }
+                                if best != u32::MAX {
+                                    h += best;
+                                }
                             }
                         }
                     }
@@ -281,7 +352,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                                 }
                             }
                         }
-                        h += pw * bad;
+                        let bad_w = if self.stock_deals_to_building {
+                            wt.disorder_weight
+                        } else {
+                            pw
+                        };
+                        h += bad_w * bad;
                     } else if let Some(want) = *length {
                         let want = want as usize;
                         for p in g.groups[*group as usize].piles() {
@@ -335,6 +411,40 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 }
             }
         }
+        for &gi in &self.clear_cell_groups {
+            let gr = &g.groups[gi as usize];
+            if gr.clear_same_rank {
+                let mut by_rank = [0u32; 14];
+                let mut total = 0u32;
+                let mut max_same = 0u32;
+                for p in gr.piles() {
+                    if let Some(&c) = s.piles[p as usize].last() {
+                        total += 1;
+                        if !c.is_joker() {
+                            let r = c.rank() as usize;
+                            by_rank[r] += 1;
+                            max_same = max_same.max(by_rank[r]);
+                        }
+                    }
+                }
+                let off = total.saturating_sub(max_same);
+                h += (pw / 2).max(1) * (gr.count as u32).saturating_sub(max_same)
+                    + wt.cell_weight * off;
+            } else {
+                let empty = gr
+                    .piles()
+                    .filter(|&p| s.piles[p as usize].is_empty())
+                    .count() as u32;
+                h += (pw / 2).max(1) * empty;
+            }
+        }
+        for &gi in &self.ordered_empty_foundations {
+            let empty = g.groups[gi as usize]
+                .piles()
+                .filter(|&p| s.piles[p as usize].is_empty())
+                .count() as u32;
+            h += (pw / 2).max(1) * empty;
+        }
         for (p, pile) in s.piles.iter().enumerate() {
             let ph = self.pile_heur[p];
             if ph.kind == PileKind::Stock {
@@ -346,6 +456,26 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 continue;
             }
             if ph.kind == PileKind::Foundation {
+                if ph.is_free_step_found {
+                    if let Some(&top) = pile.last() {
+                        if !top.is_joker() {
+                            let ri = g.rank_idx[top.rank() as usize] as u32;
+                            let n = g.nranks as u32;
+                            if ri < n {
+                                let skipped = match g.pile_rules[p].build.dir {
+                                    crate::rules::Dir::DownAny => {
+                                        (n - 1 - ri).saturating_sub(pile.len() as u32 - 1)
+                                    }
+                                    crate::rules::Dir::UpAny => {
+                                        ri.saturating_sub(pile.len() as u32 - 1)
+                                    }
+                                    _ => 0,
+                                };
+                                h += (pw / 2).max(1) * skipped;
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             if pile.is_empty() {
@@ -362,13 +492,24 @@ impl<'g, 'c> Ctx<'g, 'c> {
             };
             h += wt.down_weight * down as u32;
             if ph.kind == PileKind::Cell {
+                if ph.is_clear_cell {
+                    continue;
+                }
                 h += wt.cell_weight * pile.len() as u32;
-                continue;
+                if !ph.is_stacking_cell {
+                    continue;
+                }
             }
             if ph.kind == PileKind::Reserve {
                 // Only penalize cards buried in a stacked reserve; single-card reserve slots
-                // (e.g. a bouquet) are exposed and act like free cards.
-                h += wt.down_weight * (pile.len() - 1) as u32;
+                // (e.g. a bouquet) are exposed and act like free cards unless the stock requires
+                // the reserve group to be emptied before dealing again.
+                let buried = if ph.is_empty_gated_reserve {
+                    pile.len()
+                } else {
+                    pile.len() - 1
+                };
+                h += wt.down_weight * buried as u32;
             }
             if ph.kind == PileKind::Waste {
                 if self.needs_empty_waste {
@@ -434,6 +575,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         let n = need[c.face() as usize];
                         if n > soonest {
                             h += wt.blocker_weight;
+                            if self.needs_empty_stock && soonest == 0 {
+                                h += pw;
+                            }
                         } else {
                             soonest = n;
                         }
@@ -444,7 +588,8 @@ impl<'g, 'c> Ctx<'g, 'c> {
         // Penalize consuming finite redeals so best-first doesn't burn passes early.
         if let Some(st) = &g.stock {
             if st.redeals != u32::MAX && s.redeals_used > 0 {
-                h += pw * 3 * s.redeals_used;
+                let mult = if self.has_tableau { 3 } else { 1 };
+                h += pw * mult * s.redeals_used;
             }
         } else if let Some(rd) = &g.redeal {
             if rd.times != u32::MAX && s.redeals_used > 0 {
