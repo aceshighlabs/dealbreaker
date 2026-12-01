@@ -765,3 +765,70 @@ impl Game {
         self.gen_auxiliary_actions(s, None, out);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use crate::game::{Action, Game};
+    use crate::presets;
+
+    #[test]
+    fn active_target_gen_actions_is_subset_of_unpruned() {
+        for rules in [
+            presets::freecell(),
+            presets::klondike1(),
+            presets::spider(4),
+            presets::pyramid(),
+            presets::montana(),
+            presets::yukon(),
+        ] {
+            let g = Game::new(rules).unwrap();
+            for seed in 1..=3u64 {
+                let s = g.deal(seed);
+                let mut pruned = Vec::new();
+                let mut unpruned = Vec::new();
+                g.gen_actions_into(&s, None, &mut pruned);
+                g.gen_actions_unpruned(&s, &mut unpruned);
+
+                let unpruned_set: HashSet<_> = unpruned.iter().copied().collect();
+                for mv in &pruned {
+                    assert!(
+                        unpruned_set.contains(mv),
+                        "game={} seed={seed}: pruned move {mv:?} missing from unpruned",
+                        g.name()
+                    );
+                }
+                // Every non-transfer action in unpruned must also appear in pruned.
+                let pruned_set: HashSet<_> = pruned.iter().copied().collect();
+                for mv in &unpruned {
+                    if !matches!(mv.action, Action::Transfer { .. }) {
+                        assert!(
+                            pruned_set.contains(mv),
+                            "game={} seed={seed}: non-transfer {mv:?} missing from pruned",
+                            g.name()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gen_actions_only_restricts_transfer_source() {
+        let g = Game::new(presets::freecell()).unwrap();
+        let s = g.deal(42);
+        let tab0 = g.pile_index("tableau", 0).unwrap();
+        let mut out = Vec::new();
+        g.gen_actions_into(&s, Some(tab0), &mut out);
+        assert!(!out.is_empty());
+        for mv in &out {
+            match mv.action {
+                Action::Transfer { from, .. }
+                | Action::Pick { from, .. }
+                | Action::Extract { from, .. } => assert_eq!(from, tab0),
+                _ => {}
+            }
+        }
+    }
+}

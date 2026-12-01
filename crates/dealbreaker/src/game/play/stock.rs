@@ -2137,3 +2137,105 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::game::{Action, Game, Move};
+    use crate::presets;
+
+    fn sorted_faces(s: &crate::game::State) -> Vec<u8> {
+        let mut v: Vec<u8> = s.piles.iter().flatten().map(|c| c.face()).collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn klondike_draw1_and_vegas_redeal_limits_and_undo() {
+        // Draw-1 unlimited redeals: cycling through stock + redealing restores stock.
+        let g = Game::new(presets::klondike1()).unwrap();
+        let mut s = g.deal(3);
+        let before = s.clone();
+        let sp = g.pile_index("stock", 0).unwrap() as usize;
+        let wp = g.pile_index("waste", 0).unwrap() as usize;
+        let init_stock = s.piles[sp].len();
+
+        let mut j = Vec::new();
+        for _ in 0..init_stock {
+            assert!(g.can_deal(&s));
+            g.apply(&mut s, Move::new(Action::Deal), &mut j);
+        }
+        assert!(s.piles[sp].is_empty());
+        assert_eq!(s.piles[wp].len(), init_stock);
+        assert!(g.can_deal(&s));
+        g.apply(&mut s, Move::new(Action::Deal), &mut j);
+        assert_eq!(s.piles[sp].len(), init_stock);
+        assert!(s.piles[wp].is_empty());
+        g.undo_to(&mut s, &mut j, 0);
+        assert_eq!(s, before);
+
+        // Klondike Vegas (finite redeals): exhausting all passes disables can_deal.
+        let gv = Game::new(presets::preset("klondike-vegas").unwrap()).unwrap();
+        let mut sv = gv.deal(3);
+        let mut jv = Vec::new();
+        let mut deals = 0usize;
+        while gv.can_deal(&sv) {
+            gv.apply(&mut sv, Move::new(Action::Deal), &mut jv);
+            deals += 1;
+            assert!(deals < 200, "finite-redeal stock should eventually exhaust");
+        }
+        assert!(deals > 0);
+        assert!(!gv.can_deal(&sv));
+    }
+
+    #[test]
+    fn spider_stock_blocks_on_empty_column_and_undoes() {
+        let g = Game::new(presets::spider(4)).unwrap();
+        let mut s = g.deal(2);
+        let tab0 = g.pile_index("tableau", 0).unwrap() as usize;
+        let sp = g.pile_index("stock", 0).unwrap() as usize;
+        let before = s.clone();
+
+        // With all 10 columns non-empty, dealing moves 10 cards from stock to tableau.
+        assert!(g.can_deal(&s));
+        let mut j = Vec::new();
+        g.apply(&mut s, Move::new(Action::Deal), &mut j);
+        assert_eq!(s.piles[sp].len(), before.piles[sp].len() - 10);
+        assert_eq!(s.piles[tab0].len(), before.piles[tab0].len() + 1);
+        g.undo_to(&mut s, &mut j, 0);
+        assert_eq!(s, before);
+
+        // Emptying a column blocks dealing while >=10 tableau cards exist.
+        s.piles[tab0].clear();
+        assert!(!g.can_deal(&s));
+    }
+
+    #[test]
+    fn tableau_redeals_preserve_multiset_and_undo() {
+        for rules in [
+            presets::cruel(),
+            presets::la_belle_lucie(),
+            presets::montana(),
+        ] {
+            let g = Game::new(rules).unwrap();
+            let mut s = g.deal(4);
+            // Force a card off if needed, or deal directly when legal.
+            if !g.can_deal(&s) {
+                continue;
+            }
+            let before = s.clone();
+            let before_faces = sorted_faces(&s);
+            let mut j = Vec::new();
+            g.apply(&mut s, Move::new(Action::Deal), &mut j);
+            assert_eq!(sorted_faces(&s), before_faces, "game={}", g.name());
+            // Unlimited redeals (Cruel) omit redeals_used; finite redeals increment it.
+            let expected_redeals = if g.redeal.as_ref().is_some_and(|r| r.times == u32::MAX) {
+                before.redeals_used
+            } else {
+                before.redeals_used + 1
+            };
+            assert_eq!(s.redeals_used, expected_redeals, "game={}", g.name());
+            g.undo_to(&mut s, &mut j, 0);
+            assert_eq!(s, before, "undo game={}", g.name());
+        }
+    }
+}

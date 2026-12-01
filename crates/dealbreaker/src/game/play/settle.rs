@@ -831,3 +831,94 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::card::Card;
+    use crate::game::{Action, Game, Move};
+    use crate::presets;
+
+    #[test]
+    fn auto_flip_turns_exposed_card_and_undoes() {
+        let g = Game::new(presets::klondike1()).unwrap();
+        let mut s = g.deal(1);
+        let tab1 = g.pile_index("tableau", 1).unwrap();
+        let found0 = g.pile_index("foundation", 0).unwrap();
+
+        // Put a face-down card under an Ace of Spades on tab1.
+        s.piles[tab1 as usize] = vec![
+            "7H".parse::<Card>().unwrap().down(),
+            "AS".parse::<Card>().unwrap(),
+        ];
+        s.piles[found0 as usize].clear();
+        let before = s.clone();
+
+        let mut j = Vec::new();
+        g.apply(
+            &mut s,
+            Move::new(Action::Transfer {
+                from: tab1,
+                to: found0,
+                count: 1,
+            }),
+            &mut j,
+        );
+        assert_eq!(s.piles[tab1 as usize].len(), 1);
+        assert!(s.piles[tab1 as usize][0].is_face_up());
+
+        g.undo_to(&mut s, &mut j, 0);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn canfield_reserve_auto_refills_empty_tableau_and_undoes() {
+        let g = Game::new(presets::canfield()).unwrap();
+        let mut s = g.deal(5);
+        let res = g.pile_index("reserve", 0).unwrap();
+        let tab0 = g.pile_index("tableau", 0).unwrap();
+        let tab1 = g.pile_index("tableau", 1).unwrap();
+
+        // Set up a legal 1-card move from tab0 -> tab1 so tab0 empties and refills from reserve.
+        let top_res = *s.piles[res as usize].last().unwrap();
+        let res_len = s.piles[res as usize].len();
+        s.piles[tab0 as usize] = vec!["5S".parse().unwrap()];
+        s.piles[tab1 as usize] = vec!["6H".parse().unwrap()];
+        let before = s.clone();
+
+        let mut j = Vec::new();
+        g.apply(
+            &mut s,
+            Move::new(Action::Transfer {
+                from: tab0,
+                to: tab1,
+                count: 1,
+            }),
+            &mut j,
+        );
+        assert_eq!(s.piles[tab0 as usize], vec![top_res]);
+        assert_eq!(s.piles[res as usize].len(), res_len - 1);
+
+        g.undo_to(&mut s, &mut j, 0);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn monte_carlo_compact_deal_shifts_cards_and_undoes() {
+        let g = Game::new(presets::monte_carlo()).unwrap();
+        let mut s = g.deal(1);
+        let grid0 = g.pile_index("tableau", 0).unwrap() as usize;
+        let grid1 = grid0 + 1;
+        // Clear the first slot so Monte Carlo's compact redeal pulls grid1 into grid0.
+        s.piles[grid0].clear();
+        let card1 = s.piles[grid1][0];
+        let before = s.clone();
+
+        let mut j = Vec::new();
+        assert!(g.can_deal(&s));
+        g.apply(&mut s, Move::new(Action::Deal), &mut j);
+        assert_eq!(s.piles[grid0].first().copied(), Some(card1));
+
+        g.undo_to(&mut s, &mut j, 0);
+        assert_eq!(s, before);
+    }
+}

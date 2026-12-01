@@ -1456,3 +1456,94 @@ impl Game {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::card::{Card, JOKER};
+    use crate::game::Game;
+    use crate::presets;
+
+    #[test]
+    fn empty_set_matches_empty_accepts_across_presets() {
+        for rules in [
+            presets::freecell(),
+            presets::klondike1(),
+            presets::spider(4),
+            presets::canfield(),
+            presets::montana(),
+            presets::bisley(),
+            presets::la_belle_lucie(),
+        ] {
+            let g = Game::new(rules).unwrap();
+            let mut s = g.deal(7);
+            // Force at least one pile per group empty to exercise empty_set / empty_accepts.
+            for gr in &g.groups {
+                let p = gr.start;
+                s.piles[p as usize].clear();
+                let mask = g.empty_set(p, &s);
+                for f in 0..JOKER {
+                    let c = Card::from_face(f);
+                    let bit = (mask >> f) & 1 != 0;
+                    assert_eq!(
+                        bit,
+                        g.empty_accepts(p, c, &s),
+                        "game={} group={} face={f}",
+                        g.name(),
+                        gr.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn supermove_limit_scales_with_empty_cells_and_tableaus() {
+        let g = Game::new(presets::freecell()).unwrap();
+        let mut s = g.deal(1);
+        let cell0 = g.pile_index("cell", 0).unwrap();
+        let tab0 = g.pile_index("tableau", 0).unwrap();
+        let tab1 = g.pile_index("tableau", 1).unwrap();
+        let tab2 = g.pile_index("tableau", 2).unwrap();
+
+        // 4 empty cells, 0 empty tableaus -> (4 + 1) << 0 = 5 to non-empty tableau, 4 to empty cell.
+        assert_eq!(g.supermove_limit(&s, tab0, tab1), 5);
+        assert_eq!(g.supermove_limit(&s, tab0, cell0), 4);
+
+        // Empty tab2: 4 empty cells, 1 empty tableau -> 10 to non-empty tab1, 5 into empty tab2.
+        s.piles[tab2 as usize].clear();
+        assert_eq!(g.supermove_limit(&s, tab0, tab1), 10);
+        assert_eq!(g.supermove_limit(&s, tab0, tab2), 5);
+
+        // Occupy 2 cells: 2 empty cells, 1 empty tableau -> (2 + 1) << 1 = 6 to non-empty tab1.
+        let c0 = s.piles[tab0 as usize].pop().unwrap();
+        let c1 = s.piles[tab1 as usize].pop().unwrap();
+        s.piles[cell0 as usize].push(c0);
+        s.piles[(cell0 + 1) as usize].push(c1);
+        assert_eq!(g.supermove_limit(&s, tab0, tab1), 6);
+    }
+
+    #[test]
+    fn can_place_enforces_capacity_and_foundation_build() {
+        let g = Game::new(presets::freecell()).unwrap();
+        let mut s = g.deal(1);
+        let cell0 = g.pile_index("cell", 0).unwrap();
+        let found0 = g.pile_index("foundation", 0).unwrap();
+        let tab0 = g.pile_index("tableau", 0).unwrap();
+
+        s.piles[tab0 as usize].clear();
+        s.piles[tab0 as usize].push("AS".parse().unwrap());
+        assert!(g.can_place(&s, tab0, found0, 1));
+        assert!(g.can_place(&s, tab0, cell0, 1));
+
+        // Occupied cell refuses a second card.
+        s.piles[cell0 as usize].push("KH".parse().unwrap());
+        assert!(!g.can_place(&s, tab0, cell0, 1));
+
+        // Non-Ace cannot start an empty foundation.
+        s.piles[tab0 as usize].push("2S".parse().unwrap());
+        assert!(!g.can_place(&s, tab0, found0, 1));
+        // Face-down card is not movable.
+        s.piles[tab0 as usize].push("AS".parse::<Card>().unwrap().down());
+        assert_eq!(g.movable(&s, tab0), 0);
+    }
+}
