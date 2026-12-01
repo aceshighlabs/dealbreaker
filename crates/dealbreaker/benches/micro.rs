@@ -2,8 +2,8 @@
 //!
 //! Run with:
 //! ```sh
-//! cargo bench -p dealbreaker --bench micro
-//! cargo bench -p dealbreaker --bench micro -- --iters 200000 --filter hash
+//! cargo bench -p dealbreaker --bench micro --features internal-bench
+//! cargo bench -p dealbreaker --bench micro --features internal-bench -- --iters 200000 --samples 11 --filter hash --json
 //! ```
 
 use std::hint::black_box;
@@ -12,16 +12,33 @@ use std::time::Instant;
 use dealbreaker::game::{CompiledCond, UndoJournal};
 use dealbreaker::solver::{BenchHasher, BoardArena};
 use dealbreaker::{presets, Cmp, Cond, Game, Move, Rules, State, Target};
+use serde::Serialize;
 
 struct Config {
     iters: usize,
+    samples: usize,
     filter: Option<String>,
+    json: bool,
+}
+
+#[derive(Serialize)]
+struct BenchRecord {
+    name: String,
+    iters: usize,
+    samples: usize,
+    median_ns: f64,
+    mad_ns: f64,
+    min_ns: f64,
+    max_ns: f64,
+    mops_per_sec: f64,
 }
 
 fn parse_args() -> Config {
     let mut cfg = Config {
         iters: 200_000,
+        samples: 11,
         filter: None,
+        json: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -34,11 +51,22 @@ fn parse_args() -> Config {
                     .parse()
                     .expect("invalid --iters");
             }
+            "--samples" => {
+                cfg.samples = args
+                    .next()
+                    .expect("--samples requires a value")
+                    .parse::<usize>()
+                    .expect("invalid --samples")
+                    .max(1);
+            }
             "--filter" => {
                 cfg.filter = Some(args.next().expect("--filter requires a value"));
             }
+            "--json" => {
+                cfg.json = true;
+            }
             "--help" | "-h" => {
-                eprintln!("Usage: micro [--iters N] [--filter SUBSTR]");
+                eprintln!("Usage: micro [--iters N] [--samples K] [--filter SUBSTR] [--json]");
                 std::process::exit(0);
             }
             other => {
@@ -50,7 +78,22 @@ fn parse_args() -> Config {
     cfg
 }
 
-fn run_bench<F: FnMut() -> u64>(cfg: &Config, name: &str, iters: usize, mut f: F) {
+fn median_sorted(sorted: &[f64]) -> f64 {
+    let n = sorted.len();
+    if n % 2 == 1 {
+        sorted[n / 2]
+    } else {
+        0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
+    }
+}
+
+fn run_bench<F: FnMut() -> u64>(
+    cfg: &Config,
+    records: &mut Vec<BenchRecord>,
+    name: &str,
+    iters: usize,
+    mut f: F,
+) {
     if let Some(ref flt) = cfg.filter {
         if !name.to_lowercase().contains(&flt.to_lowercase()) {
             return;
@@ -64,24 +107,47 @@ fn run_bench<F: FnMut() -> u64>(cfg: &Config, name: &str, iters: usize, mut f: F
     }
     black_box(sink);
 
-    let t0 = Instant::now();
-    let mut acc = 0u64;
-    for _ in 0..iters {
-        acc = acc.wrapping_add(f());
+    let per_sample = (iters / cfg.samples).max(1);
+    let mut sample_ns = Vec::with_capacity(cfg.samples);
+    for _ in 0..cfg.samples {
+        let t0 = Instant::now();
+        let mut acc = 0u64;
+        for _ in 0..per_sample {
+            acc = acc.wrapping_add(f());
+        }
+        let elapsed = t0.elapsed();
+        black_box(acc);
+        sample_ns.push(elapsed.as_secs_f64() * 1e9 / per_sample as f64);
     }
-    let elapsed = t0.elapsed();
-    black_box(acc);
+    sample_ns.sort_by(f64::total_cmp);
+    let median_ns = median_sorted(&sample_ns);
+    let mut abs_devs: Vec<f64> = sample_ns.iter().map(|&x| (x - median_ns).abs()).collect();
+    abs_devs.sort_by(f64::total_cmp);
+    let mad_ns = median_sorted(&abs_devs);
+    let min_ns = sample_ns[0];
+    let max_ns = *sample_ns.last().unwrap();
+    let mops_per_sec = if median_ns > 0.0 {
+        1e3 / median_ns
+    } else {
+        0.0
+    };
 
-    let ns_total = elapsed.as_secs_f64() * 1e9;
-    let ns_per_op = ns_total / iters as f64;
-    let ops_per_sec = iters as f64 / elapsed.as_secs_f64();
-    println!(
-        "{:<44} {:>8} iters | {:>8.2} ns/op | {:>8.2} M ops/s",
-        name,
-        iters,
-        ns_per_op,
-        ops_per_sec / 1e6,
-    );
+    if !cfg.json {
+        println!(
+            "{:<44} {:>8.2} ± {:>6.2} ns/op (min {:>7.2}) | {:>7.2} M ops/s",
+            name, median_ns, mad_ns, min_ns, mops_per_sec,
+        );
+    }
+    records.push(BenchRecord {
+        name: name.to_string(),
+        iters: per_sample * cfg.samples,
+        samples: cfg.samples,
+        median_ns,
+        mad_ns,
+        min_ns,
+        max_ns,
+        mops_per_sec,
+    });
 }
 
 fn sample_states(game: &Game, count: usize) -> Vec<State> {
@@ -140,7 +206,7 @@ fn sample_move_pairs(game: &Game, count: usize) -> Vec<(State, Move)> {
     out
 }
 
-fn bench_gen_actions(cfg: &Config) {
+fn bench_gen_actions(cfg: &Config, records: &mut Vec<BenchRecord>) {
     let suite: [(&str, Rules); 4] = [
         ("klondike", presets::klondike1()),
         ("freecell", presets::freecell()),
@@ -152,17 +218,23 @@ fn bench_gen_actions(cfg: &Config) {
         let states = sample_states(&game, 16);
         let mut buf = Vec::with_capacity(64);
         let mut idx = 0usize;
-        run_bench(cfg, &format!("gen_actions/{label}"), cfg.iters, || {
-            let s = &states[idx & 15];
-            idx = idx.wrapping_add(1);
-            buf.clear();
-            game.gen_actions_into(black_box(s), None, &mut buf);
-            black_box(buf.len() as u64)
-        });
+        run_bench(
+            cfg,
+            records,
+            &format!("gen_actions/{label}"),
+            cfg.iters,
+            || {
+                let s = &states[idx & 15];
+                idx = idx.wrapping_add(1);
+                buf.clear();
+                game.gen_actions_into(black_box(s), None, &mut buf);
+                black_box(buf.len() as u64)
+            },
+        );
     }
 }
 
-fn bench_play_undo(cfg: &Config) {
+fn bench_play_undo(cfg: &Config, records: &mut Vec<BenchRecord>) {
     let suite: [(&str, Rules); 4] = [
         ("klondike", presets::klondike1()),
         ("freecell", presets::freecell()),
@@ -184,26 +256,38 @@ fn bench_play_undo(cfg: &Config) {
 
         let n = pairs.len();
         let mut idx = 0usize;
-        run_bench(cfg, &format!("apply_undo/{label}"), cfg.iters, || {
-            let (s, mv) = &mut pairs[idx % n];
-            idx = idx.wrapping_add(1);
-            let mark = game.apply_recorded(s, *mv, &mut journal);
-            game.undo_recorded(s, &mut journal, mark);
-            black_box(s.piles[0].len() as u64)
-        });
+        run_bench(
+            cfg,
+            records,
+            &format!("apply_undo/{label}"),
+            cfg.iters,
+            || {
+                let (s, mv) = &mut pairs[idx % n];
+                idx = idx.wrapping_add(1);
+                let mark = game.apply_recorded(s, *mv, &mut journal);
+                game.undo_recorded(s, &mut journal, mark);
+                black_box(s.piles[0].len() as u64)
+            },
+        );
 
         let mut idx2 = 0usize;
-        run_bench(cfg, &format!("play_undo/{label}"), cfg.iters, || {
-            let (s, mv) = &mut pairs[idx2 % n];
-            idx2 = idx2.wrapping_add(1);
-            let mark = game.play_recorded(s, *mv, &mut journal).unwrap();
-            game.undo_recorded(s, &mut journal, mark);
-            black_box(s.piles[0].len() as u64)
-        });
+        run_bench(
+            cfg,
+            records,
+            &format!("play_undo/{label}"),
+            cfg.iters,
+            || {
+                let (s, mv) = &mut pairs[idx2 % n];
+                idx2 = idx2.wrapping_add(1);
+                let mark = game.play_recorded(s, *mv, &mut journal).unwrap();
+                game.undo_recorded(s, &mut journal, mark);
+                black_box(s.piles[0].len() as u64)
+            },
+        );
     }
 }
 
-fn bench_board_and_hash(cfg: &Config) {
+fn bench_board_and_hash(cfg: &Config, records: &mut Vec<BenchRecord>) {
     let suite: [(&str, Rules); 4] = [
         ("klondike", presets::klondike1()),
         ("freecell", presets::freecell()),
@@ -219,6 +303,7 @@ fn bench_board_and_hash(cfg: &Config) {
         let mut idx = 0usize;
         run_bench(
             cfg,
+            records,
             &format!("board_arena_push_restore/{label}"),
             cfg.iters,
             || {
@@ -233,17 +318,23 @@ fn bench_board_and_hash(cfg: &Config) {
 
         let mut hasher_s = BenchHasher::new(&game);
         let mut idx3 = 0usize;
-        run_bench(cfg, &format!("hash_state/{label}"), cfg.iters, || {
-            let s = &states[idx3 & 15];
-            idx3 = idx3.wrapping_add(1);
-            hasher_s.forget_all();
-            let h = hasher_s.hash_state(black_box(s));
-            black_box(h as u64)
-        });
+        run_bench(
+            cfg,
+            records,
+            &format!("hash_state/{label}"),
+            cfg.iters,
+            || {
+                let s = &states[idx3 & 15];
+                idx3 = idx3.wrapping_add(1);
+                hasher_s.forget_all();
+                let h = hasher_s.hash_state(black_box(s));
+                black_box(h as u64)
+            },
+        );
     }
 }
 
-fn bench_compiled_cond(cfg: &Config) {
+fn bench_compiled_cond(cfg: &Config, records: &mut Vec<BenchRecord>) {
     let game = Game::new(presets::klondike1()).unwrap();
     let states = sample_states(&game, 16);
     let tab_gi = game
@@ -280,16 +371,23 @@ fn bench_compiled_cond(cfg: &Config) {
     .unwrap();
 
     let mut idx = 0usize;
-    run_bench(cfg, "compiled_cond/leaf_empty_stock", cfg.iters * 4, || {
-        let s = &states[idx & 15];
-        let p = tab_start + (idx % 7) as u16;
-        idx = idx.wrapping_add(1);
-        u64::from(leaf.eval(&game, black_box(s), p, None))
-    });
+    run_bench(
+        cfg,
+        records,
+        "compiled_cond/leaf_empty_stock",
+        cfg.iters * 4,
+        || {
+            let s = &states[idx & 15];
+            let p = tab_start + (idx % 7) as u16;
+            idx = idx.wrapping_add(1);
+            u64::from(leaf.eval(&game, black_box(s), p, None))
+        },
+    );
 
     let mut idx2 = 0usize;
     run_bench(
         cfg,
+        records,
         "compiled_cond/quantified_all_in",
         cfg.iters * 4,
         || {
@@ -301,25 +399,47 @@ fn bench_compiled_cond(cfg: &Config) {
     );
 
     let mut idx3 = 0usize;
-    run_bench(cfg, "compiled_cond/compound_tree", cfg.iters * 4, || {
-        let s = &states[idx3 & 15];
-        let p = tab_start + (idx3 % 7) as u16;
-        let from = tab_start + ((idx3 + 1) % 7) as u16;
-        idx3 = idx3.wrapping_add(1);
-        u64::from(compound.eval(&game, black_box(s), p, Some(from)))
-    });
+    run_bench(
+        cfg,
+        records,
+        "compiled_cond/compound_tree",
+        cfg.iters * 4,
+        || {
+            let s = &states[idx3 & 15];
+            let p = tab_start + (idx3 % 7) as u16;
+            let from = tab_start + ((idx3 + 1) % 7) as u16;
+            idx3 = idx3.wrapping_add(1);
+            u64::from(compound.eval(&game, black_box(s), p, Some(from)))
+        },
+    );
 }
 
 fn main() {
     let cfg = parse_args();
-    println!("Dealbreaker micro-benchmarks (iters={})", cfg.iters);
-    println!("{}", "-".repeat(86));
-    bench_gen_actions(&cfg);
-    println!("{}", "-".repeat(86));
-    bench_play_undo(&cfg);
-    println!("{}", "-".repeat(86));
-    bench_board_and_hash(&cfg);
-    println!("{}", "-".repeat(86));
-    bench_compiled_cond(&cfg);
-    println!("{}", "-".repeat(86));
+    let mut records = Vec::new();
+    if !cfg.json {
+        println!(
+            "Dealbreaker micro-benchmarks (iters={}, samples={})",
+            cfg.iters, cfg.samples
+        );
+        println!("{}", "-".repeat(98));
+    }
+    bench_gen_actions(&cfg, &mut records);
+    if !cfg.json {
+        println!("{}", "-".repeat(98));
+    }
+    bench_play_undo(&cfg, &mut records);
+    if !cfg.json {
+        println!("{}", "-".repeat(98));
+    }
+    bench_board_and_hash(&cfg, &mut records);
+    if !cfg.json {
+        println!("{}", "-".repeat(98));
+    }
+    bench_compiled_cond(&cfg, &mut records);
+    if cfg.json {
+        println!("{}", serde_json::to_string_pretty(&records).unwrap());
+    } else {
+        println!("{}", "-".repeat(98));
+    }
 }
