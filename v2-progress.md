@@ -14,8 +14,8 @@ Benchmark baseline: `docs/v1.4-baseline.json` (981 non-scored deals: 637 solved 
 | 2A | `Cond` DSL, `Rules` v2 & `migrate-rules` | done | `v2-schema-ir` (`b3f1b7f`) | `Cond`/`Target`/`Cmp`, split `rules/*`, `migrate_v1_json`, `migrate-rules` |
 | 2B | Compiled IR & `EffectFlags` | done | `v2-schema-ir` (`f619f9d`) | `game/ir.rs`, `EffectFlags`, `CompiledCond` lowering |
 | 2C | Migrate 50 presets, tests & JSON schemas | done | `v2` (`ca2dd32`) | All 324 tests pass, 0% solve-rate/state delta vs baseline |
-| 3A | IR-driven `moves/` & `play/` + unit tests | pending | — | |
-| 3B | Flat internal `Board` + solver migration | pending | — | |
+| 3A | IR-driven `moves/` & `play/` + unit tests | done | `v2` (`19f930a`) | 0 `unwrap`/`expect` in non-test `moves/`/`play/`, 330 tests pass |
+| 3B | Flat internal `Board` + solver migration | done | `v2` (`06a48d6`) | `Board` + `BoardArena`, 0% solve-rate/state delta |
 | 4A | WASM + JS/TS hardening | pending | — | |
 | 4B | C FFI + sanitizers | pending | — | |
 | 4C | Python PyO3 hardening | pending | — | |
