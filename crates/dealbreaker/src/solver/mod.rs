@@ -948,7 +948,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
         }
         let exposed = pile[pile.len() - n - 1];
         let bottom = pile[pile.len() - n];
-        let suit_runs = gr.moves == crate::rules::MoveUnit::SuitRun || self.suit_complete_runs;
+        let suit_runs = matches!(
+            gr.moves,
+            crate::rules::MoveUnit::SuitRun | crate::rules::MoveUnit::SuitRunOrSameRank
+        ) || self.suit_complete_runs;
         let built = exposed.is_face_up()
             && (g.group_of(from).move_fits.is_empty() || g.movable(s, from) > n)
             && gr.fits[exposed.face() as usize] >> bottom.face() & 1 != 0

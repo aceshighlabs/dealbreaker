@@ -375,29 +375,43 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     } else if *has_build {
                         let fits = g.row_win_fits.as_ref().unwrap();
                         let mut bad = 0u32;
+                        let mut complete_cards = 0usize;
+                        let mut open_piles = 0u32;
                         for p in g.groups[*group as usize].piles() {
                             let cards = &s.piles[p as usize];
                             if cards.is_empty() {
                                 continue;
                             }
+                            let mut pile_bad = 0u32;
                             if !cards[0].is_face_up() || !g.empty_accepts(p, cards[0], s) {
-                                bad += 1;
+                                pile_bad += 1;
                             }
                             for w in cards.windows(2) {
                                 if !(w[0].is_face_up()
                                     && w[1].is_face_up()
                                     && fits[w[0].face() as usize] >> w[1].face() & 1 != 0)
                                 {
-                                    bad += 1;
+                                    pile_bad += 1;
                                 }
                             }
+                            if length.is_some_and(|want| cards.len() == want as usize)
+                                && pile_bad == 0
+                            {
+                                complete_cards += cards.len();
+                            } else {
+                                bad += pile_bad;
+                                open_piles += 1;
+                            }
+                        }
+                        if length.is_some() {
+                            h += pw * g.total_cards.saturating_sub(complete_cards as u16) as u32;
                         }
                         let bad_w = if self.stock_deals_to_building {
                             wt.disorder_weight
                         } else {
                             pw
                         };
-                        h += bad_w * bad;
+                        h += bad_w * (bad + open_piles);
                     } else if let Some(want) = *length {
                         let want = want as usize;
                         for p in g.groups[*group as usize].piles() {
