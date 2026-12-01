@@ -11,9 +11,9 @@ Benchmark baseline: `docs/v1.4-baseline.json` (981 non-scored deals: 637 solved 
 | 1A | Split `solver.rs` -> `solver/*` + clock hook | done | `v2` (`0138297`) | 0% solve-rate/state delta vs `v1.4-baseline.json` |
 | 1B | Split `dealbreaker-cli` + `protocol.rs` | done | `v2` (`8b5851f`) | All CLI & lib tests pass |
 | 1C | Structured `RulesError` with JSON Pointer paths | done | `v2` (`53c0b57`) | `RulesError { path, kind, message }` + `RulesErrorKind` |
-| 2A | `Cond` DSL, `Rules` v2 & `migrate-rules` | pending | — | |
-| 2B | Compiled IR & `EffectFlags` | pending | — | |
-| 2C | Migrate 50 presets, tests & JSON schemas | pending | — | |
+| 2A | `Cond` DSL, `Rules` v2 & `migrate-rules` | done | `v2-schema-ir` (`b3f1b7f`) | `Cond`/`Target`/`Cmp`, split `rules/*`, `migrate_v1_json`, `migrate-rules` |
+| 2B | Compiled IR & `EffectFlags` | done | `v2-schema-ir` (`f619f9d`) | `game/ir.rs`, `EffectFlags`, `CompiledCond` lowering |
+| 2C | Migrate 50 presets, tests & JSON schemas | done | `v2` (`ca2dd32`) | All 324 tests pass, 0% solve-rate/state delta vs baseline |
 | 3A | IR-driven `moves/` & `play/` + unit tests | pending | — | |
 | 3B | Flat internal `Board` + solver migration | pending | — | |
 | 4A | WASM + JS/TS hardening | pending | — | |
