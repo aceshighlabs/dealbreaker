@@ -8,9 +8,9 @@ Benchmark baseline: `docs/v1.4-baseline.json` (981 non-scored deals: 637 solved 
 | Phase | Workstream | Status | Branch / Commit | Notes |
 | --- | --- | --- | --- | --- |
 | 0 | Baseline, branch & `2.0.0-alpha.1` bump | done | `v2` | Captured `docs/v1.4-baseline.json`, bumped manifests to `2.0.0-alpha.1`, offline CI green |
-| 1A | Split `solver.rs` -> `solver/*` + clock hook | pending | — | |
-| 1B | Split `dealbreaker-cli` + `protocol.rs` | pending | — | |
-| 1C | Structured `RulesError` with JSON Pointer paths | pending | — | |
+| 1A | Split `solver.rs` -> `solver/*` + clock hook | done | `v2` (`0138297`) | 0% solve-rate/state delta vs `v1.4-baseline.json` |
+| 1B | Split `dealbreaker-cli` + `protocol.rs` | done | `v2` (`8b5851f`) | All CLI & lib tests pass |
+| 1C | Structured `RulesError` with JSON Pointer paths | done | `v2` (`53c0b57`) | `RulesError { path, kind, message }` + `RulesErrorKind` |
 | 2A | `Cond` DSL, `Rules` v2 & `migrate-rules` | pending | — | |
 | 2B | Compiled IR & `EffectFlags` | pending | — | |
 | 2C | Migrate 50 presets, tests & JSON schemas | pending | — | |

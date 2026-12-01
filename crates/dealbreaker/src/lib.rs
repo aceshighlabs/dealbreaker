@@ -50,8 +50,8 @@ pub mod solver;
 
 pub use card::{Card, Color, Suit};
 pub use game::{
-    Action, FlippedCard, Game, IllegalMove, IllegalStep, Move, PileRef, RulesError, State, Step,
-    StepDetails,
+    Action, FlippedCard, Game, IllegalMove, IllegalStep, Move, PileRef, RulesError, RulesErrorKind,
+    State, Step, StepDetails,
 };
 pub use grade::{
     finalize_batch, find_deal, find_deal_with_cancel, grade, grade_batch, grade_batch_with_cancel,
