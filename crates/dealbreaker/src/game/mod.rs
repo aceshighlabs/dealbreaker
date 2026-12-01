@@ -14,7 +14,8 @@ use std::fmt;
 use crate::card::{Card, FACES};
 use crate::rules::*;
 
-pub(crate) use board::Board;
+#[doc(hidden)]
+pub use board::Board;
 pub(crate) use error::err_at;
 pub use error::{RulesError, RulesErrorKind};
 pub(crate) use ir::EffectFlags;
@@ -1278,6 +1279,110 @@ impl Game {
             out.push_str(&format!("{:>14}: {}\n", "redeals used", s.redeals_used));
         }
         out
+    }
+
+    /// Generate solver actions into `out` without allocating a fresh vector per call.
+    #[doc(hidden)]
+    #[inline]
+    pub fn gen_actions_into(&self, s: &State, only: Option<u16>, out: &mut Vec<Move>) {
+        self.gen_actions(s, only, out);
+    }
+
+    /// Apply a legal move, appending undo operations into `j` and returning the undo mark.
+    #[doc(hidden)]
+    #[inline]
+    pub fn apply_recorded(&self, s: &mut State, mv: Move, j: &mut UndoJournal) -> usize {
+        let mark = j.0.len();
+        self.apply(s, mv, &mut j.0);
+        mark
+    }
+
+    /// Check legality and play a move, appending undo operations into `j` and returning the mark.
+    #[doc(hidden)]
+    #[inline]
+    pub fn play_recorded(
+        &self,
+        s: &mut State,
+        mv: Move,
+        j: &mut UndoJournal,
+    ) -> Result<usize, IllegalMove> {
+        let mark = j.0.len();
+        self.play_with_journal(s, mv, &mut j.0)?;
+        Ok(mark)
+    }
+
+    /// Undo operations recorded in `j` back to `mark`.
+    #[doc(hidden)]
+    #[inline]
+    pub fn undo_recorded(&self, s: &mut State, j: &mut UndoJournal, mark: usize) {
+        self.undo_to(s, &mut j.0, mark);
+    }
+}
+
+/// Opaque compiled condition wrapper for internal benchmarks and tests.
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct CompiledCond(ir::CompiledCond);
+
+impl CompiledCond {
+    /// Compile `cond` in the context of group `group_idx` of `game`.
+    pub fn compile(game: &Game, group_idx: usize, cond: &Cond) -> Result<Self, RulesError> {
+        let gi = u16::try_from(group_idx)
+            .ok()
+            .filter(|&i| (i as usize) < game.groups.len());
+        let Some(gi) = gi else {
+            return err_at(
+                format!("/groups/{group_idx}"),
+                RulesErrorKind::InvalidValue,
+                format!(
+                    "group index {group_idx} out of range (len={})",
+                    game.groups.len()
+                ),
+            );
+        };
+        ir::compile_cond(
+            cond,
+            &game.rules,
+            &game.groups,
+            gi,
+            game.stock_pile,
+            game.waste,
+            "/bench",
+        )
+        .map(Self)
+    }
+
+    /// Evaluate the compiled condition against `state`, `self_pile`, and optional `from_pile`.
+    #[inline]
+    pub fn eval(&self, game: &Game, state: &State, self_pile: u16, from_pile: Option<u16>) -> bool {
+        ir::eval_cond(&self.0, state, self_pile, from_pile, game)
+    }
+}
+
+/// Opaque undo journal for internal benchmarks and tests.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct UndoJournal(Vec<Op>);
+
+impl UndoJournal {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub fn with_capacity(cap: usize) -> Self {
+        Self(Vec::with_capacity(cap))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
     }
 }
 

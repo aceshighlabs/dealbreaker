@@ -17,8 +17,9 @@ struct PileSpan {
 /// Unlike [`State`], which holds one heap-allocated `Vec<Card>` per pile, `Board` packs all piles
 /// into a single `Vec<Card>` plus a compact span table. This cuts per-position allocations from
 /// `1 + num_piles` down to 2 (or 0 when reused via [`Board::sync_from_state`]).
+#[doc(hidden)]
 #[derive(Debug)]
-pub(crate) struct Board {
+pub struct Board {
     cards: Vec<Card>,
     spans: Vec<PileSpan>,
     pub redeals_used: u32,
@@ -69,7 +70,7 @@ impl Eq for Board {}
 
 impl Board {
     /// Pack a [`State`] into a flat slab-backed `Board`.
-    pub(crate) fn from_state(s: &State) -> Self {
+    pub fn from_state(s: &State) -> Self {
         let total: usize = s.piles.iter().map(Vec::len).sum();
         let mut board = Self {
             cards: Vec::with_capacity(total),
@@ -84,8 +85,7 @@ impl Board {
     }
 
     /// Convert this `Board` into a standalone [`State`].
-    #[allow(dead_code)]
-    pub(crate) fn to_state(&self) -> State {
+    pub fn to_state(&self) -> State {
         let piles = (0..self.num_piles())
             .map(|p| self.pile(p).to_vec())
             .collect();
@@ -99,7 +99,7 @@ impl Board {
     }
 
     /// Overwrite `self` in place from `s`, reusing existing buffer capacities.
-    pub(crate) fn sync_from_state(&mut self, s: &State) {
+    pub fn sync_from_state(&mut self, s: &State) {
         self.cards.clear();
         self.spans.clear();
         let total: usize = s.piles.iter().map(Vec::len).sum();
@@ -126,7 +126,7 @@ impl Board {
     }
 
     /// Copy this `Board` back into an existing [`State`], reusing its pile `Vec` capacities.
-    pub(crate) fn sync_to_state(&self, s: &mut State) {
+    pub fn sync_to_state(&self, s: &mut State) {
         let n = self.num_piles();
         s.piles.resize_with(n, Vec::new);
         for (p, dst) in s.piles.iter_mut().enumerate() {
@@ -141,7 +141,7 @@ impl Board {
 
     /// O(1) slice of the cards on pile `p`, bottom first.
     #[inline]
-    pub(crate) fn pile(&self, p: usize) -> &[Card] {
+    pub fn pile(&self, p: usize) -> &[Card] {
         let sp = self.spans[p];
         let start = sp.start as usize;
         &self.cards[start..start + sp.len as usize]
@@ -149,15 +149,13 @@ impl Board {
 
     /// Number of cards on pile `p`.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn pile_len(&self, p: usize) -> usize {
+    pub fn pile_len(&self, p: usize) -> usize {
         self.spans[p].len as usize
     }
 
     /// Top card of pile `p`, or `None` if empty.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn top(&self, p: usize) -> Option<Card> {
+    pub fn top(&self, p: usize) -> Option<Card> {
         let sp = self.spans[p];
         if sp.len == 0 {
             None
@@ -168,14 +166,13 @@ impl Board {
 
     /// True if pile `p` holds no cards.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn is_empty(&self, p: usize) -> bool {
+    pub fn is_empty(&self, p: usize) -> bool {
         self.spans[p].len == 0
     }
 
     /// Total number of piles on the board.
     #[inline]
-    pub(crate) fn num_piles(&self) -> usize {
+    pub fn num_piles(&self) -> usize {
         self.spans.len()
     }
 }
