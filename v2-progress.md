@@ -1,0 +1,23 @@
+# Dealbreaker v2.0 Implementation Progress
+
+Integration branch: `v2` (branched from `main` at `v1.4.0`, commit `f4fb0dc`).
+Benchmark baseline: `docs/v1.4-baseline.json` (981 non-scored deals: 637 solved 64.9%, 138 uns, 206 gu, 28,192,305 states; 5 scored deals each for poker-squares 203.8 and cribbage-squares 61.8).
+
+## Workstreams
+
+| Phase | Workstream | Status | Branch / Commit | Notes |
+| --- | --- | --- | --- | --- |
+| 0 | Baseline, branch & `2.0.0-alpha.1` bump | done | `v2` | Captured `docs/v1.4-baseline.json`, bumped manifests to `2.0.0-alpha.1`, offline CI green |
+| 1A | Split `solver.rs` -> `solver/*` + clock hook | pending | — | |
+| 1B | Split `dealbreaker-cli` + `protocol.rs` | pending | — | |
+| 1C | Structured `RulesError` with JSON Pointer paths | pending | — | |
+| 2A | `Cond` DSL, `Rules` v2 & `migrate-rules` | pending | — | |
+| 2B | Compiled IR & `EffectFlags` | pending | — | |
+| 2C | Migrate 50 presets, tests & JSON schemas | pending | — | |
+| 3A | IR-driven `moves/` & `play/` + unit tests | pending | — | |
+| 3B | Flat internal `Board` + solver migration | pending | — | |
+| 4A | WASM + JS/TS hardening | pending | — | |
+| 4B | C FFI + sanitizers | pending | — | |
+| 4C | Python PyO3 hardening | pending | — | |
+| 5A | Docs, migration guide & changelog | pending | — | |
+| 5B | Perf audit, fuzzing & `v2.0.0` cut | pending | — | |

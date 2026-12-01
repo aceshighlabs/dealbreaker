@@ -13,6 +13,6 @@ name = "dealbreaker_ffi"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-dealbreaker = { path = "../dealbreaker", version = "1.4.0", features = ["json", "parallel"] }
+dealbreaker = { path = "../dealbreaker", version = "2.0.0-alpha.1", features = ["json", "parallel"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

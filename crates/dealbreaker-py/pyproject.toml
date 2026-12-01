@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "dealbreaker"
-version = "1.4.0"
+version = "2.0.0-alpha.1"
 description = "Fast data-driven patience (solitaire) solver powered by Rust."
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
