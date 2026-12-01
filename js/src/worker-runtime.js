@@ -1,4 +1,4 @@
-import { init, Solver, presets } from "./index.js";
+import { init, Solver, presets, migrateRules } from "./index.js";
 
 const ALLOWED_METHODS = new Set([
   "rules",
@@ -55,6 +55,11 @@ self.onmessage = async (event) => {
       case "presets": {
         await init(args[0]);
         result = presets();
+        break;
+      }
+      case "migrateRules": {
+        await init(args[1]);
+        result = migrateRules(args[0]);
         break;
       }
       default: {

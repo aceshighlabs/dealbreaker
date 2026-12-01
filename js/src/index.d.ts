@@ -39,6 +39,9 @@ export function presets(): PresetInfo[];
 /** Format a single step as human-readable text (e.g. `"tableau 4 -> cell 1"`). */
 export function formatStep(step: Step | string): string;
 
+/** Migrate a v1 rules JSON object or string into v2 format (converting legacy gating fields to `Cond` hooks). */
+export function migrateRules(rules: Record<string, unknown> | string): Rules;
+
 /** One game's compiled rules. Create once, reuse across many positions. */
 export class Solver {
   /** Compile a game from a `Rules` object or rules JSON string. */

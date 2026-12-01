@@ -36,6 +36,8 @@ export class WorkerSolver {
     wasmUrl?: URL | string,
   ): Promise<WorkerSolver>;
   static fromRules(rules: Rules | string, wasmUrl?: URL | string): Promise<WorkerSolver>;
+  /** Migrate a v1 rules JSON object or string into v2 format inside a worker. */
+  static migrateRules(rules: Record<string, unknown> | string, wasmUrl?: URL | string): Promise<Rules>;
 
   rules(): Promise<Rules>;
   deal(seed: number): Promise<StateData>;

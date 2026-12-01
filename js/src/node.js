@@ -11,4 +11,4 @@ export function init() {
   return Promise.resolve();
 }
 
-export const { presets, formatStep, Solver } = createBindings(wasm, () => {});
+export const { presets, formatStep, migrateRules, Solver } = createBindings(wasm, () => {});

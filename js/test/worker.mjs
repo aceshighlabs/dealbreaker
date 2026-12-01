@@ -201,3 +201,38 @@ test("WorkerSolver.terminate() rejects pending calls and onerror rejects all", a
   crashingWorker.onerror({ message: "worker crashed" });
   await assert.rejects(cp, /worker crashed/);
 });
+
+test("WorkerSolver.migrateRules and v2 Cond rules work end-to-end", async () => {
+  const v1 = {
+    name: "Worker Migrated",
+    groups: [
+      { name: "stock", kind: "stock" },
+      { name: "waste", kind: "waste" },
+      { name: "foundation", kind: "foundation", count: 4 },
+      { name: "tableau", kind: "tableau", count: 1, accept_when_stock_empty: true },
+    ],
+    stock: { to: "waste", only_when_empty: true },
+    deal: [
+      { to: "tableau", count: 4 },
+      { to: "stock", rest: true },
+    ],
+  };
+
+  const v2 = await WorkerSolver.migrateRules(v1, wasmBytes);
+  assert.deepEqual(v2.groups[3].can_accept_if, { empty: "stock" });
+  assert.deepEqual(v2.stock.can_deal_if, { empty: { all_in: "waste" } });
+
+  const ws = await WorkerSolver.fromRules(v2, wasmBytes);
+  try {
+    const compiled = await ws.rules();
+    assert.equal(compiled.name, "Worker Migrated");
+    assert.deepEqual(compiled.groups[3].can_accept_if, { empty: "stock" });
+  } finally {
+    ws.terminate();
+  }
+
+  await assert.rejects(
+    () => WorkerSolver.migrateRules("{bad", wasmBytes),
+    /expected|EOF|key/,
+  );
+});

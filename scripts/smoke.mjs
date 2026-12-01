@@ -1,7 +1,7 @@
 // Smoke test for the nodejs build: node scripts/smoke.mjs
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { Solver, presets } = require("../pkg/nodejs/dealbreaker.js");
+const { Solver, presets, migrateRules } = require("../pkg/nodejs/dealbreaker.js");
 
 const list = JSON.parse(presets());
 console.log(`${list.length} presets`);
@@ -50,4 +50,14 @@ expectThrows(() => Solver.fromPreset("does-not-exist"), "unknown preset");
 expectThrows(() => fc.solve("{bad"), "invalid state json");
 expectThrows(() => fc.solve(state, "{bad"), "invalid options json");
 expectThrows(() => fc.playStep(state, "{bad"), "invalid step json");
+const migrated = JSON.parse(migrateRules(JSON.stringify({
+  name: "Smoke Migrated",
+  groups: [
+    { name: "stock", kind: "stock" },
+    { name: "waste", kind: "waste" },
+  ],
+  stock: { to: "waste", only_when_empty: true },
+  deal: [{ to: "stock", rest: true }],
+})));
+if (!migrated.stock?.can_deal_if) throw new Error("expected migrated can_deal_if");
 console.log("smoke error paths & constructors: ok");

@@ -89,6 +89,16 @@ export class WorkerSolver {
     return WorkerSolver.#create("initRules", [rules, wasmUrl]);
   }
 
+  static async migrateRules(rules, wasmUrl) {
+    const worker = WorkerSolver.#spawn();
+    const client = new WorkerSolver(worker);
+    try {
+      return await client.#postRaw("migrateRules", [rules, wasmUrl]);
+    } finally {
+      client.terminate();
+    }
+  }
+
   async #ensureWorker() {
     if (this.#terminated) {
       throw new Error("WorkerSolver has been terminated");

@@ -18,6 +18,11 @@ export function createBindings(wasm, ensureReady) {
     return wasm.formatStep(toJson(step));
   }
 
+  function migrateRules(rules) {
+    ensureReady();
+    return JSON.parse(wasm.migrateRules(toJson(rules)));
+  }
+
   class Solver {
     #inner;
 
@@ -139,5 +144,5 @@ export function createBindings(wasm, ensureReady) {
     }
   }
 
-  return { presets, formatStep, Solver };
+  return { presets, formatStep, migrateRules, Solver };
 }

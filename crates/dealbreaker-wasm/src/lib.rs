@@ -12,36 +12,83 @@
 //! Positions and steps use the formats documented in the core crate (`StateData`, `Step`).
 
 use dealbreaker::{
-    autocomplete, find_deal, grade, hint, hints, last_winnable, maximize, microsoft_deal, presets,
-    safe_steps, solve, Card, FindDealOptions, Game, GradeOptions, HintOptions, Outcome, Rules,
-    SolveOptions, State, Step,
+    autocomplete, find_deal, grade, hint, hints, last_winnable, microsoft_deal, presets,
+    protocol::{
+        format_step_json, parse_cards_json, parse_opts_json, presets_json, to_json, BestOut,
+        SolveOut,
+    },
+    rules::migrate::migrate_v1_json,
+    safe_steps,
+    solver::{maximize_with_clock, solve_with_clock},
+    FindDealOptions, Game, GradeOptions, HintOptions, Rules, SolveOptions, State, Step,
 };
-use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 fn js_err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }
 
-fn to_json<T: Serialize>(v: &T) -> String {
-    serde_json::to_string(v).expect("serializable")
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = Date, js_name = now)]
+    fn date_now() -> f64;
+}
+
+#[cfg(target_arch = "wasm32")]
+fn now_ms() -> u64 {
+    date_now() as u64
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn now_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// Presets as JSON: `[{ "id": "klondike", "name": "Klondike" }, …]`.
 #[wasm_bindgen]
 pub fn presets() -> String {
-    let v: Vec<_> = presets::PRESETS
-        .iter()
-        .map(|p| serde_json::json!({ "id": p.id, "name": (p.rules)().name }))
-        .collect();
-    to_json(&v)
+    presets_json()
 }
 
 /// Format a single step JSON object as human-readable text (e.g. `"tableau 4 -> cell 1"`).
 #[wasm_bindgen(js_name = formatStep)]
 pub fn format_step(step_json: &str) -> Result<String, JsError> {
-    let step: Step = serde_json::from_str(step_json).map_err(js_err)?;
-    Ok(step.to_string())
+    format_step_json(step_json).map_err(js_err)
+}
+
+fn migrate_rules_impl(v1_json: &str) -> Result<String, String> {
+    let v1: serde_json::Value = serde_json::from_str(v1_json).map_err(|e| e.to_string())?;
+    let v2 = migrate_v1_json(&v1)?;
+    serde_json::to_string_pretty(&v2).map_err(|e| e.to_string())
+}
+
+fn compile_rules_json(rules_json: &str) -> Result<Game, String> {
+    let rules = Rules::from_json(rules_json).map_err(|e| e.to_string())?;
+    Game::new(rules).map_err(|e| e.to_string())
+}
+
+fn compile_preset(id: &str) -> Result<Game, String> {
+    let rules = presets::preset(id).ok_or_else(|| format!("no preset {id:?}"))?;
+    Game::new(rules).map_err(|e| e.to_string())
+}
+
+fn compile_preset_with(id: &str, patch_json: &str) -> Result<Game, String> {
+    let rules = presets::preset(id)
+        .ok_or_else(|| format!("no preset {id:?}"))?
+        .patch_json(patch_json)
+        .map_err(|e| e.to_string())?;
+    Game::new(rules).map_err(|e| e.to_string())
+}
+
+/// Migrate a v1 rules JSON document into v2 format (pretty-printed JSON, consistent with `rules()`).
+#[wasm_bindgen(js_name = migrateRules)]
+pub fn migrate_rules(v1_json: &str) -> Result<String, JsError> {
+    migrate_rules_impl(v1_json).map_err(js_err)
 }
 
 /// One game's compiled rules. Create once, use for many positions.
@@ -50,43 +97,29 @@ pub struct Solver {
     game: Game,
 }
 
-#[derive(Serialize)]
-struct SolveOut {
-    outcome: &'static str,
-    states: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    steps: Option<Vec<Step>>,
-}
-
 #[wasm_bindgen]
 impl Solver {
     /// From rules JSON.
     #[wasm_bindgen(constructor)]
     pub fn new(rules_json: &str) -> Result<Solver, JsError> {
-        let rules = Rules::from_json(rules_json).map_err(js_err)?;
         Ok(Solver {
-            game: Game::new(rules).map_err(js_err)?,
+            game: compile_rules_json(rules_json).map_err(js_err)?,
         })
     }
 
     /// From a preset id (see `presets()`).
     #[wasm_bindgen(js_name = fromPreset)]
     pub fn from_preset(id: &str) -> Result<Solver, JsError> {
-        let rules = presets::preset(id).ok_or_else(|| js_err(format!("no preset {id:?}")))?;
         Ok(Solver {
-            game: Game::new(rules).map_err(js_err)?,
+            game: compile_preset(id).map_err(js_err)?,
         })
     }
 
     /// From a preset id with an RFC 7396 JSON Merge Patch applied to its rules.
     #[wasm_bindgen(js_name = fromPresetWith)]
     pub fn from_preset_with(id: &str, patch_json: &str) -> Result<Solver, JsError> {
-        let rules = presets::preset(id)
-            .ok_or_else(|| js_err(format!("no preset {id:?}")))?
-            .patch_json(patch_json)
-            .map_err(js_err)?;
         Ok(Solver {
-            game: Game::new(rules).map_err(js_err)?,
+            game: compile_preset_with(id, patch_json).map_err(js_err)?,
         })
     }
 
@@ -111,11 +144,7 @@ impl Solver {
     /// `cards[0]` is dealt first. Returns position JSON.
     #[wasm_bindgen(js_name = dealOrdered)]
     pub fn deal_ordered(&self, cards_json: &str) -> Result<String, JsError> {
-        let names: Vec<String> = serde_json::from_str(cards_json).map_err(js_err)?;
-        let cards: Vec<Card> = names
-            .iter()
-            .map(|c| c.parse::<Card>().map_err(js_err))
-            .collect::<Result<_, _>>()?;
+        let cards = parse_cards_json(cards_json).map_err(js_err)?;
         let s = self.game.deal_ordered(&cards).map_err(js_err)?;
         Ok(self.game.state_to_json(&s))
     }
@@ -126,36 +155,23 @@ impl Solver {
         Ok(())
     }
 
-    /// Solve a position. `options_json` is optional: `{ "max_states": 2000000, "strategy":
-    /// "auto" | "depth_first" | "best_first", "autoplay": true }`.
+    /// Solve a position. `options_json` is optional: `{ "max_states": 2000000, "timeout_ms": 1000,
+    /// "strategy": "auto" | "depth_first" | "best_first", "autoplay": true }`.
     /// Returns `{ outcome, states, steps? }`.
     pub fn solve(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.state(state_json)?;
-        let opts: SolveOptions = parse_opts(options_json)?;
-        let r = solve(&self.game, &s, &opts);
-        let steps = match &r.outcome {
-            Outcome::Solved(m) => Some(self.game.steps(&s, m)),
-            _ => None,
-        };
-        Ok(to_json(&SolveOut {
-            outcome: r.outcome.label(),
-            states: r.states,
-            steps,
-        }))
+        let opts: SolveOptions = parse_opts(options_json.as_deref())?;
+        let r = solve_with_clock(&self.game, &s, &opts, None, Some(&now_ms));
+        Ok(to_json(&SolveOut::from_result(&self.game, &s, &r, true)))
     }
 
     /// For games played for points: the line of play that ends with the most points.
     /// `options_json` as for `solve`. Returns `{ score, proven, states, steps }`.
     pub fn best(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.state(state_json)?;
-        let opts: SolveOptions = parse_opts(options_json)?;
-        let r = maximize(&self.game, &s, &opts);
-        Ok(to_json(&serde_json::json!({
-            "score": r.score,
-            "proven": r.proven,
-            "states": r.states,
-            "steps": self.game.steps(&s, &r.moves),
-        })))
+        let opts: SolveOptions = parse_opts(options_json.as_deref())?;
+        let r = maximize_with_clock(&self.game, &s, &opts, None, Some(&now_ms));
+        Ok(to_json(&BestOut::from_result(&self.game, &s, &r)))
     }
 
     /// Points for a position, or `null` for games not played for points.
@@ -169,7 +185,7 @@ impl Solver {
     /// is the step's average best score over the guesses.
     pub fn hint(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.game.hint_state_from_json(state_json).map_err(js_err)?;
-        let opts: HintOptions = parse_opts(options_json)?;
+        let opts: HintOptions = parse_opts(options_json.as_deref())?;
         Ok(to_json(&hint(&self.game, &s, &opts)))
     }
 
@@ -177,14 +193,14 @@ impl Solver {
     /// unsolvable_samples, gave_up_samples }`) without peeking at face-down cards.
     pub fn hints(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.game.hint_state_from_json(state_json).map_err(js_err)?;
-        let opts: HintOptions = parse_opts(options_json)?;
+        let opts: HintOptions = parse_opts(options_json.as_deref())?;
         Ok(to_json(&hints(&self.game, &s, &opts)))
     }
 
     /// Grade a single deal's solvability and difficulty (`{ status, difficulty?, ... }`).
     pub fn grade(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.state(state_json)?;
-        let opts: GradeOptions = parse_opts(options_json)?;
+        let opts: GradeOptions = parse_opts(options_json.as_deref())?;
         Ok(to_json(&grade(&self.game, &s, &opts)))
     }
 
@@ -192,7 +208,7 @@ impl Solver {
     /// Returns `{ seed, state, attempts, grade?, steps? }` or `null`.
     #[wasm_bindgen(js_name = findDeal)]
     pub fn find_deal(&self, options_json: Option<String>) -> Result<String, JsError> {
-        let opts: FindDealOptions = parse_opts(options_json)?;
+        let opts: FindDealOptions = parse_opts(options_json.as_deref())?;
         Ok(to_json(&find_deal(&self.game, &opts)))
     }
 
@@ -242,7 +258,7 @@ impl Solver {
     ) -> Result<String, JsError> {
         let s = self.state(state_json)?;
         let history: Vec<Step> = serde_json::from_str(history_json).map_err(js_err)?;
-        let opts: SolveOptions = parse_opts(options_json)?;
+        let opts: SolveOptions = parse_opts(options_json.as_deref())?;
         let res = last_winnable(&self.game, &s, &history, &opts).map_err(js_err)?;
         Ok(to_json(&res))
     }
@@ -278,13 +294,8 @@ impl Solver {
     }
 }
 
-fn parse_opts<T: serde::de::DeserializeOwned + Default>(
-    json: Option<String>,
-) -> Result<T, JsError> {
-    match json.as_deref().map(str::trim) {
-        None | Some("") => Ok(T::default()),
-        Some(j) => serde_json::from_str(j).map_err(js_err),
-    }
+fn parse_opts<T: serde::de::DeserializeOwned + Default>(json: Option<&str>) -> Result<T, JsError> {
+    parse_opts_json(json).map_err(js_err)
 }
 
 #[cfg(test)]
@@ -407,9 +418,186 @@ mod tests {
     #[test]
     fn parse_opts_handles_empty_and_valid_json() {
         let def: SolveOptions = parse_opts(None).unwrap();
-        let empty: SolveOptions = parse_opts(Some("  ".into())).unwrap();
+        let empty: SolveOptions = parse_opts(Some("  ")).unwrap();
         assert_eq!(def.max_states, empty.max_states);
-        let custom: SolveOptions = parse_opts(Some(r#"{"max_states":42}"#.into())).unwrap();
+        let custom: SolveOptions = parse_opts(Some(r#"{"max_states":42}"#)).unwrap();
         assert_eq!(custom.max_states, 42);
+    }
+
+    #[test]
+    fn migrate_rules_converts_v1_to_v2_and_is_idempotent() {
+        let v1 = r#"{
+            "name": "V1 Migrated",
+            "groups": [
+                {"name": "stock", "kind": "stock"},
+                {"name": "waste", "kind": "waste"},
+                {
+                    "name": "foundation",
+                    "kind": "foundation",
+                    "count": 4,
+                    "accept_when_stock_empty": true
+                },
+                {
+                    "name": "tableau",
+                    "kind": "tableau",
+                    "count": 4,
+                    "moves_when_any_empty": "waste"
+                }
+            ],
+            "stock": {
+                "to": "waste",
+                "only_when_empty": true
+            },
+            "deal": [
+                {"to": "tableau", "count": 4},
+                {"to": "stock", "rest": true}
+            ]
+        }"#;
+        // Legacy v1 JSON is rejected directly by v2 Rules::from_json.
+        assert!(compile_rules_json(v1).is_err());
+
+        let v2 = migrate_rules(v1).unwrap();
+        assert!(v2.contains('\n'), "expected pretty JSON: {v2}");
+        assert!(!v2.contains("accept_when_stock_empty"));
+        assert!(!v2.contains("moves_when_any_empty"));
+        assert!(!v2.contains("only_when_empty"));
+
+        let parsed: serde_json::Value = serde_json::from_str(&v2).unwrap();
+        assert_eq!(
+            parsed["groups"][2]["can_accept_if"],
+            serde_json::json!({"empty": "stock"})
+        );
+        assert_eq!(
+            parsed["groups"][3]["can_leave_if"],
+            serde_json::json!({"empty": {"any_in": "waste"}})
+        );
+        assert_eq!(
+            parsed["stock"]["can_deal_if"],
+            serde_json::json!({"empty": {"all_in": "waste"}})
+        );
+
+        // Migrated rules compile cleanly and re-migrating is idempotent.
+        compile_rules_json(&v2).unwrap();
+        let solver = Solver::new(&v2).unwrap();
+        assert!(solver.rules().contains("can_accept_if"));
+        let v2_again = migrate_rules(&v2).unwrap();
+        assert_eq!(v2_again, v2);
+
+        // Invalid inputs return clear errors.
+        assert!(migrate_rules_impl("{bad").is_err());
+        assert!(migrate_rules_impl("[]")
+            .unwrap_err()
+            .contains("expected top-level rules JSON object"));
+    }
+
+    #[test]
+    fn v2_cond_rules_compile_and_gate_moves() {
+        let v2_rules = r#"{
+            "name": "Cond Gate Test",
+            "pack": { "suits": ["spades"], "ranks": [1, 2] },
+            "groups": [
+                { "name": "cell", "kind": "cell", "count": 1 },
+                {
+                    "name": "foundation",
+                    "kind": "foundation",
+                    "count": 1,
+                    "can_accept_if": { "empty": { "all_in": "cell" } }
+                },
+                { "name": "tableau", "kind": "tableau", "count": 1 }
+            ],
+            "deal": [
+                { "to": "cell", "count": 1 },
+                { "to": "tableau", "count": 1 }
+            ]
+        }"#;
+        let solver = Solver::new(v2_rules).unwrap();
+        let pos = r#"{"piles":{"cell":[["AS"]],"foundation":[[]],"tableau":[["2S"]]}}"#;
+        // Cell is occupied, so foundation refuses AS until cell is empty; only cell->tableau or
+        // AS->foundation? Foundation accepts AS, wait: AS is in cell, 2S is in tableau.
+        // Legal moves from cell: AS cannot go to foundation while cell is non-empty!
+        // Wait: `empty: { all_in: "cell" }` is evaluated before the move, so AS in cell is blocked
+        // from moving to foundation directly. Let's check legal steps.
+        let legal: Vec<Step> = serde_json::from_str(&solver.legal_steps(pos).unwrap()).unwrap();
+        assert!(
+            legal.iter().all(|s| !matches!(
+                s,
+                Step::Move { to, .. } if to.group == "foundation"
+            )),
+            "expected foundation move to be gated while cell is non-empty: {legal:?}"
+        );
+
+        // Once cell is empty and tableau has AS, foundation accepts AS.
+        let ready = r#"{"piles":{"cell":[[]],"foundation":[[]],"tableau":[["2S","AS"]]}}"#;
+        let solved: serde_json::Value = serde_json::from_str(
+            &solver
+                .solve(ready, Some(r#"{"max_states":100}"#.into()))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(solved["outcome"], "solved");
+    }
+
+    #[test]
+    fn structured_rules_error_messages() {
+        let unknown_refill = r#"{
+            "name": "Bad Refill",
+            "groups": [
+                {"name": "tableau", "kind": "tableau", "refill_from": "missing_group"}
+            ]
+        }"#;
+        let err = compile_rules_json(unknown_refill).unwrap_err();
+        assert!(err.contains("/groups/0/refill_from/0"), "{err}");
+        assert!(err.contains("missing_group"), "{err}");
+
+        let zero_count = r#"{
+            "name": "Zero Count",
+            "groups": [
+                {"name": "cell", "kind": "cell", "count": 0}
+            ]
+        }"#;
+        let err2 = compile_rules_json(zero_count).unwrap_err();
+        assert!(err2.contains("/groups/0/count"), "{err2}");
+    }
+
+    #[test]
+    fn timeout_ms_bounds_solve_and_best() {
+        let fc = Solver::from_preset("freecell").unwrap();
+        let ms1 = fc.deal_microsoft(1).unwrap();
+        let r0: serde_json::Value = serde_json::from_str(
+            &fc.solve(&ms1, Some(r#"{"timeout_ms":0,"max_states":200000}"#.into()))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(r0["outcome"], "gave-up");
+        assert_eq!(r0["states"], 0);
+
+        let ps = Solver::from_preset("poker-squares").unwrap();
+        let pstate = ps.deal(1.0);
+        let b0: serde_json::Value = serde_json::from_str(
+            &ps.best(
+                &pstate,
+                Some(r#"{"timeout_ms":0,"max_states":5000}"#.into()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(b0["proven"], false);
+        assert_eq!(b0["states"], 0);
+    }
+
+    #[test]
+    fn invalid_inputs_return_clear_errors() {
+        assert!(compile_preset("no-such-preset")
+            .unwrap_err()
+            .contains("no preset"));
+        assert!(compile_preset_with("klondike", "{bad").is_err());
+        assert!(parse_cards_json(r#"["ZZ"]"#).is_err());
+        assert!(parse_opts_json::<SolveOptions>(Some("{bad")).is_err());
+        assert!(format_step_json(r#"{"type":"nope"}"#).is_err());
+
+        let fc = Game::new(presets::freecell()).unwrap();
+        assert!(fc.state_from_json("{bad").is_err());
+        let deal = fc.deal(1);
+        assert!(fc.play_step(&mut deal.clone(), &Step::Deal).is_err());
     }
 }
