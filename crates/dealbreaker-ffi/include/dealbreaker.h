@@ -40,16 +40,32 @@ void dealbreaker_cancel_trigger(const DealbreakerCancel *cancel);
 /** Free a cancellation flag. Passing NULL is a no-op. */
 void dealbreaker_cancel_free(DealbreakerCancel *cancel);
 
-/** Return built-in presets as JSON: `[{"id":"...","name":"..."}, ...]`. Caller frees result. */
+/** Return built-in presets as JSON: `[{"id":"...","name":"..."}, ...]`. Returns NULL on error. Caller frees result. */
 char *dealbreaker_presets(void);
+
+/**
+ * Migrate a v1 rules JSON string into v2 format.
+ * Returns a newly allocated JSON string, or NULL on error (see `dealbreaker_last_error`).
+ * Caller frees result with `dealbreaker_string_free`.
+ */
+char *dealbreaker_migrate_rules(const char *rules_json);
+
+/**
+ * Format a single step JSON object as human-readable text (e.g. `"tableau 4 -> cell 1"`).
+ * Returns NULL on error (see `dealbreaker_last_error`). Caller frees result.
+ */
+char *dealbreaker_format_step(const char *step_json);
 
 /** Compile a solver from rules JSON. Returns NULL on error (see `dealbreaker_last_error`). */
 DealbreakerSolver *dealbreaker_solver_new(const char *rules_json);
 
-/** Compile a solver from a built-in preset id. Returns NULL on error. */
+/** Compile a solver from a built-in preset id. Returns NULL on error (see `dealbreaker_last_error`). */
 DealbreakerSolver *dealbreaker_solver_from_preset(const char *preset_id);
 
-/** Compile a solver from a built-in preset id with an RFC 7396 JSON Merge Patch applied. */
+/**
+ * Compile a solver from a built-in preset id with an RFC 7396 JSON Merge Patch applied.
+ * Returns NULL on error (see `dealbreaker_last_error`).
+ */
 DealbreakerSolver *dealbreaker_solver_from_preset_with(
     const char *preset_id,
     const char *patch_json
@@ -58,16 +74,16 @@ DealbreakerSolver *dealbreaker_solver_from_preset_with(
 /** Free a solver handle. Passing NULL is a no-op. */
 void dealbreaker_solver_free(DealbreakerSolver *solver);
 
-/** Return this game's rules as JSON. Caller frees result. */
+/** Return this game's rules as JSON, or NULL on error. Caller frees result. */
 char *dealbreaker_solver_rules(const DealbreakerSolver *solver);
 
-/** Deal a seeded position as JSON. Caller frees result. */
+/** Deal a seeded position as JSON, or NULL on error. Caller frees result. */
 char *dealbreaker_solver_deal(const DealbreakerSolver *solver, uint64_t seed);
 
 /** Deal Microsoft FreeCell deal `n` as JSON. Returns NULL on error. Caller frees result. */
 char *dealbreaker_solver_deal_microsoft(const DealbreakerSolver *solver, uint32_t n);
 
-/** Deal an explicit card order from a JSON array of card strings. Returns NULL on error. */
+/** Deal an explicit card order from a JSON array of card strings. Returns NULL on error. Caller frees result. */
 char *dealbreaker_solver_deal_ordered(const DealbreakerSolver *solver, const char *cards_json);
 
 /** Validate a position JSON. Returns 0 if valid, -1 on error (see `dealbreaker_last_error`). */

@@ -37,6 +37,15 @@ jobs:
             -Wl,-rpath,"$PWD/target/release" \
             -o target/release/ffi-smoke
           ./target/release/ffi-smoke
+      - name: Run C ABI smoke test with ASan and UBSan
+        run: |
+          cc -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -I crates/dealbreaker-ffi/include \
+            crates/dealbreaker-ffi/tests/smoke.c \
+            -L target/release -ldealbreaker_ffi \
+            -Wl,-rpath,"$PWD/target/release" \
+            -o target/release/ffi-smoke-san
+          ASAN_OPTIONS=detect_leaks=1 ./target/release/ffi-smoke-san
       - run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal, Mapping, Sequence, TypedDict, cast
 
-from ._dealbreaker import CancelToken, _Solver, format_step_json, presets_json
+from ._dealbreaker import CancelToken, _Solver, format_step_json, migrate_rules_json, presets_json
 
 __all__ = [
     "AutoComplete",
@@ -31,6 +31,7 @@ __all__ = [
     "Step",
     "StepDetails",
     "format_step",
+    "migrate_rules",
     "presets",
 ]
 
@@ -210,6 +211,11 @@ def presets() -> list[PresetInfo]:
 def format_step(step: Step | Mapping[str, Any] | str) -> str:
     """Format a step dict or JSON string as human-readable text (e.g. ``"tableau 4 -> cell 1"``)."""
     return format_step_json(_as_json(step))
+
+
+def migrate_rules(rules: Mapping[str, Any] | str) -> dict[str, Any]:
+    """Migrate v1 rules JSON or dict into v2 format using ``Cond`` hooks."""
+    return cast(dict[str, Any], json.loads(migrate_rules_json(_as_json(rules))))
 
 
 class Solver:

@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from dealbreaker import CancelToken, Solver, format_step, presets
+from dealbreaker import CancelToken, Solver, format_step, migrate_rules, presets
 
 
 def test_presets_and_rules_roundtrip():
@@ -214,3 +214,147 @@ def test_app_dev_apis():
     lw = fc.last_winnable(ms1, steps[:3], max_states=200_000)
     assert lw["index"] == 3
     assert lw["undo_steps"] == 0
+
+
+def test_migrate_rules_and_idempotence():
+    import json
+
+    v1 = {
+        "name": "Migrated Mini",
+        "pack": {"ranks": [1, 2], "suits": ["spades"]},
+        "groups": [
+            {"name": "stock", "kind": "stock"},
+            {
+                "name": "foundation",
+                "kind": "foundation",
+                "count": 1,
+                "accept_when_stock_empty": True,
+            },
+            {"name": "tableau", "kind": "tableau", "count": 1},
+        ],
+        "stock": {"to": "tableau", "count": 1, "only_when_empty": True},
+        "deal": [{"to": "tableau", "count": 1}, {"to": "stock", "rest": True, "face_up": False}],
+    }
+
+    v2 = migrate_rules(v1)
+    assert "accept_when_stock_empty" not in v2["groups"][1]
+    assert "only_when_empty" not in v2["stock"]
+    assert v2["groups"][1]["can_accept_if"] == {"empty": "stock"}
+    assert v2["stock"]["can_deal_if"] == {"empty": {"all_in": "tableau"}}
+
+    # Accepts JSON string input and is idempotent on v2 rules.
+    assert migrate_rules(json.dumps(v1)) == v2
+    assert migrate_rules(v2) == v2
+
+    solver = Solver(v2)
+    state = solver.deal(1)
+    assert len(state["piles"]["stock"][0]) == 1
+
+    with pytest.raises(ValueError):
+        migrate_rules("{not json")
+    with pytest.raises(ValueError):
+        migrate_rules("[]")
+    with pytest.raises(ValueError):
+        migrate_rules({"groups": [{"name": "t", "kind": "tableau", "accept_when_stock_empty": "yes"}]})
+
+
+def test_v2_cond_rules_enforced():
+    rules = {
+        "name": "Cond Gate",
+        "pack": {"ranks": [1, 2], "suits": ["spades"]},
+        "groups": [
+            {"name": "stock", "kind": "stock"},
+            {
+                "name": "foundation",
+                "kind": "foundation",
+                "count": 1,
+                "empty": {"rank": 1},
+                "build": {"by": "suit", "dir": "up"},
+                "can_accept_if": {"empty": "stock"},
+            },
+            {"name": "tableau", "kind": "tableau", "count": 2, "empty": "none"},
+        ],
+        "stock": {"to": "tableau", "piles": [1], "count": 1},
+        "deal": [
+            {"to": "tableau", "piles": [0], "count": 1},
+            {"to": "stock", "rest": True, "face_up": False},
+        ],
+    }
+
+    solver = Solver(rules)
+    assert solver.rules()["groups"][1]["can_accept_if"] == {"empty": "stock"}
+
+    state = solver.deal_ordered(["AS", "2S"])
+    # Before dealing the stock, foundation cannot accept AS (only deal is legal).
+    steps = solver.legal_steps(state)
+    assert steps == [{"type": "deal"}]
+
+    after_deal = solver.play_step(state, {"type": "deal"})
+    # Now stock is empty, so moving AS to foundation is legal and solves the game.
+    res = solver.solve(after_deal, max_states=1_000)
+    assert res["outcome"] == "solved"
+
+
+def test_structured_rules_error_includes_json_pointer():
+    bad_refill = {
+        "name": "Bad Refill",
+        "groups": [
+            {
+                "name": "tableau",
+                "kind": "tableau",
+                "count": 2,
+                "refill_from": ["missing"],
+            }
+        ],
+    }
+    with pytest.raises(ValueError, match=r"invalid rules at /groups/0/refill_from/0:"):
+        Solver(bad_refill)
+
+    with pytest.raises(ValueError, match=r"invalid rules at /groups/0/count:"):
+        Solver.from_preset_with("freecell", {"groups": [{"name": "cell", "kind": "cell", "count": 0}]})
+
+
+def test_cancel_token_concurrent_and_across_methods():
+    import threading
+    import time
+
+    fc = Solver.from_preset("freecell")
+    hard = fc.deal_microsoft(11982)
+
+    # Concurrent cancellation from another thread stops a long search quickly.
+    tok = CancelToken()
+    timer = threading.Timer(0.05, tok.cancel)
+    timer.start()
+    t0 = time.monotonic()
+    try:
+        res = fc.solve(hard, max_states=50_000_000, cancel=tok)
+    finally:
+        timer.cancel()
+    elapsed = time.monotonic() - t0
+    assert res["outcome"] == "gave-up"
+    assert tok.is_cancelled
+    assert elapsed < 3.0
+
+    # Pre-cancelled token short-circuits other interruptible methods cleanly.
+    ps = Solver.from_preset("poker-squares")
+    pstate = ps.deal(1)
+    best = ps.best(pstate, max_states=10_000, cancel=tok)
+    assert best["states"] == 0
+    assert not best["proven"]
+
+    assert fc.hint(hard, samples=1, max_states=10_000, cancel=tok) is None
+    hr = fc.hints(hard, samples=1, max_states=10_000, cancel=tok)
+    assert hr["solved_samples"] == 0
+
+    gr = fc.grade(hard, options={"playouts": 2}, cancel=tok)
+    assert gr["status"] == "unknown"
+
+    assert fc.find_deal(options={"start_seed": 1, "max_attempts": 10}, cancel=tok) is None
+
+    ms1 = fc.deal_microsoft(1)
+    steps = fc.legal_steps(ms1)
+    lw = fc.last_winnable(ms1, steps[:1], max_states=10_000, cancel=tok)
+    assert lw["states"] == 0
+
+    tok.reset()
+    assert not tok.is_cancelled

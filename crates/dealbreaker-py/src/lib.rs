@@ -4,6 +4,8 @@
 //! multiple threads can search concurrently, and periodically check Python signals so
 //! `Ctrl-C` (`KeyboardInterrupt`) interrupts long searches.
 
+use std::any::Any;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Condvar, Mutex,
@@ -12,15 +14,35 @@ use std::time::Duration;
 
 use dealbreaker::{
     autocomplete, find_deal_with_cancel, grade_with_cancel, hint_with_cancel, hints_with_cancel,
-    last_winnable_with_cancel, maximize_with_cancel, microsoft_deal, presets, safe_steps,
-    solve_with_cancel, Card, FindDealOptions, Game, GradeOptions, HintOptions, Outcome, Rules,
-    SolveOptions, State, Step, Strategy,
+    last_winnable_with_cancel, maximize_with_cancel, microsoft_deal, presets, protocol,
+    rules::migrate::migrate_v1_json, safe_steps, solve_with_cancel, Card, FindDealOptions, Game,
+    GradeOptions, HintOptions, Rules, SolveOptions, State, Step,
 };
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use serde::Serialize;
 
 const SIGNAL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+struct NotifyOnDrop<'a>(&'a (Mutex<bool>, Condvar));
+
+impl Drop for NotifyOnDrop<'_> {
+    fn drop(&mut self) {
+        let (lock, cvar) = self.0;
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cvar.notify_one();
+    }
+}
+
+fn panic_to_py_err(payload: Box<dyn Any + Send>) -> PyErr {
+    let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_string()
+    };
+    PyRuntimeError::new_err(format!("internal solver panic: {msg}"))
+}
 
 /// Run a potentially long-running search off the GIL while remaining responsive to both
 /// `Ctrl-C` (`KeyboardInterrupt`) and an optional [`CancelToken`].
@@ -44,22 +66,21 @@ where
 
     std::thread::scope(|scope| {
         let handle = scope.spawn(|| {
-            let res = f(&cancel);
-            let (lock, cvar) = &done;
-            *lock.lock().unwrap() = true;
-            cvar.notify_one();
-            res
+            let _notify = NotifyOnDrop(&done);
+            catch_unwind(AssertUnwindSafe(|| f(&cancel)))
         });
 
         let mut interrupted: Option<PyErr> = None;
         loop {
             let finished = py.detach(|| {
                 let (lock, cvar) = &done;
-                let guard = lock.lock().unwrap();
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                 if *guard {
                     return true;
                 }
-                let (guard, _) = cvar.wait_timeout(guard, SIGNAL_POLL_INTERVAL).unwrap();
+                let (guard, _) = cvar
+                    .wait_timeout(guard, SIGNAL_POLL_INTERVAL)
+                    .unwrap_or_else(|e| e.into_inner());
                 *guard
             });
 
@@ -87,27 +108,14 @@ where
             return Err(err);
         }
         match result {
-            Ok(val) => Ok(val),
-            Err(payload) => std::panic::resume_unwind(payload),
+            Ok(Ok(val)) => Ok(val),
+            Ok(Err(payload)) | Err(payload) => Err(panic_to_py_err(payload)),
         }
     })
 }
 
 fn py_err(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
-}
-
-fn to_json<T: Serialize>(v: &T) -> String {
-    serde_json::to_string(v).expect("serializable")
-}
-
-fn parse_strategy(s: &str) -> PyResult<Strategy> {
-    match s {
-        "auto" => Ok(Strategy::Auto),
-        "depth_first" | "depth-first" | "dfs" => Ok(Strategy::DepthFirst),
-        "best_first" | "best-first" | "bfs" => Ok(Strategy::BestFirst),
-        other => Err(py_err(format!("unknown strategy {other:?}"))),
-    }
 }
 
 fn build_solve_opts(
@@ -119,7 +127,7 @@ fn build_solve_opts(
 ) -> PyResult<SolveOptions> {
     let mut opts = SolveOptions::default()
         .max_states(max_states)
-        .strategy(parse_strategy(strategy)?)
+        .strategy(protocol::parse_strategy(strategy).map_err(py_err)?)
         .autoplay(autoplay)
         .shorten(shorten);
     if let Some(ms) = timeout_ms {
@@ -128,37 +136,36 @@ fn build_solve_opts(
     Ok(opts)
 }
 
-#[derive(Serialize)]
-struct SolveOut {
-    outcome: &'static str,
-    states: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    steps: Option<Vec<Step>>,
-}
-
 /// Return all built-in presets as a JSON string: `[{"id": "...", "name": "..."}, ...]`.
 #[pyfunction]
 fn presets_json() -> String {
-    let v: Vec<_> = presets::PRESETS
-        .iter()
-        .map(|p| serde_json::json!({ "id": p.id, "name": (p.rules)().name }))
-        .collect();
-    to_json(&v)
+    protocol::presets_json()
 }
 
 /// Format a single step JSON object as human-readable text (e.g. `"tableau 4 -> cell 1"`).
 #[pyfunction]
 fn format_step_json(step_json: &str) -> PyResult<String> {
-    let step: Step = serde_json::from_str(step_json).map_err(py_err)?;
-    Ok(step.to_string())
+    protocol::format_step_json(step_json).map_err(py_err)
+}
+
+/// Migrate a v1 rules JSON string to v2 format (converting legacy gating fields into `Cond` hooks).
+#[pyfunction]
+fn migrate_rules_json(rules_json: &str) -> PyResult<String> {
+    let v1: serde_json::Value = serde_json::from_str(rules_json).map_err(py_err)?;
+    let v2 = migrate_v1_json(&v1).map_err(py_err)?;
+    Ok(protocol::to_json(&v2))
 }
 
 /// Cooperative cancellation token shared with `solve`, `best`, or `hint`.
 ///
 /// Safe to pass to a search running on one thread and trigger via `cancel()` from another.
-#[pyclass]
+#[pyclass(frozen)]
 struct CancelToken {
     flag: Arc<AtomicBool>,
+}
+
+fn cancel_flag(cancel: Option<&Bound<'_, CancelToken>>) -> Option<Arc<AtomicBool>> {
+    cancel.map(|c| Arc::clone(&c.get().flag))
 }
 
 #[pymethods]
@@ -269,19 +276,11 @@ impl NativeSolver {
     ) -> PyResult<String> {
         let s = self.parse_state(state_json)?;
         let opts = build_solve_opts(max_states, strategy, timeout_ms, autoplay, shorten)?;
-        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let flag = cancel_flag(cancel);
         let game = &self.game;
         run_interruptible(py, flag, |stop| {
             let r = solve_with_cancel(game, &s, &opts, stop);
-            let steps = match &r.outcome {
-                Outcome::Solved(m) => Some(game.steps(&s, m)),
-                _ => None,
-            };
-            to_json(&SolveOut {
-                outcome: r.outcome.label(),
-                states: r.states,
-                steps,
-            })
+            protocol::to_json(&protocol::SolveOut::from_result(game, &s, &r, true))
         })
     }
 
@@ -297,16 +296,11 @@ impl NativeSolver {
     ) -> PyResult<String> {
         let s = self.parse_state(state_json)?;
         let opts = build_solve_opts(max_states, strategy, timeout_ms, true, true)?;
-        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let flag = cancel_flag(cancel);
         let game = &self.game;
         run_interruptible(py, flag, |stop| {
             let r = maximize_with_cancel(game, &s, &opts, stop);
-            to_json(&serde_json::json!({
-                "score": r.score,
-                "proven": r.proven,
-                "states": r.states,
-                "steps": game.steps(&s, &r.moves),
-            }))
+            protocol::to_json(&protocol::BestOut::from_result(game, &s, &r))
         })
     }
 
@@ -331,11 +325,11 @@ impl NativeSolver {
             .samples(samples)
             .seed(seed)
             .solve(solve_opts);
-        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let flag = cancel_flag(cancel);
         let game = &self.game;
         run_interruptible(py, flag, |stop| {
             let h = hint_with_cancel(game, &s, &opts, stop);
-            to_json(&h)
+            protocol::to_json(&h)
         })
     }
 
@@ -362,11 +356,11 @@ impl NativeSolver {
             .seed(seed)
             .max_candidates(max_candidates)
             .solve(solve_opts);
-        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let flag = cancel_flag(cancel);
         let game = &self.game;
         run_interruptible(py, flag, |stop| {
             let r = hints_with_cancel(game, &s, &opts, stop);
-            to_json(&r)
+            protocol::to_json(&r)
         })
     }
 
@@ -379,13 +373,12 @@ impl NativeSolver {
         cancel: Option<&Bound<'_, CancelToken>>,
     ) -> PyResult<String> {
         let s = self.parse_state(state_json)?;
-        let opts: GradeOptions = match options_json.map(str::trim) {
-            None | Some("") => GradeOptions::default(),
-            Some(j) => serde_json::from_str(j).map_err(py_err)?,
-        };
-        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let opts: GradeOptions = protocol::parse_opts_json(options_json).map_err(py_err)?;
+        let flag = cancel_flag(cancel);
         let game = &self.game;
-        run_interruptible(py, flag, |stop| to_json(&grade_with_cancel(game, &s, &opts, stop)))
+        run_interruptible(py, flag, |stop| {
+            protocol::to_json(&grade_with_cancel(game, &s, &opts, stop))
+        })
     }
 
     #[pyo3(signature = (options_json=None, cancel=None))]
@@ -395,32 +388,29 @@ impl NativeSolver {
         options_json: Option<&str>,
         cancel: Option<&Bound<'_, CancelToken>>,
     ) -> PyResult<String> {
-        let opts: FindDealOptions = match options_json.map(str::trim) {
-            None | Some("") => FindDealOptions::default(),
-            Some(j) => serde_json::from_str(j).map_err(py_err)?,
-        };
-        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let opts: FindDealOptions = protocol::parse_opts_json(options_json).map_err(py_err)?;
+        let flag = cancel_flag(cancel);
         let game = &self.game;
         run_interruptible(py, flag, |stop| {
-            to_json(&find_deal_with_cancel(game, &opts, stop))
+            protocol::to_json(&find_deal_with_cancel(game, &opts, stop))
         })
     }
 
     fn safe_steps_json(&self, state_json: &str) -> PyResult<String> {
         let s = self.parse_state(state_json)?;
-        Ok(to_json(&safe_steps(&self.game, &s)))
+        Ok(protocol::to_json(&safe_steps(&self.game, &s)))
     }
 
     fn autocomplete_json(&self, state_json: &str) -> PyResult<String> {
         let s = self.parse_state(state_json)?;
-        Ok(to_json(&autocomplete(&self.game, &s)))
+        Ok(protocol::to_json(&autocomplete(&self.game, &s)))
     }
 
     fn describe_step_json(&self, state_json: &str, step_json: &str) -> PyResult<String> {
         let s = self.parse_state(state_json)?;
         let step: Step = serde_json::from_str(step_json).map_err(py_err)?;
         let (details, next) = self.game.describe_step(&s, &step).map_err(py_err)?;
-        Ok(to_json(&serde_json::json!({
+        Ok(protocol::to_json(&serde_json::json!({
             "details": details,
             "state": self.game.state_to_data(&next),
         })))
@@ -430,7 +420,7 @@ impl NativeSolver {
         let s = self.parse_state(state_json)?;
         let steps: Vec<Step> = serde_json::from_str(steps_json).map_err(py_err)?;
         let details = self.game.describe_steps(&s, &steps).map_err(py_err)?;
-        Ok(to_json(&details))
+        Ok(protocol::to_json(&details))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -449,18 +439,18 @@ impl NativeSolver {
         let s = self.parse_state(state_json)?;
         let history: Vec<Step> = serde_json::from_str(history_json).map_err(py_err)?;
         let opts = build_solve_opts(max_states, strategy, timeout_ms, autoplay, false)?;
-        let flag = cancel.map(|c| Arc::clone(&c.borrow().flag));
+        let flag = cancel_flag(cancel);
         let game = &self.game;
         run_interruptible(py, flag, |stop| {
             last_winnable_with_cancel(game, &s, &history, &opts, stop)
         })?
-        .map(|r| to_json(&r))
+        .map(|r| protocol::to_json(&r))
         .map_err(py_err)
     }
 
     fn legal_steps_json(&self, state_json: &str) -> PyResult<String> {
         let s = self.parse_state(state_json)?;
-        Ok(to_json(&self.game.legal_steps(&s)))
+        Ok(protocol::to_json(&self.game.legal_steps(&s)))
     }
 
     fn play_step_json(&self, state_json: &str, step_json: &str) -> PyResult<String> {
@@ -487,6 +477,7 @@ impl NativeSolver {
 fn _dealbreaker(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(presets_json, m)?)?;
     m.add_function(wrap_pyfunction!(format_step_json, m)?)?;
+    m.add_function(wrap_pyfunction!(migrate_rules_json, m)?)?;
     m.add_class::<CancelToken>()?;
     m.add_class::<NativeSolver>()?;
     Ok(())
