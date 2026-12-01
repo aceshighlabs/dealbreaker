@@ -7,7 +7,7 @@ releases. Build values with their constructors (`Rules::new`, `GroupRules::new`,
 give `match`es on rule enums a wildcard arm. Changes to search heuristics or preset tuning may
 change which solution is found and how fast, never a verdict ("unsolvable" stays a proof).
 
-## [2.0.0] - Unreleased
+## 2.0.0
 
 See the [v1 to v2 Migration Guide](docs/how-to/migrate-v2.md) for step-by-step upgrade instructions and the full legacy field mapping table.
 
