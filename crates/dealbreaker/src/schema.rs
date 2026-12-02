@@ -4,32 +4,32 @@
 //! Use these schemas with editors (VS Code, JetBrains) or code generators so custom game JSON
 //! files get live autocomplete and validation.
 
-use schemars::schema::RootSchema;
+use schemars::Schema;
 
 use crate::{HintOptions, Rules, SolveOptions, StateData, Step};
 
 /// JSON Schema for [`Rules`] (custom game definitions).
-pub fn rules_schema() -> RootSchema {
+pub fn rules_schema() -> Schema {
     schemars::schema_for!(Rules)
 }
 
 /// JSON Schema for [`StateData`] (positions).
-pub fn state_schema() -> RootSchema {
+pub fn state_schema() -> Schema {
     schemars::schema_for!(StateData)
 }
 
 /// JSON Schema for [`Step`] (player-visible moves).
-pub fn step_schema() -> RootSchema {
+pub fn step_schema() -> Schema {
     schemars::schema_for!(Step)
 }
 
 /// JSON Schema for [`SolveOptions`].
-pub fn solve_options_schema() -> RootSchema {
+pub fn solve_options_schema() -> Schema {
     schemars::schema_for!(SolveOptions)
 }
 
 /// JSON Schema for [`HintOptions`].
-pub fn hint_options_schema() -> RootSchema {
+pub fn hint_options_schema() -> Schema {
     schemars::schema_for!(HintOptions)
 }
 

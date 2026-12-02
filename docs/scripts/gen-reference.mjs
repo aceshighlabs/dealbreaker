@@ -62,6 +62,9 @@ function formatType(prop, defs, anchorPrefix = "") {
     const parts = prop.oneOf.map((x) => formatType(x, defs, anchorPrefix));
     return parts.join(" \\| ");
   }
+  if (prop.const !== undefined) {
+    return `\`${JSON.stringify(prop.const)}\``;
+  }
   if (prop.enum) {
     return prop.enum.map((v) => `\`${JSON.stringify(v)}\``).join(" \\| ");
   }
@@ -69,6 +72,10 @@ function formatType(prop, defs, anchorPrefix = "") {
     return prop.type.map((t) => `\`${t}\``).join(" \\| ");
   }
   if (prop.type === "array") {
+    if (Array.isArray(prop.prefixItems)) {
+      const tuple = prop.prefixItems.map((x) => formatType(x, defs, anchorPrefix)).join(", ");
+      return `[${tuple}]`;
+    }
     const item = prop.items ? formatType(prop.items, defs, anchorPrefix) : "`any`";
     return `${item}[]`;
   }
@@ -113,7 +120,10 @@ function renderObjectTable(schema, defs, anchorPrefix = "") {
 function renderVariants(variants, defs, anchorPrefix = "") {
   const lines = [];
   for (const v of variants) {
-    if (v.type === "string" && v.enum && v.enum.length === 1) {
+    if (v.type === "string" && v.const !== undefined) {
+      const desc = v.description ? ` — ${v.description.replace(/\n+/g, " ").trim()}` : "";
+      lines.push(`- \`"${v.const}"\`${desc}`);
+    } else if (v.type === "string" && v.enum && v.enum.length === 1) {
       const desc = v.description ? ` — ${v.description.replace(/\n+/g, " ").trim()}` : "";
       lines.push(`- \`"${v.enum[0]}"\`${desc}`);
     } else if (v.type === "object" && v.properties) {
@@ -122,12 +132,19 @@ function renderVariants(variants, defs, anchorPrefix = "") {
       if (keys.length === 1) {
         const k = keys[0];
         const inner = v.properties[k];
-        const t = formatType(inner, defs, anchorPrefix);
-        lines.push(`- \`{ "${k}": ... }\` (${t})${desc}`);
+        if (inner.const !== undefined) {
+          lines.push(`- \`{ "${k}": ${JSON.stringify(inner.const)} }\`${desc}`);
+        } else {
+          const t = formatType(inner, defs, anchorPrefix);
+          lines.push(`- \`{ "${k}": ... }\` (${t})${desc}`);
+        }
       } else {
         const summary = keys
           .map((k) => {
             const inner = v.properties[k];
+            if (inner.const !== undefined) {
+              return `"${k}": ${JSON.stringify(inner.const)}`;
+            }
             if (inner.enum && inner.enum.length === 1) {
               return `"${k}": ${JSON.stringify(inner.enum[0])}`;
             }
@@ -171,7 +188,7 @@ function genRulesSchema() {
   const schema = JSON.parse(
     fs.readFileSync(path.join(ROOT, "docs/schemas/rules.schema.json"), "utf8")
   );
-  const defs = schema.definitions || {};
+  const defs = schema.$defs || schema.definitions || {};
 
   const parts = [
     "# Rules Schema Reference",
@@ -264,7 +281,7 @@ function genDataFormats() {
     const schema = JSON.parse(
       fs.readFileSync(path.join(ROOT, "docs/schemas", entry.file), "utf8")
     );
-    const defs = schema.definitions || {};
+    const defs = schema.$defs || schema.definitions || {};
     parts.push(`## ${entry.title}`);
     if (schema.description) {
       parts.push("", schema.description.trim());

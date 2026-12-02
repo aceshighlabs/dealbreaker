@@ -1,173 +1,157 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Step",
-  "description": "One step of a solution, as a player would make it. Automatic actions (turning up exposed cards, refilling from a reserve) follow each step and aren't listed.",
+  "description": "One step of a solution, as a player would make it. Automatic actions (turning up exposed\ncards, refilling from a reserve) follow each step and aren't listed.",
   "oneOf": [
     {
       "description": "Deal from the stock.",
       "type": "object",
-      "required": [
-        "type"
-      ],
       "properties": {
         "type": {
           "type": "string",
-          "enum": [
-            "deal"
-          ]
+          "const": "deal"
         }
-      }
+      },
+      "required": [
+        "type"
+      ]
     },
     {
       "description": "Turn the waste back over to form a new stock.",
       "type": "object",
-      "required": [
-        "type"
-      ],
       "properties": {
         "type": {
           "type": "string",
-          "enum": [
-            "redeal"
-          ]
+          "const": "redeal"
         }
-      }
+      },
+      "required": [
+        "type"
+      ]
     },
     {
       "description": "Move `count` cards from the top of `from` onto `to`.",
       "type": "object",
-      "required": [
-        "count",
-        "from",
-        "to",
-        "type"
-      ],
       "properties": {
         "count": {
           "type": "integer",
           "format": "uint16",
-          "minimum": 0.0
+          "maximum": 65535,
+          "minimum": 0
         },
         "from": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "to": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "type": {
           "type": "string",
-          "enum": [
-            "move"
-          ]
+          "const": "move"
         }
-      }
+      },
+      "required": [
+        "type",
+        "from",
+        "to",
+        "count"
+      ]
     },
     {
       "description": "Remove the top cards of these piles.",
       "type": "object",
-      "required": [
-        "piles",
-        "type"
-      ],
       "properties": {
         "piles": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/PileRef"
+            "$ref": "#/$defs/PileRef"
           }
         },
         "type": {
           "type": "string",
-          "enum": [
-            "remove"
-          ]
+          "const": "remove"
         }
-      }
+      },
+      "required": [
+        "type",
+        "piles"
+      ]
     },
     {
       "description": "Move the single card at position `index` (0 = bottom) of `from` onto `to`.",
       "type": "object",
-      "required": [
-        "from",
-        "index",
-        "to",
-        "type"
-      ],
       "properties": {
         "from": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "index": {
           "type": "integer",
           "format": "uint16",
-          "minimum": 0.0
+          "maximum": 65535,
+          "minimum": 0
         },
         "to": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "type": {
           "type": "string",
-          "enum": [
-            "pick"
-          ]
+          "const": "pick"
         }
-      }
+      },
+      "required": [
+        "type",
+        "from",
+        "to",
+        "index"
+      ]
     },
     {
       "description": "Deal one card from a secondary stock `from` onto `to`.",
       "type": "object",
-      "required": [
-        "from",
-        "to",
-        "type"
-      ],
       "properties": {
         "from": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "to": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "type": {
           "type": "string",
-          "enum": [
-            "deal_secondary"
-          ]
+          "const": "deal_secondary"
         }
-      }
+      },
+      "required": [
+        "type",
+        "from",
+        "to"
+      ]
     },
     {
       "description": "Take the second card from the top of `from` and put it on `to`, leaving the top card.",
       "type": "object",
-      "required": [
-        "from",
-        "to",
-        "type"
-      ],
       "properties": {
         "from": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "to": {
-          "$ref": "#/definitions/PileRef"
+          "$ref": "#/$defs/PileRef"
         },
         "type": {
           "type": "string",
-          "enum": [
-            "extract"
-          ]
+          "const": "extract"
         }
-      }
+      },
+      "required": [
+        "type",
+        "from",
+        "to"
+      ]
     }
   ],
-  "definitions": {
+  "$defs": {
     "PileRef": {
       "description": "A pile, named by its group and its index within the group (from 0).",
       "type": "object",
-      "required": [
-        "group",
-        "index"
-      ],
       "properties": {
         "group": {
           "type": "string"
@@ -175,9 +159,14 @@
         "index": {
           "type": "integer",
           "format": "uint16",
-          "minimum": 0.0
+          "maximum": 65535,
+          "minimum": 0
         }
-      }
+      },
+      "required": [
+        "group",
+        "index"
+      ]
     }
   }
 }

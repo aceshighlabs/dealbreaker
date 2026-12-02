@@ -1,73 +1,65 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "HintOptions",
   "description": "Hint settings.",
   "type": "object",
   "properties": {
     "max_candidates": {
       "description": "Maximum ranked candidates returned by [`hints`] (default 3).",
-      "default": 3,
       "type": "integer",
       "format": "uint",
-      "minimum": 0.0
+      "default": 3,
+      "minimum": 0
     },
     "samples": {
       "description": "Random guesses at the hidden cards (ignored when nothing is hidden).",
-      "default": 16,
       "type": "integer",
       "format": "uint32",
-      "minimum": 0.0
+      "default": 16,
+      "minimum": 0
     },
     "seed": {
-      "default": 0,
       "type": "integer",
       "format": "uint64",
-      "minimum": 0.0
+      "default": 0,
+      "minimum": 0
     },
     "solve": {
       "description": "Search options for each guess. Its `max_states` is the budget for each guess.",
+      "$ref": "#/$defs/SolveOptions",
       "default": {
         "autoplay": true,
         "max_states": 100000,
         "shorten": true,
         "strategy": "auto"
-      },
-      "allOf": [
-        {
-          "$ref": "#/definitions/SolveOptions"
-        }
-      ]
+      }
     }
   },
-  "definitions": {
+  "$defs": {
     "SolveOptions": {
       "description": "Search limits and knobs.",
       "type": "object",
       "properties": {
         "autoplay": {
           "description": "Play provably safe foundation moves automatically (when the rules allow it).",
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "max_states": {
           "description": "Stop after visiting this many distinct positions.",
-          "default": 2000000,
           "type": "integer",
           "format": "uint64",
-          "minimum": 0.0
+          "default": 2000000,
+          "minimum": 0
         },
         "shorten": {
           "description": "Shorten winning lines by cutting out detours (default true).",
-          "default": true,
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "strategy": {
-          "default": "auto",
-          "allOf": [
-            {
-              "$ref": "#/definitions/Strategy"
-            }
-          ]
+          "$ref": "#/$defs/Strategy",
+          "default": "auto"
         },
         "timeout_ms": {
           "description": "Stop after this many milliseconds of wall-clock time.",
@@ -76,7 +68,7 @@
             "null"
           ],
           "format": "uint64",
-          "minimum": 0.0
+          "minimum": 0
         }
       }
     },
@@ -86,23 +78,17 @@
         {
           "description": "Depth-first, heuristic ordering. Can prove unsolvability.",
           "type": "string",
-          "enum": [
-            "depth_first"
-          ]
+          "const": "depth_first"
         },
         {
           "description": "Best-first by heuristic. Can also prove unsolvability, at a higher memory cost.",
           "type": "string",
-          "enum": [
-            "best_first"
-          ]
+          "const": "best_first"
         },
         {
           "description": "Best-first for a share of the budget, then depth-first with the rest.",
           "type": "string",
-          "enum": [
-            "auto"
-          ]
+          "const": "auto"
         }
       ]
     }

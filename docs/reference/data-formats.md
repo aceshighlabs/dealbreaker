@@ -6,9 +6,12 @@ JSON schemas for positions, moves, and search/hint options—used consistently a
 
 ## Position (`StateData`)
 
-A position keyed by group name. Each group is a list of piles, each pile a list of cards bottom first, written like `"AS"`, `"10H"` or `"~KC"` (face down).
+A position keyed by group name. Each group is a list of piles, each pile a list of cards
+bottom first, written like `"AS"`, `"10H"` or `"~KC"` (face down).
 
-```json { "piles": { "tableau": [["~5H", "KS"], ["QD"]], "foundation": [[], [], [], []] } } ```
+```json
+{ "piles": { "tableau": [["~5H", "KS"], ["QD"]], "foundation": [[], [], [], []] } }
+```
 
 Groups left out are empty.
 
@@ -22,10 +25,11 @@ Groups left out are empty.
 
 ## Move / Action (`Step`)
 
-One step of a solution, as a player would make it. Automatic actions (turning up exposed cards, refilling from a reserve) follow each step and aren't listed.
+One step of a solution, as a player would make it. Automatic actions (turning up exposed
+cards, refilling from a reserve) follow each step and aren't listed.
 
-- `{ "type": ... }` (`"deal"`) — Deal from the stock.
-- `{ "type": ... }` (`"redeal"`) — Turn the waste back over to form a new stock.
+- `{ "type": "deal" }` — Deal from the stock.
+- `{ "type": "redeal" }` — Turn the waste back over to form a new stock.
 - `{ "count", "from", "to", "type": "move" }` — Move `count` cards from the top of `from` onto `to`.
 
 | Field | Type | Default | Description |

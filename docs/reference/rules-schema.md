@@ -252,13 +252,13 @@ How cards are built on one another.
 | `blocked_ranks` | `integer`[] | — | Nothing may be built on cards of these ranks (Golf: kings). |
 | `by` *(required)* | [BuildBy](#buildby) | — |  |
 | `dir` | [Dir](#dir) | `"down"` |  |
-| `extra_over` | `any`[][] | — | `(under, over)` rank pairs that also build, in that order only, whatever the direction (Napoleon's Tomb: a six goes on an ace). |
-| `extra_pairs` | `any`[][] | — | Pairs of ranks that also build on each other, in either order, whatever the direction (Striptease: jack and king). |
+| `extra_over` | [`integer`, `integer`][] | — | `(under, over)` rank pairs that also build, in that order only, whatever the direction (Napoleon's Tomb: a six goes on an ace). |
+| `extra_pairs` | [`integer`, `integer`][] | — | Pairs of ranks that also build on each other, in either order, whatever the direction (Striptease: jack and king). |
 | `gap_ranks` | `integer`[] | — | With a stripped pack: ranks that are not adjacent to the pack rank just below them (an ace-and-7-to-king pack: `[7]`). Applies to `step` 1 builds. |
-| `not_over` | `any`[][] | — | `(under, over)` rank pairs that never build, in that order, though the step would allow them (an ace never goes on a three in a step-2 build). |
+| `not_over` | [`integer`, `integer`][] | — | `(under, over)` rank pairs that never build, in that order, though the step would allow them (an ace never goes on a three in a step-2 build). |
 | `step` | `integer` | — | Ranks between consecutive cards (default 1). |
 | `suit_cycle` | [Suit](#suit)[] | — | With `by: suit_cycle`: the suits in the order they follow each other. |
-| `suit_steps` | `any`[][] | — | Per-suit override of `step`, keyed by the suit of the lower card (the build step of a suit-matched build differing by suit). Suits not listed use `step`. |
+| `suit_steps` | [[Suit](#suit), `integer`][] | — | Per-suit override of `step`, keyed by the suit of the lower card (the build step of a suit-matched build differing by suit). Suits not listed use `step`. |
 | `wrap` | `boolean` | — | The sequence wraps: king to ace and ace to king. |
 
 ### BuildBy {#buildby}
@@ -340,7 +340,8 @@ Overlapping piles: a pile is playable only once every pile covering it is empty.
 
 ### PileOverride {#pileoverride}
 
-Rules for some piles of a group that differ from the group's. Fields left out keep the group's value.
+Rules for some piles of a group that differ from the group's. Fields left out keep the
+group's value.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -448,7 +449,8 @@ How a redeal deals the gathered cards.
 
 One step of the opening deal.
 
-Cards come off the shuffled pack in order. With `count` or `counts`, they are dealt in rows: one card to each selected pile, then the next row, as a person would deal them.
+Cards come off the shuffled pack in order. With `count` or `counts`, they are dealt in rows:
+one card to each selected pile, then the next row, as a person would deal them.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -496,7 +498,8 @@ Card-removal mechanics.
 
 ### RemovalKind {#removalkind}
 
-Jokers are wild in removals: a joker pairs with any card (another joker too) and stands for any one rank of a set. `lower_of_suit` ignores them.
+Jokers are wild in removals: a joker pairs with any card (another joker too) and stands for
+any one rank of a set. `lower_of_suit` ignores them.
 
 - `{ "pairs_sum": ... }` (`object`) — Remove two playable cards whose ranks add up to `total` (Pyramid: 13), or one card whose rank is listed in `alone` (Pyramid: kings).
 - `"lower_of_suit"` — Remove a playable card when another playable card is of the same suit and higher in the pack's rank order (Aces Up).
@@ -532,7 +535,9 @@ How a position is scored.
 
 How a hand (the cards in one row or column) scores.
 
-A joker in a hand counts as whichever card scores that hand best. Each hand is valued on its own, so a joker shared by a row and a column (or a joker starter) may stand for different cards in each.
+A joker in a hand counts as whichever card scores that hand best. Each hand is valued on its
+own, so a joker shared by a row and a column (or a joker starter) may stand for different
+cards in each.
 
 - `{ "poker": ... }` ([PokerTable](#pokertable)) — As a poker hand: its best five-card poker combination. Straights and flushes need five cards; pairs and sets count in a line of any length.
 - `{ "cribbage": ... }` ([CribbageRules](#cribbagerules)) — As a cribbage hand, together with a shared starter card (Cribbage Squares).
@@ -551,7 +556,8 @@ Points for each poker hand: a named table or explicit points.
 
 ### PokerPoints {#pokerpoints}
 
-Points per poker hand. A hand counts as its highest-ranking combination (in the usual poker order), whatever the points.
+Points per poker hand. A hand counts as its highest-ranking combination (in the usual poker
+order), whatever the points.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -567,7 +573,9 @@ Points per poker hand. A hand counts as its highest-ranking combination (in the 
 
 ### CribbageRules {#cribbagerules}
 
-Cribbage scoring. Each line is a hand; once every pile of the grid holds a card, the starter joins every hand as a fifth card. Fifteens, pairs and runs count in a line of any length; a flush needs a full line of at least four cards.
+Cribbage scoring. Each line is a hand; once every pile of the grid holds a card, the
+starter joins every hand as a fifth card. Fifteens, pairs and runs count in a line of any
+length; a flush needs a full line of at least four cards.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -614,7 +622,9 @@ When the game is won.
 
 ### SearchHints {#searchhints}
 
-Heuristic weights and search tuning. They change how fast the solver finds a win (or how soon it gives up), never whether a position is judged winnable. Every field has a neutral default.
+Heuristic weights and search tuning. They change how fast the solver finds a win (or how
+soon it gives up), never whether a position is judged winnable. Every field has a neutral
+default.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -628,7 +638,9 @@ Heuristic weights and search tuning. They change how fast the solver finds a win
 
 ### AsideRule {#asiderule}
 
-One set-aside rule: it fires for a dealt card of one of `ranks`, or (with `rank_matches_pile`) whose rank is the position of the pile in the selection (the ace for the first, the two for the second, and so on).
+One set-aside rule: it fires for a dealt card of one of `ranks`, or (with
+`rank_matches_pile`) whose rank is the position of the pile in the selection (the ace for
+the first, the two for the second, and so on).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -690,7 +702,9 @@ How a counter changes.
 
 Counter rules: two small signed counters kept with the position.
 
-`updates` change a counter when an event happens (a stock deal, a move between two groups); `gates` forbid an event unless a condition holds. Conditions are tested on the position before the event. Counters are part of the position (hashed, and saved in position data).
+`updates` change a counter when an event happens (a stock deal, a move between two groups);
+`gates` forbid an event unless a condition holds. Conditions are tested on the position
+before the event. Counters are part of the position (hashed, and saved in position data).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -713,7 +727,10 @@ A counter change.
 
 Extra redeals earned dynamically from card counts in paired piles across `groups`.
 
-Each group in `groups` must have the same even pile count `n`. For each index `i`, the pile counts across `groups` are summed, and consecutive sums `(a, b)` are paired: if `a + b >= 2 * threshold`, add 2 extra redeals; else if `a >= threshold || b >= threshold`, add 1. The total redeals (`stock.redeals + bonus`) is capped at `max_redeals` if set.
+Each group in `groups` must have the same even pile count `n`. For each index `i`, the pile
+counts across `groups` are summed, and consecutive sums `(a, b)` are paired: if
+`a + b >= 2 * threshold`, add 2 extra redeals; else if `a >= threshold || b >= threshold`, add
+1. The total redeals (`stock.redeals + bonus`) is capped at `max_redeals` if set.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -745,7 +762,8 @@ Rules for choosing the foundation base rank on the opening move.
 
 ### ClearTops {#cleartops}
 
-When every pile of the group holds a card and the top cards' ranks (ace 1 ... king 13) add up to `sum`, each top card goes to the `to` group (Ninety-One).
+When every pile of the group holds a card and the top cards' ranks (ace 1 ... king 13) add
+up to `sum`, each top card goes to the `to` group (Ninety-One).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -765,7 +783,10 @@ How a `rest` deal step picks each card's pile.
 
 A move that draws out the second card of a pile, leaving the top card where it is.
 
-A pile of group `from` with at least two cards may send its second card to the first pile that accepts it, trying the groups of `to` in order (piles in order within a group, never the pile itself). Limit how often with [`AuxEvent::Extract`] gates and updates. Piles are not symmetric, since which pile is first matters.
+A pile of group `from` with at least two cards may send its second card to the first pile
+that accepts it, trying the groups of `to` in order (piles in order within a group, never
+the pile itself). Limit how often with [`AuxEvent::Extract`] gates and updates. Piles are
+not symmetric, since which pile is first matters.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -774,7 +795,8 @@ A pile of group `from` with at least two cards may send its second card to the f
 
 ### FirstRoundBan {#firstroundban}
 
-Cards from some piles of a group may not go to some piles of this group until the stock or redeal has been used once (St. Helena's foundations).
+Cards from some piles of a group may not go to some piles of this group until the stock or
+redeal has been used once (St. Helena's foundations).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -784,7 +806,8 @@ Cards from some piles of a group may not go to some piles of this group until th
 
 ### FlushAtLen {#flushatlen}
 
-When a pile reaches `len` cards, optionally pull one card from `pull_from` onto it, then flush all cards of the pile (bottom-to-top) onto `to[0]`.
+When a pile reaches `len` cards, optionally pull one card from `pull_from` onto it, then flush
+all cards of the pile (bottom-to-top) onto `to[0]`.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -822,7 +845,9 @@ Which pile of a group is the only one whose cards may move.
 
 ### LeaveRefill {#leaverefill}
 
-Part of [`GroupRules::refill_group_on_leave`]: one face-up card from the stock goes onto each empty pile of `group`, in order. If the stock runs out first and `reshuffle_from` still holds cards, they are turned over, shuffled into the stock, and the refilling goes on.
+Part of [`GroupRules::refill_group_on_leave`]: one face-up card from the stock goes onto each
+empty pile of `group`, in order. If the stock runs out first and `reshuffle_from` still holds
+cards, they are turned over, shuffled into the stock, and the refilling goes on.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -831,7 +856,9 @@ Part of [`GroupRules::refill_group_on_leave`]: one face-up card from the stock g
 
 ### PairFlush {#pairflush}
 
-Part of [`GroupRules::pair_flush`]: a two-card pile whose bottom card has a rank in `bottom_ranks` is cleared into the pile of group `to` that belongs to the bottom card's suit (`to` has one pile per suit of the pack, in the pack's suit order).
+Part of [`GroupRules::pair_flush`]: a two-card pile whose bottom card has a rank in
+`bottom_ranks` is cleared into the pile of group `to` that belongs to the bottom card's suit
+(`to` has one pile per suit of the pack, in the pack's suit order).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -843,7 +870,18 @@ Part of [`GroupRules::pair_flush`]: a two-card pile whose bottom card has a rank
 
 Rounds of cribbage play, scored one round at a time.
 
-A round starts when the stock deals: `crib_down` cards go face down on the first piles of the crib, then one card on each of the first `hand_size` piles of the first hand. The player moves cards from a hand into the crib (a card leaves the hand only while no later hand has been dealt). When the crib is full and the first `keep` piles of every hand hold cards, the round is scored by itself: the crib is turned face up, the top card of the stock becomes the starter (on the `starter` pile), and the crib and each hand are scored as cribbage hands with that starter. The points, and `heels` if the starter is a jack, are added to a running total kept in counter 0. The stock deals again only once a round has been scored and the stock holds enough for another; that deal first sweeps the previous round to the `discard` pile (the last hand's piles last to first, then the first hand's, then the crib's, then the starter) and starts the next. Counter 0 of [`Rules::aux`] is the running total, so the position hashes it; don't combine with `aux` rules. Piles of these groups aren't symmetric.
+A round starts when the stock deals: `crib_down` cards go face down on the first piles of
+the crib, then one card on each of the first `hand_size` piles of the first hand. The player
+moves cards from a hand into the crib (a card leaves the hand only while no later hand has
+been dealt). When the crib is full and the first `keep` piles of every hand hold cards, the
+round is scored by itself: the crib is turned face up, the top card of the stock becomes the
+starter (on the `starter` pile), and the crib and each hand are scored as cribbage hands
+with that starter. The points, and `heels` if the starter is a jack, are added to a running
+total kept in counter 0. The stock deals again only once a round has been scored and the
+stock holds enough for another; that deal first sweeps the previous round to the `discard`
+pile (the last hand's piles last to first, then the first hand's, then the crib's, then the
+starter) and starts the next. Counter 0 of [`Rules::aux`] is the running total, so the
+position hashes it; don't combine with `aux` rules. Piles of these groups aren't symmetric.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -878,9 +916,13 @@ Cards a [`DealStep`] sets aside while dealing.
 
 ### StagedEmpty {#stagedempty}
 
-Part of [`GroupRules::staged_empty`]. Empty piles of the group open strictly in index order (`i - 1` must be non-empty). The first `stride` piles must each take a distinct suit, and every pile `i >= stride` must match the suit of pile `i - stride`. In addition, a card may start an empty pile only when:
+Part of [`GroupRules::staged_empty`]. Empty piles of the group open strictly in index order
+(`i - 1` must be non-empty). The first `stride` piles must each take a distinct suit, and
+every pile `i >= stride` must match the suit of pile `i - stride`. In addition, a card may
+start an empty pile only when:
 
-- no pile in `source` has a face-up top card of the same suit with a strictly lower rank, and - no non-empty pile in this group can currently accept the card under its build rule.
+- no pile in `source` has a face-up top card of the same suit with a strictly lower rank, and
+- no non-empty pile in this group can currently accept the card under its build rule.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -889,7 +931,11 @@ Part of [`GroupRules::staged_empty`]. Empty piles of the group open strictly in 
 
 ### Staging {#staging}
 
-Part of [`GroupRules::staging`]. Cards below `court_from` (rank 1 = ace) are pips and count for their rank; the rest are courts and count for nothing. A pile is cleared, all at once, into the first pile of group `to` when it holds exactly the `court_set` ranks (if given), or when its pips sum to `pip_sum` with `pip_courts` courts among its cards. The pile takes any card, subject to the optional limits below.
+Part of [`GroupRules::staging`]. Cards below `court_from` (rank 1 = ace) are pips and count
+for their rank; the rest are courts and count for nothing. A pile is cleared, all at once, into
+the first pile of group `to` when it holds exactly the `court_set` ranks (if given), or when its
+pips sum to `pip_sum` with `pip_courts` courts among its cards. The pile takes any card,
+subject to the optional limits below.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -907,7 +953,10 @@ Part of [`GroupRules::staging`]. Cards below `court_from` (rank 1 = ace) are pip
 
 A limit on the total of a pile.
 
-A card adds its `values` entry (ranks 1 to 13) to the pile's total. Cards of a `lift_rank` add nothing, but while the pile holds one, a total below `target` counts as `target`. A card may be added only if the total then stays at most `target`, and a pile that reaches `max_cards` must total exactly `target`.
+A card adds its `values` entry (ranks 1 to 13) to the pile's total. Cards of a `lift_rank`
+add nothing, but while the pile holds one, a total below `target` counts as `target`. A
+card may be added only if the total then stays at most `target`, and a pile that reaches
+`max_cards` must total exactly `target`.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -925,11 +974,17 @@ When two piles in the same group may swap their contents on a move from one to t
 
 ### TieredSet {#tieredset}
 
-Part of [`GroupRules::tiered_set`]. A card is worth its rank (ace 1 to king 13), a joker `joker_value`. The first face-up card of a pile is its base, and what a card needs depends on how many cards are face up on the pile:
+Part of [`GroupRules::tiered_set`]. A card is worth its rank (ace 1 to king 13), a joker
+`joker_value`. The first face-up card of a pile is its base, and what a card needs depends on
+how many cards are face up on the pile:
 
-- one: its value plus `bonus` must reach the base's value; - two: its value plus the value of the second card must reach the base's value; - three: it must be of the base's suit, or a joker.
+- one: its value plus `bonus` must reach the base's value;
+- two: its value plus the value of the second card must reach the base's value;
+- three: it must be of the base's suit, or a joker.
 
-Nothing goes onto an empty pile. As soon as four cards are face up, those four move to `to` and the card below them (if any) is turned up by the usual flipping. The group needs a build rule other than `none` (`any` is the natural choice); the tiers replace its other tests.
+Nothing goes onto an empty pile. As soon as four cards are face up, those four move to `to`
+and the card below them (if any) is turned up by the usual flipping. The group needs a build
+rule other than `none` (`any` is the natural choice); the tiers replace its other tests.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

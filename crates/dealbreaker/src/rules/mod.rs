@@ -42,11 +42,11 @@ impl<'de> Deserialize<'de> for IgnoredSchema {
 
 #[cfg(feature = "schema")]
 impl schemars::JsonSchema for IgnoredSchema {
-    fn schema_name() -> String {
-        "SchemaUri".to_string()
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("SchemaUri")
     }
 
-    fn json_schema(gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+    fn json_schema(gen: &mut schemars::SchemaGenerator) -> schemars::Schema {
         <Option<String>>::json_schema(gen)
     }
 }
