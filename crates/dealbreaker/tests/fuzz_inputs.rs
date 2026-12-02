@@ -803,20 +803,36 @@ fn cond_dsl_adversarial_compile_and_randomized_eval() {
     assert!(cc_all.eval(&kl, &ks, 2, None));
     assert!(!cc_any.eval(&kl, &ks, 2, None));
 
-    // 3. Deeply nested Not / All / Any trees round-trip, compile, and evaluate without overflow.
-    let mut deep = Cond::Empty(Target::Stock);
-    for i in 0..48 {
-        deep = match i % 3 {
-            0 => Cond::Not(Box::new(deep)),
-            1 => Cond::All(vec![deep, Cond::Round { cmp: Cmp::Ge, n: 0 }]),
-            _ => Cond::Any(vec![Cond::Latch, deep]),
+    // 3. Deeply nested Not / All / Any trees round-trip JSON cleanly; trees within the
+    //    depth cap (32) compile and evaluate without overflow, while deeper trees (48) are
+    //    rejected with CapacityExceeded.
+    let mut at_cap = Cond::Empty(Target::Stock);
+    for i in 0..32 {
+        at_cap = match i % 3 {
+            0 => Cond::Not(Box::new(at_cap)),
+            1 => Cond::All(vec![at_cap, Cond::Round { cmp: Cmp::Ge, n: 0 }]),
+            _ => Cond::Any(vec![Cond::Latch, at_cap]),
         };
     }
-    let deep_json = serde_json::to_string(&deep).unwrap();
+    let at_cap_json = serde_json::to_string(&at_cap).unwrap();
+    let at_cap_back: Cond = serde_json::from_str(&at_cap_json).unwrap();
+    assert_eq!(at_cap_back, at_cap);
+    let compiled_cap = CompiledCond::compile(&kl, 3, &at_cap_back).unwrap();
+    let _ = compiled_cap.eval(&kl, &ks, 2, Some(0));
+
+    let mut too_deep = at_cap;
+    for i in 32..48 {
+        too_deep = match i % 3 {
+            0 => Cond::Not(Box::new(too_deep)),
+            1 => Cond::All(vec![too_deep, Cond::Round { cmp: Cmp::Ge, n: 0 }]),
+            _ => Cond::Any(vec![Cond::Latch, too_deep]),
+        };
+    }
+    let deep_json = serde_json::to_string(&too_deep).unwrap();
     let deep_back: Cond = serde_json::from_str(&deep_json).unwrap();
-    assert_eq!(deep_back, deep);
-    let compiled_deep = CompiledCond::compile(&kl, 3, &deep_back).unwrap();
-    let _ = compiled_deep.eval(&kl, &ks, 2, Some(0));
+    assert_eq!(deep_back, too_deep);
+    let deep_err = CompiledCond::compile(&kl, 3, &deep_back).unwrap_err();
+    assert_eq!(deep_err.kind, RulesErrorKind::CapacityExceeded);
 
     // 4. Out-of-range group indices, nonexistent group names, out-of-range pile indices,
     //    incompatible slice / same_index / aux slot must return Err cleanly.
