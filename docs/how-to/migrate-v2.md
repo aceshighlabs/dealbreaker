@@ -39,7 +39,7 @@ Its `Display` format is `"invalid rules at <path>: <message>"` (or `"invalid rul
 
 - **Removed no-op `json` Cargo feature:** JSON serialization and deserialization are now always enabled on `dealbreaker`; remove `features = ["json"]` from your `Cargo.toml` if present.
 - **Rules module split:** `dealbreaker::rules` is organized into `cond`, `deal`, `group`, `stock`, and `migrate` submodules, all re-exported from `dealbreaker::rules` (and `dealbreaker::*`) for normal callers.
-- **Cooperative clock support for `timeout_ms`:** `dealbreaker-wasm` now enforces `SolveOptions::timeout_ms` inside WebAssembly `solve()` and `best()` via `Date.now()` using the hidden `solve_with_clock` / `maximize_with_clock` entry points.
+- **Cooperative clock support for `timeout_ms`:** `dealbreaker-wasm` now enforces `SolveOptions::timeout_ms` across all WebAssembly search endpoints (`solve()`, `best()`, `hint()`, `hints()`, `grade()`, `findDeal()`, and `lastWinnable()`) via `Date.now()` using hidden `*_with_clock` entry points.
 - **New `Step` variants and `StateData.aux`:** `Step` includes `pick`, `deal_secondary`, and `extract` variants, and `StateData` exposes optional `aux?: [number, number]` counters across TS/Python/schema types.
 
 ## Automated JSON Migration
@@ -255,6 +255,6 @@ let stock = StockRules::to("waste")
 
 Remember that `Cond`, `Target`, `Cmp`, `RulesError`, and `RulesErrorKind` are `#[non_exhaustive]`—include a wildcard arm (`_ => ...`) when matching on them.
 
-### Cooperative Timeouts (`solve_with_clock` / `maximize_with_clock`)
+### Cooperative Timeouts (`*_with_clock`)
 
-Standard Rust callers continue to use `solve`, `solve_with_cancel`, `maximize`, `maximize_with_cancel`, and `SolveOptions::timeout_ms`. For `wasm32` or custom environments without `std::time::Instant`, `dealbreaker::solver::{solve_with_clock, maximize_with_clock}` accept an optional `now_ms: Option<&dyn Fn() -> u64>` clock callback alongside `cancel: Option<&AtomicBool>`.
+Standard Rust callers continue to use `solve`, `solve_with_cancel`, `maximize`, `maximize_with_cancel`, `hint`, `hints`, `grade`, `find_deal`, `last_winnable`, and `SolveOptions::timeout_ms`. For `wasm32` or custom environments without `std::time::Instant`, hidden `*_with_clock` entry points (`solver::{solve_with_clock, maximize_with_clock, last_winnable_with_clock}`, `hint::{hint_with_clock, hints_with_clock}`, `grade::{grade_with_clock, find_deal_with_clock}`) accept an optional `now_ms` clock callback alongside `cancel: Option<&AtomicBool>`.

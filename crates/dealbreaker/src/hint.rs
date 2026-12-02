@@ -13,9 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::game::{Game, State, Step};
 use crate::rng::Rng;
-use crate::solver::{
-    maximize, maximize_with_cancel, solve, solve_with_cancel, Outcome, SolveOptions,
-};
+use crate::solver::{maximize_with_clock, solve_with_clock, Outcome, SolveOptions};
 
 fn default_max_candidates() -> usize {
     3
@@ -111,7 +109,7 @@ pub struct HintReport {
 /// Recommend a next step without looking at face-down cards. `None` if no guess could be won
 /// within the budget.
 pub fn hint(game: &Game, state: &State, opts: &HintOptions) -> Option<Hint> {
-    hints_inner(game, state, opts, None)
+    hints_inner(game, state, opts, None, None)
         .candidates
         .into_iter()
         .next()
@@ -128,7 +126,22 @@ pub fn hint_with_cancel(
     opts: &HintOptions,
     cancel: &AtomicBool,
 ) -> Option<Hint> {
-    hints_inner(game, state, opts, Some(cancel))
+    hints_inner(game, state, opts, Some(cancel), None)
+        .candidates
+        .into_iter()
+        .next()
+}
+
+/// Like [`hint`], using an optional cooperative clock hook (`now_ms`) to enforce `timeout_ms`.
+#[doc(hidden)]
+pub fn hint_with_clock(
+    game: &Game,
+    state: &State,
+    opts: &HintOptions,
+    cancel: Option<&AtomicBool>,
+    now_ms: Option<&(dyn Fn() -> u64 + Sync)>,
+) -> Option<Hint> {
+    hints_inner(game, state, opts, cancel, now_ms)
         .candidates
         .into_iter()
         .next()
@@ -137,7 +150,7 @@ pub fn hint_with_cancel(
 /// Recommend up to [`HintOptions::max_candidates`] ranked next steps without looking at
 /// face-down cards, along with sample outcome counts (solved / unsolvable / gave up).
 pub fn hints(game: &Game, state: &State, opts: &HintOptions) -> HintReport {
-    hints_inner(game, state, opts, None)
+    hints_inner(game, state, opts, None, None)
 }
 
 /// Like [`hints`], stopping early if `cancel` becomes `true`.
@@ -147,7 +160,19 @@ pub fn hints_with_cancel(
     opts: &HintOptions,
     cancel: &AtomicBool,
 ) -> HintReport {
-    hints_inner(game, state, opts, Some(cancel))
+    hints_inner(game, state, opts, Some(cancel), None)
+}
+
+/// Like [`hints`], using an optional cooperative clock hook (`now_ms`) to enforce `timeout_ms`.
+#[doc(hidden)]
+pub fn hints_with_clock(
+    game: &Game,
+    state: &State,
+    opts: &HintOptions,
+    cancel: Option<&AtomicBool>,
+    now_ms: Option<&(dyn Fn() -> u64 + Sync)>,
+) -> HintReport {
+    hints_inner(game, state, opts, cancel, now_ms)
 }
 
 fn empty_report() -> HintReport {
@@ -165,6 +190,7 @@ fn hints_inner(
     state: &State,
     opts: &HintOptions,
     cancel: Option<&AtomicBool>,
+    now_ms: Option<&(dyn Fn() -> u64 + Sync)>,
 ) -> HintReport {
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return empty_report();
@@ -215,7 +241,9 @@ fn hints_inner(
         guess
     };
     if game.is_scored() {
-        return scored_hints(game, state, opts, samples, cancel, || guess(&mut rng));
+        return scored_hints(game, state, opts, samples, cancel, now_ms, || {
+            guess(&mut rng)
+        });
     }
     #[cfg(feature = "parallel")]
     enum SampleOutcome {
@@ -247,10 +275,8 @@ fn hints_inner(
                     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                         return None;
                     }
-                    let r = match cancel {
-                        Some(c) => solve_with_cancel(game, g, &opts.solve, c),
-                        None => solve(game, g, &opts.solve),
-                    };
+                    let clock = now_ms.map(|f| f as &dyn Fn() -> u64);
+                    let r = solve_with_clock(game, g, &opts.solve, cancel, clock);
                     let outcome = match r.outcome {
                         Outcome::Solved(moves) => {
                             SampleOutcome::Solved(game.steps(g, &moves).into_iter().next())
@@ -290,10 +316,8 @@ fn hints_inner(
             break;
         }
         let guess = guess(&mut rng);
-        let r = match cancel {
-            Some(c) => solve_with_cancel(game, &guess, &opts.solve, c),
-            None => solve(game, &guess, &opts.solve),
-        };
+        let clock = now_ms.map(|f| f as &dyn Fn() -> u64);
+        let r = solve_with_clock(game, &guess, &opts.solve, cancel, clock);
         tried += 1;
         match r.outcome {
             Outcome::Solved(moves) => {
@@ -345,6 +369,7 @@ fn scored_hints(
     opts: &HintOptions,
     samples: u32,
     cancel: Option<&AtomicBool>,
+    now_ms: Option<&(dyn Fn() -> u64 + Sync)>,
     mut guess: impl FnMut() -> State,
 ) -> HintReport {
     let moves = game.distinct_moves(state);
@@ -404,10 +429,8 @@ fn scored_hints(
                         if game.play(&mut s, m).is_err() {
                             continue;
                         }
-                        let r = match cancel {
-                            Some(c) => maximize_with_cancel(game, &s, &per, c),
-                            None => maximize(game, &s, &per),
-                        };
+                        let clock = now_ms.map(|f| f as &dyn Fn() -> u64);
+                        let r = maximize_with_clock(game, &s, &per, cancel, clock);
                         scores[i].0 = r.score as u64;
                         if game.target_score().is_some_and(|t| r.score >= t) {
                             scores[i].1 = 1;
@@ -442,10 +465,8 @@ fn scored_hints(
                 if game.play(&mut s, m).is_err() {
                     continue;
                 }
-                let r = match cancel {
-                    Some(c) => maximize_with_cancel(game, &s, &per, c),
-                    None => maximize(game, &s, &per),
-                };
+                let clock = now_ms.map(|f| f as &dyn Fn() -> u64);
+                let r = maximize_with_clock(game, &s, &per, cancel, clock);
                 sample_scores[i].0 = r.score as u64;
                 if game.target_score().is_some_and(|t| r.score >= t) {
                     sample_scores[i].1 = 1;

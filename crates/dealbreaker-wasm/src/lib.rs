@@ -12,14 +12,17 @@
 //! Positions and steps use the formats documented in the core crate (`StateData`, `Step`).
 
 use dealbreaker::{
-    autocomplete, find_deal, grade, hint, hints, last_winnable, microsoft_deal, presets,
+    autocomplete,
+    grade::{find_deal_with_clock, grade_with_clock},
+    hint::{hint_with_clock, hints_with_clock},
+    microsoft_deal, presets,
     protocol::{
         format_step_json, parse_cards_json, parse_opts_json, presets_json, to_json, BestOut,
         SolveOut,
     },
     rules::migrate::migrate_v1_json,
     safe_steps,
-    solver::{maximize_with_clock, solve_with_clock},
+    solver::{last_winnable_with_clock, maximize_with_clock, solve_with_clock},
     FindDealOptions, Game, GradeOptions, HintOptions, Rules, SolveOptions, State, Step,
 };
 use wasm_bindgen::prelude::*;
@@ -186,7 +189,13 @@ impl Solver {
     pub fn hint(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.game.hint_state_from_json(state_json).map_err(js_err)?;
         let opts: HintOptions = parse_opts(options_json.as_deref())?;
-        Ok(to_json(&hint(&self.game, &s, &opts)))
+        Ok(to_json(&hint_with_clock(
+            &self.game,
+            &s,
+            &opts,
+            None,
+            Some(&now_ms),
+        )))
     }
 
     /// Ranked fair-hint recommendations (`{ candidates, samples, solved_samples,
@@ -194,14 +203,26 @@ impl Solver {
     pub fn hints(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.game.hint_state_from_json(state_json).map_err(js_err)?;
         let opts: HintOptions = parse_opts(options_json.as_deref())?;
-        Ok(to_json(&hints(&self.game, &s, &opts)))
+        Ok(to_json(&hints_with_clock(
+            &self.game,
+            &s,
+            &opts,
+            None,
+            Some(&now_ms),
+        )))
     }
 
     /// Grade a single deal's solvability and difficulty (`{ status, difficulty?, ... }`).
     pub fn grade(&self, state_json: &str, options_json: Option<String>) -> Result<String, JsError> {
         let s = self.state(state_json)?;
         let opts: GradeOptions = parse_opts(options_json.as_deref())?;
-        Ok(to_json(&grade(&self.game, &s, &opts)))
+        Ok(to_json(&grade_with_clock(
+            &self.game,
+            &s,
+            &opts,
+            None,
+            Some(&now_ms),
+        )))
     }
 
     /// Search sequentially for a solvable deal (optionally matching a target difficulty).
@@ -209,7 +230,12 @@ impl Solver {
     #[wasm_bindgen(js_name = findDeal)]
     pub fn find_deal(&self, options_json: Option<String>) -> Result<String, JsError> {
         let opts: FindDealOptions = parse_opts(options_json.as_deref())?;
-        Ok(to_json(&find_deal(&self.game, &opts)))
+        Ok(to_json(&find_deal_with_clock(
+            &self.game,
+            &opts,
+            None,
+            Some(&now_ms),
+        )))
     }
 
     /// Greedily collect provably safe forced moves without searching. Returns a JSON array of steps.
@@ -259,7 +285,8 @@ impl Solver {
         let s = self.state(state_json)?;
         let history: Vec<Step> = serde_json::from_str(history_json).map_err(js_err)?;
         let opts: SolveOptions = parse_opts(options_json.as_deref())?;
-        let res = last_winnable(&self.game, &s, &history, &opts).map_err(js_err)?;
+        let res = last_winnable_with_clock(&self.game, &s, &history, &opts, None, Some(&now_ms))
+            .map_err(js_err)?;
         Ok(to_json(&res))
     }
 
@@ -560,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn timeout_ms_bounds_solve_and_best() {
+    fn timeout_ms_bounds_all_search_endpoints() {
         let fc = Solver::from_preset("freecell").unwrap();
         let ms1 = fc.deal_microsoft(1).unwrap();
         let r0: serde_json::Value = serde_json::from_str(
@@ -583,6 +610,60 @@ mod tests {
         .unwrap();
         assert_eq!(b0["proven"], false);
         assert_eq!(b0["states"], 0);
+
+        let h0: serde_json::Value = serde_json::from_str(
+            &fc.hint(
+                &ms1,
+                Some(r#"{"samples":1,"solve":{"timeout_ms":0,"max_states":200000}}"#.into()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(h0.is_null(), "{h0}");
+
+        let hr0: serde_json::Value = serde_json::from_str(
+            &fc.hints(
+                &ms1,
+                Some(r#"{"samples":1,"solve":{"timeout_ms":0,"max_states":200000}}"#.into()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(hr0["gave_up_samples"], 1);
+        assert_eq!(hr0["solved_samples"], 0);
+
+        let g0: serde_json::Value = serde_json::from_str(
+            &fc.grade(
+                &ms1,
+                Some(r#"{"playouts":0,"solve":{"timeout_ms":0,"max_states":200000}}"#.into()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(g0["status"], "unknown");
+        assert_eq!(g0["states"], 0);
+
+        let fd0: serde_json::Value = serde_json::from_str(
+            &fc.find_deal(Some(
+                r#"{"start_seed":1,"max_attempts":2,"grade":{"solve":{"timeout_ms":0,"max_states":200000}}}"#
+                    .into(),
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(fd0.is_null(), "{fd0}");
+
+        let lw0: serde_json::Value = serde_json::from_str(
+            &fc.last_winnable(
+                &ms1,
+                "[]",
+                Some(r#"{"timeout_ms":0,"max_states":200000}"#.into()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(lw0["index"].is_null(), "{lw0}");
+        assert_eq!(lw0["states"], 0);
     }
 
     #[test]

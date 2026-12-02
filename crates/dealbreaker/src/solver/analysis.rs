@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::game::{Action, Game, State};
 use crate::rules::PileKind;
 
-use super::{solve, solve_with_cancel, Ctx, SolveOptions, Stop};
+use super::{solve_with_clock, Ctx, SolveOptions, Stop};
 
 /// Result of [`autocomplete`].
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -173,7 +173,7 @@ pub fn last_winnable(
     history: &[crate::game::Step],
     opts: &SolveOptions,
 ) -> Result<LastWinnable, crate::game::IllegalStep> {
-    last_winnable_inner(game, initial, history, opts, None)
+    last_winnable_inner(game, initial, history, opts, None, None)
 }
 
 /// Like [`last_winnable`], stopping early if `cancel` becomes `true`.
@@ -184,7 +184,21 @@ pub fn last_winnable_with_cancel(
     opts: &SolveOptions,
     cancel: &AtomicBool,
 ) -> Result<LastWinnable, crate::game::IllegalStep> {
-    last_winnable_inner(game, initial, history, opts, Some(cancel))
+    last_winnable_inner(game, initial, history, opts, Some(cancel), None)
+}
+
+/// Like [`last_winnable`], using an optional cooperative clock hook (`now_ms`) to enforce
+/// `timeout_ms`.
+#[doc(hidden)]
+pub fn last_winnable_with_clock(
+    game: &Game,
+    initial: &State,
+    history: &[crate::game::Step],
+    opts: &SolveOptions,
+    cancel: Option<&AtomicBool>,
+    now_ms: Option<&dyn Fn() -> u64>,
+) -> Result<LastWinnable, crate::game::IllegalStep> {
+    last_winnable_inner(game, initial, history, opts, cancel, now_ms)
 }
 
 fn last_winnable_inner(
@@ -193,6 +207,7 @@ fn last_winnable_inner(
     history: &[crate::game::Step],
     opts: &SolveOptions,
     cancel: Option<&AtomicBool>,
+    now_ms: Option<&dyn Fn() -> u64>,
 ) -> Result<LastWinnable, crate::game::IllegalStep> {
     let mut positions = Vec::with_capacity(history.len() + 1);
     let mut cur = initial.clone();
@@ -213,10 +228,7 @@ fn last_winnable_inner(
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return None;
         }
-        let r = match cancel {
-            Some(c) => solve_with_cancel(game, &positions[idx], &check_opts, c),
-            None => solve(game, &positions[idx], &check_opts),
-        };
+        let r = solve_with_clock(game, &positions[idx], &check_opts, cancel, now_ms);
         total_states += r.states;
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) && !r.outcome.is_solved() {
             return None;

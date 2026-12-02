@@ -20,7 +20,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::game::{Game, State};
-use crate::solver::{run_playouts, solve, solve_with_cancel, Outcome, SolveOptions};
+use crate::solver::{run_playouts, solve_with_clock, Outcome, SolveOptions};
 
 /// Difficulty tier for a solvable deal or an overall game.
 #[derive(
@@ -299,7 +299,7 @@ fn deal_score(states: u64, playout_wins: u32, playouts: u32) -> f32 {
 /// Unsolvable deals return [`DealGrade::Unsolvable`] without a [`Difficulty`].
 /// Budget-exhausted deals (or scored games with no win target) return [`DealGrade::Unknown`].
 pub fn grade(game: &Game, state: &State, opts: &GradeOptions) -> DealGrade {
-    grade_inner(game, state, opts, None)
+    grade_inner(game, state, opts, None, None)
 }
 
 /// Like [`grade`], stopping early with [`DealGrade::Unknown`] if `cancel` becomes `true`.
@@ -309,7 +309,19 @@ pub fn grade_with_cancel(
     opts: &GradeOptions,
     cancel: &AtomicBool,
 ) -> DealGrade {
-    grade_inner(game, state, opts, Some(cancel))
+    grade_inner(game, state, opts, Some(cancel), None)
+}
+
+/// Like [`grade`], using an optional cooperative clock hook (`now_ms`) to enforce `timeout_ms`.
+#[doc(hidden)]
+pub fn grade_with_clock(
+    game: &Game,
+    state: &State,
+    opts: &GradeOptions,
+    cancel: Option<&AtomicBool>,
+    now_ms: Option<&dyn Fn() -> u64>,
+) -> DealGrade {
+    grade_inner(game, state, opts, cancel, now_ms)
 }
 
 fn grade_inner(
@@ -317,6 +329,7 @@ fn grade_inner(
     state: &State,
     opts: &GradeOptions,
     cancel: Option<&AtomicBool>,
+    now_ms: Option<&dyn Fn() -> u64>,
 ) -> DealGrade {
     if game.is_scored() && game.target_score().is_none() {
         return DealGrade::Unknown { states: 0 };
@@ -324,10 +337,7 @@ fn grade_inner(
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return DealGrade::Unknown { states: 0 };
     }
-    let res = match cancel {
-        Some(c) => solve_with_cancel(game, state, &opts.solve, c),
-        None => solve(game, state, &opts.solve),
-    };
+    let res = solve_with_clock(game, state, &opts.solve, cancel, now_ms);
     match res.outcome {
         Outcome::Unsolvable => DealGrade::Unsolvable { states: res.states },
         Outcome::GaveUp => DealGrade::Unknown { states: res.states },
@@ -417,7 +427,7 @@ fn grade_batch_inner(
                 .map(|(i, st)| {
                     let mut per = opts.clone();
                     per.seed = opts.seed.wrapping_add(i as u64);
-                    grade_inner(game, st, &per, cancel)
+                    grade_inner(game, st, &per, cancel, None)
                 })
                 .collect()
         }
@@ -429,7 +439,7 @@ fn grade_batch_inner(
                 .map(|(i, st)| {
                     let mut per = opts.clone();
                     per.seed = opts.seed.wrapping_add(i as u64);
-                    grade_inner(game, st, &per, cancel)
+                    grade_inner(game, st, &per, cancel, None)
                 })
                 .collect()
         }
@@ -652,7 +662,7 @@ pub struct FoundDeal {
 /// Search sequentially from `opts.start_seed` for a solvable deal (optionally matching a target
 /// [`Difficulty`]). Returns `None` if no matching deal is found within `opts.max_attempts`.
 pub fn find_deal(game: &Game, opts: &FindDealOptions) -> Option<FoundDeal> {
-    find_deal_inner(game, opts, None)
+    find_deal_inner(game, opts, None, None)
 }
 
 /// Like [`find_deal`], stopping early with `None` if `cancel` becomes `true`.
@@ -661,13 +671,25 @@ pub fn find_deal_with_cancel(
     opts: &FindDealOptions,
     cancel: &AtomicBool,
 ) -> Option<FoundDeal> {
-    find_deal_inner(game, opts, Some(cancel))
+    find_deal_inner(game, opts, Some(cancel), None)
+}
+
+/// Like [`find_deal`], using an optional cooperative clock hook (`now_ms`) to enforce `timeout_ms`.
+#[doc(hidden)]
+pub fn find_deal_with_clock(
+    game: &Game,
+    opts: &FindDealOptions,
+    cancel: Option<&AtomicBool>,
+    now_ms: Option<&dyn Fn() -> u64>,
+) -> Option<FoundDeal> {
+    find_deal_inner(game, opts, cancel, now_ms)
 }
 
 fn find_deal_inner(
     game: &Game,
     opts: &FindDealOptions,
     cancel: Option<&AtomicBool>,
+    now_ms: Option<&dyn Fn() -> u64>,
 ) -> Option<FoundDeal> {
     if game.is_scored() && game.target_score().is_none() {
         return None;
@@ -683,10 +705,7 @@ fn find_deal_inner(
         }
         let seed = opts.start_seed.wrapping_add(attempt as u64);
         let state = game.deal(seed);
-        let res = match cancel {
-            Some(c) => solve_with_cancel(game, &state, &solve_opts, c),
-            None => solve(game, &state, &solve_opts),
-        };
+        let res = solve_with_clock(game, &state, &solve_opts, cancel, now_ms);
         let Outcome::Solved(moves) = res.outcome else {
             continue;
         };

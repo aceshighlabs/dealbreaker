@@ -87,7 +87,7 @@ Search limits and knobs.
 | `max_states` | `integer` | `2000000` | Stop after visiting this many distinct positions. |
 | `shorten` | `boolean` | `true` | Shorten winning lines by cutting out detours (default true). |
 | `strategy` | [Strategy](#solve-strategy) | `"auto"` |  |
-| `timeout_ms` | `integer` \| `null` | — | Stop after this many milliseconds of wall-clock time (native targets only). |
+| `timeout_ms` | `integer` \| `null` | — | Stop after this many milliseconds of wall-clock time. |
 
 ### Strategy {#solve-strategy}
 
@@ -118,7 +118,7 @@ Search limits and knobs.
 | `max_states` | `integer` | `2000000` | Stop after visiting this many distinct positions. |
 | `shorten` | `boolean` | `true` | Shorten winning lines by cutting out detours (default true). |
 | `strategy` | [Strategy](#hint-strategy) | `"auto"` |  |
-| `timeout_ms` | `integer` \| `null` | — | Stop after this many milliseconds of wall-clock time (native targets only). |
+| `timeout_ms` | `integer` \| `null` | — | Stop after this many milliseconds of wall-clock time. |
 
 ### Strategy {#hint-strategy}
 

@@ -33,7 +33,8 @@ use hash::BuildU128;
 use heuristic::{effective_search, PileHeur};
 
 pub use analysis::{
-    autocomplete, last_winnable, last_winnable_with_cancel, safe_steps, AutoComplete, LastWinnable,
+    autocomplete, last_winnable, last_winnable_with_cancel, last_winnable_with_clock, safe_steps,
+    AutoComplete, LastWinnable,
 };
 pub(crate) use best_first::run_playouts;
 #[cfg(feature = "internal-bench")]
@@ -66,7 +67,7 @@ pub struct SolveOptions {
     pub strategy: Strategy,
     /// Stop after visiting this many distinct positions.
     pub max_states: u64,
-    /// Stop after this many milliseconds of wall-clock time (native targets only).
+    /// Stop after this many milliseconds of wall-clock time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
     /// Play provably safe foundation moves automatically (when the rules allow it).
@@ -94,13 +95,13 @@ impl SolveOptions {
         self
     }
 
-    /// Stop after `ms` milliseconds of wall-clock time (native targets only).
+    /// Stop after `ms` milliseconds of wall-clock time.
     pub fn timeout_ms(mut self, ms: u64) -> Self {
         self.timeout_ms = Some(ms);
         self
     }
 
-    /// Stop after wall-clock duration `d` (native targets only).
+    /// Stop after wall-clock duration `d`.
     pub fn max_duration(mut self, d: Duration) -> Self {
         self.timeout_ms = Some(d.as_millis().min(u64::MAX as u128) as u64);
         self
@@ -1489,6 +1490,44 @@ mod tests {
         );
         assert!(!mr.proven);
         assert!(mr.states > 0 && mr.states < 20_000, "states={}", mr.states);
+
+        // Mock clock also enforces timeout_ms in hint, hints, grade, find_deal, and last_winnable.
+        let frozen_sync = || 42u64;
+        let zero_solve = SolveOptions::default().max_states(200_000).timeout_ms(0);
+        let hint_opts = crate::HintOptions {
+            samples: 2,
+            solve: zero_solve.clone(),
+            ..crate::HintOptions::default()
+        };
+        assert!(
+            crate::hint::hint_with_clock(&fc, &deal1, &hint_opts, None, Some(&frozen_sync))
+                .is_none()
+        );
+        let hr = crate::hint::hints_with_clock(&fc, &deal1, &hint_opts, None, Some(&frozen_sync));
+        assert_eq!(hr.gave_up_samples, 1);
+        assert_eq!(hr.solved_samples, 0);
+
+        let grade_opts = crate::GradeOptions {
+            playouts: 0,
+            solve: zero_solve.clone(),
+            ..crate::GradeOptions::default()
+        };
+        assert_eq!(
+            crate::grade::grade_with_clock(&fc, &deal1, &grade_opts, None, Some(&frozen)),
+            crate::DealGrade::Unknown { states: 0 }
+        );
+        let fd_opts = crate::FindDealOptions {
+            start_seed: 1,
+            max_attempts: 2,
+            grade: grade_opts,
+            ..crate::FindDealOptions::default()
+        };
+        assert!(crate::grade::find_deal_with_clock(&fc, &fd_opts, None, Some(&frozen)).is_none());
+
+        let lw =
+            last_winnable_with_clock(&fc, &deal1, &[], &zero_solve, None, Some(&frozen)).unwrap();
+        assert_eq!(lw.index, None);
+        assert_eq!(lw.states, 0);
     }
 
     #[test]

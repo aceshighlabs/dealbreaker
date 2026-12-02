@@ -70,7 +70,7 @@
           ]
         },
         "timeout_ms": {
-          "description": "Stop after this many milliseconds of wall-clock time (native targets only).",
+          "description": "Stop after this many milliseconds of wall-clock time.",
           "type": [
             "integer",
             "null"
