@@ -28,3 +28,7 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    ignore:
+      # dtolnay/rust-toolchain@<version> is used to pin the MSRV Rust toolchain
+      # (e.g. 1.82), not an action version.
+      - dependency-name: "dtolnay/rust-toolchain"
