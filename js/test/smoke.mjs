@@ -238,13 +238,44 @@ test("migrateRules, v2 Cond rules, structured RulesError, and WASM timeout_ms", 
     /\/groups\/0\/refill_from\/0/,
   );
 
-  // WASM wall-clock timeout_ms stops solve() and best() cleanly without panicking.
+  // WASM wall-clock timeout_ms stops all search endpoints cleanly without panicking.
   const fc = Solver.fromPreset("freecell");
   try {
     const deal = fc.dealMicrosoft(1);
     const timedOut = fc.solve(deal, { timeout_ms: 0, max_states: 200_000 });
     assert.equal(timedOut.outcome, "gave-up");
     assert.equal(timedOut.states, 0);
+
+    const h0 = fc.hint(deal, {
+      samples: 1,
+      solve: { timeout_ms: 0, max_states: 200_000 },
+    });
+    assert.equal(h0, null);
+
+    const hr0 = fc.hints(deal, {
+      samples: 1,
+      solve: { timeout_ms: 0, max_states: 200_000 },
+    });
+    assert.equal(hr0.gave_up_samples, 1);
+    assert.equal(hr0.solved_samples, 0);
+
+    const g0 = fc.grade(deal, {
+      playouts: 0,
+      solve: { timeout_ms: 0, max_states: 200_000 },
+    });
+    assert.equal(g0.status, "unknown");
+    assert.equal(g0.states, 0);
+
+    const fd0 = fc.findDeal({
+      start_seed: 1,
+      max_attempts: 2,
+      grade: { solve: { timeout_ms: 0, max_states: 200_000 } },
+    });
+    assert.equal(fd0, null);
+
+    const lw0 = fc.lastWinnable(deal, [], { timeout_ms: 0, max_states: 200_000 });
+    assert.equal(lw0.index, undefined);
+    assert.equal(lw0.states, 0);
   } finally {
     fc.free();
   }

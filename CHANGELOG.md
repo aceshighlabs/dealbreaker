@@ -16,17 +16,18 @@ See the [v1 to v2 Migration Guide](docs/how-to/migrate-v2.md) for step-by-step u
 - **Core (`dealbreaker`):** Replaced 33 legacy one-off gating fields on `GroupRules` and `StockRules` with composable [`Cond`](docs/reference/rules-schema.md#cond) / `Target` / `Cmp` predicate hooks (`can_accept_if`, `can_empty_accept_if`, `can_leave_if`, `flip_if`, `refill_if`, `compact_if`, and `stock.can_deal_if`). `Rules::from_json` strictly parses v2 JSON with no implicit v1 fallback.
 - **Core (`dealbreaker`):** Changed `RulesError` from a tuple struct `RulesError(pub String)` to a `#[non_exhaustive]` struct `{ path: String, kind: RulesErrorKind, message: String }` using RFC 6901 JSON Pointer paths (constructed via `RulesError::at`).
 - **Core (`dealbreaker`):** Removed the no-op `json` Cargo feature flag (JSON serialization and deserialization are always enabled).
-- **Presets & Schemas:** Migrated built-in presets and checked-in JSON Schemas (`docs/schemas/rules.schema.json`) to v2 `Cond` hooks.
+- **Core (`dealbreaker`, `schema` feature):** Upgraded `schemars` from `0.8` to `1.x` (`schema::*_schema()` now return `schemars::Schema` and emit JSON Schema Draft 2020-12).
+- **Presets & Schemas:** Migrated built-in presets and checked-in JSON Schemas (`docs/schemas/*.schema.json`) to v2 `Cond` hooks and JSON Schema Draft 2020-12.
 
 ### Added
 
 - **Core (`dealbreaker`):** Added `Cond`, `Target`, `Cmp`, `RulesErrorKind`, and `dealbreaker::rules::migrate::migrate_v1_json` for idempotent v1 → v2 JSON migration.
 - **Core (`dealbreaker`):** Added compiled IR (`game/ir.rs`) with `EffectFlags` tracking state dependencies and soundness invariants across `Cond` predicates.
-- **Core (`dealbreaker`):** Added `solve_with_clock` and `maximize_with_clock` cooperative clock hooks (`now_ms`) to support `SolveOptions::timeout_ms` on targets without `std::time::Instant`.
+- **Core (`dealbreaker`):** Added cooperative clock hooks (`now_ms`) — `solver::{solve_with_clock, maximize_with_clock, last_winnable_with_clock}`, `hint::{hint_with_clock, hints_with_clock}`, and `grade::{grade_with_clock, find_deal_with_clock}` — to support `SolveOptions::timeout_ms` on targets without `std::time::Instant`.
 - **Core (`dealbreaker`):** Added internal flat slab-backed `BoardArena` snapshots for low-allocation search and solution shortening.
 - **Core (`dealbreaker`):** Added shared `protocol` DTOs (`SolveOut`, `BestOut`, `parse_opts_json`, `parse_cards_json`, `format_step_json`, `presets_json`) used consistently across CLI, WASM, C FFI, and Python.
 - **CLI (`dealbreaker-cli`):** Added `dealbreaker migrate-rules <FILE> [--in-place]` (supporting `-` for stdin).
-- **WASM / JS (`dealbreaker` npm):** Added `migrateRules(rules)` and `WorkerSolver.migrateRules(rules)`, cooperative `SolveOptions.timeout_ms` enforcement in WebAssembly via `Date.now()`, and TypeScript definitions for `Cond`, `Target`, `Cmp`, `RulesError`, `RulesErrorKind`, `StateData.aux`, and `Step` (`pick`, `deal_secondary`, `extract`).
+- **WASM / JS (`dealbreaker` npm):** Added `migrateRules(rules)` and `WorkerSolver.migrateRules(rules)`, cooperative `SolveOptions.timeout_ms` enforcement across all WebAssembly search endpoints (`solve`, `best`, `hint`, `hints`, `grade`, `findDeal`, `lastWinnable`) via `Date.now()`, and TypeScript definitions for `Cond`, `Target`, `Cmp`, `RulesError`, `RulesErrorKind`, `StateData.aux`, and `Step` (`pick`, `deal_secondary`, `extract`).
 - **C ABI (`dealbreaker-ffi`):** Added `dealbreaker_migrate_rules` and `dealbreaker_format_step` to `dealbreaker.h`, plus ASan/UBSan sanitizer coverage in CI.
 - **Python (`dealbreaker-py`):** Added `dealbreaker.migrate_rules(rules)` (backed by `migrate_rules_json`) and documented structured `RulesError` paths in `ValueError`.
 - **Docs:** Added the v1 → v2 migration guide (`docs/how-to/migrate-v2.md`) and updated reference and architecture documentation.
