@@ -17,6 +17,7 @@ pub(super) struct PileHeur {
     pub(super) is_clear_cell: bool,
     pub(super) is_stacking_cell: bool,
     pub(super) is_empty_gated_reserve: bool,
+    pub(super) is_unlimited_rotate_reserve: bool,
     pub(super) is_free_step_found: bool,
 }
 
@@ -134,10 +135,13 @@ impl<'g, 'c> Ctx<'g, 'c> {
             h += self.heuristic_pile_penalty(s, p, pile, piles_built_group, need);
         }
         // Penalize consuming finite redeals so best-first doesn't burn passes early.
+        // Ensure the per-redeal cost exceeds the maximum waste-burial reset so skipping
+        // the rest of a pass to zero out the waste never looks cheaper than playing on.
         if let Some(st) = &g.stock {
             if st.redeals != u32::MAX && s.redeals_used > 0 {
                 let mult = if self.has_tableau { 3 } else { 1 };
-                h += pw * mult * s.redeals_used;
+                let per_redeal = (pw * mult).max(g.total_cards as u32 + pw);
+                h += per_redeal * s.redeals_used;
             }
         } else if let Some(rd) = &g.redeal {
             if rd.times != u32::MAX && s.redeals_used > 0 {
@@ -611,11 +615,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
             return if ph.check_valid_base { pw } else { 0 };
         }
         let mut h = 0u32;
-        // Face-down cards are unknowns to dig out.
-        let down = if !pile[0].is_face_up() {
-            pile.iter().take_while(|c| !c.is_face_up()).count()
+        // Face-down cards are unknowns to dig out (some deals interleave face-up and face-down).
+        let (down, tail_start) = if pile.iter().any(|c| !c.is_face_up()) {
+            let mut cnt = 0usize;
+            let mut last_down = 0usize;
+            for (i, c) in pile.iter().enumerate() {
+                if !c.is_face_up() {
+                    cnt += 1;
+                    last_down = i;
+                }
+            }
+            (cnt, last_down + 1)
         } else {
-            0
+            (0, 0)
         };
         h += wt.down_weight * down as u32;
         if ph.kind == PileKind::Cell {
@@ -630,21 +642,34 @@ impl<'g, 'c> Ctx<'g, 'c> {
         if ph.kind == PileKind::Reserve {
             // Only penalize cards buried in a stacked reserve; single-card reserve slots
             // (e.g. a bouquet) are exposed and act like free cards unless the stock requires
-            // the reserve group to be emptied before dealing again.
+            // the reserve group to be emptied before dealing again, and an unlimited-rotation
+            // reserve can bring any card to the top without burying others.
             if ph.is_empty_gated_reserve {
                 h += (pw / 2).max(1) * pile.len() as u32;
-            } else {
+            } else if !ph.is_unlimited_rotate_reserve {
                 h += wt.down_weight * (pile.len() - 1) as u32;
             }
         }
         if ph.kind == PileKind::Waste {
             if self.needs_empty_waste {
                 h += pw * pile.len() as u32;
-            } else if let Some(max_r) = self.stock_finite_redeals {
-                if s.redeals_used >= max_r || !self.has_tableau {
-                    // On the final pass (or in talon-only games with finite passes), cards
-                    // buried below the top of the waste cost a pass or must be dug out.
-                    h += (pile.len() - 1) as u32;
+            } else if g.pile_rules[p].moves != crate::rules::MoveUnit::None {
+                if let Some(max_r) = self.stock_finite_redeals {
+                    if s.redeals_used >= max_r {
+                        // On the final pass, cards buried below the top of the waste can only be
+                        // reached by playing everything above them; weight heavily enough that
+                        // skipping stock cards to grab a foundation card doesn't outscore keeping
+                        // the waste clean.
+                        let w = if matches!(g.win, crate::game::Win::PilesBuilt { .. }) {
+                            (pw / 2).max(1)
+                        } else {
+                            pw
+                        };
+                        h += w * (pile.len() - 1) as u32;
+                    } else if !self.has_tableau {
+                        // In talon-only games with passes remaining, prefer earlier cards in the pass.
+                        h += (pile.len() - 1) as u32;
+                    }
                 }
             }
         }
@@ -661,10 +686,15 @@ impl<'g, 'c> Ctx<'g, 'c> {
         }
         if ph.builds && piles_built_group != Some(g.pile_group[p]) {
             if ph.kind == PileKind::Tableau {
-                h += wt.disorder_weight;
+                let col_w = if self.suit_complete_runs {
+                    wt.down_weight.max(wt.disorder_weight)
+                } else {
+                    wt.disorder_weight
+                };
+                h += col_w;
             }
             let pr = &g.pile_rules[p];
-            for w in pile[down..].windows(2) {
+            for w in pile[tail_start..].windows(2) {
                 if pr.fits[w[0].face() as usize] >> w[1].face() & 1 == 0
                     || (ph.suit_runs && w[0].suit() != w[1].suit())
                 {
@@ -678,7 +708,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         if let Some(need) = &need {
             let mut soonest = u8::MAX;
             let cards = if self.visible_only {
-                &pile[down..]
+                &pile[tail_start..]
             } else {
                 pile
             };

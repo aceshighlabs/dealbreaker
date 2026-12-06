@@ -584,6 +584,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         && g.stock.as_ref().is_some_and(|st| {
                             st.target as usize == gi && st.can_deal_cond.is_some()
                         }),
+                    is_unlimited_rotate_reserve: gr.kind == PileKind::Reserve
+                        && g.redeal.as_ref().is_some_and(|rd| {
+                            rd.group as usize == gi
+                                && rd.times == u32::MAX
+                                && matches!(rd.how, crate::rules::RedealHow::RotateBottom)
+                        }),
                     is_free_step_found: gr.kind == PileKind::Foundation
                         && matches!(
                             pr.build.dir,
@@ -960,6 +966,33 @@ impl<'g, 'c> Ctx<'g, 'c> {
         if g.pile_kind(from) == PileKind::Foundation && self.is_foundation_goal(from) {
             return true;
         }
+        // Moving a card from outside a win-empty group back into a non-building win-empty group
+        // directly reverses the win condition (dual of pulling off a foundation).
+        if let crate::game::Win::Empty(gs) = &g.win {
+            let fgi = g.pile_group[from as usize];
+            let tgi = g.pile_group[to as usize];
+            if fgi != tgi
+                && gs.contains(&tgi)
+                && !gs.contains(&fgi)
+                && g.rule(to).build.by == BuildBy::None
+            {
+                return true;
+            }
+        }
+        // Moving the sole card of a non-building pile into an empty pile of the same
+        // otherwise-symmetric group just permutes slots while the stock/redeal keeps it asymmetric.
+        let fg = g.group_of(from);
+        if g.pile_group[from as usize] == g.pile_group[to as usize]
+            && count == 1
+            && s.piles[from as usize].len() == 1
+            && s.piles[to as usize].is_empty()
+            && g.rule(from).build.by == BuildBy::None
+            && (fg.symmetric_when_no_stock || fg.symmetric_when_no_redeal)
+            && fg.refill_from.is_empty()
+            && fg.can_leave_cond.is_none()
+        {
+            return true;
+        }
         let gr = g.rule(from);
         // Only a movable run can be split pointlessly: when only the top card can move,
         // peeling it off is the only way to move the card beneath.
@@ -1156,6 +1189,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         && self.eager_autoplay
                         && tg.competing_foundation
                         && g.pile_kind(to) == PileKind::Foundation
+                        && !(g.copies > 1 && self.pile_heur[from as usize].is_unlimited_rotate_reserve)
                         && !moves.iter().any(|other| {
                             matches!(
                                 other.action,
