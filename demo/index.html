@@ -54,12 +54,24 @@
 
     <section class="status-bar">
       <div id="status" class="status-text">Loading WebAssembly…</div>
-      <div id="playback" class="playback hidden">
-        <button id="btn-first" class="btn small" title="Back to start">⏮</button>
-        <button id="btn-prev" class="btn small" title="Previous step">◀</button>
-        <button id="btn-play" class="btn small primary">▶ Play</button>
-        <button id="btn-next" class="btn small" title="Next step">▶</button>
-        <span id="step-counter" class="step-counter">0 / 0</span>
+      <div class="status-right">
+        <div id="playback" class="playback hidden">
+          <button id="btn-first" class="btn small" title="Back to start">⏮</button>
+          <button id="btn-prev" class="btn small" title="Previous step">◀</button>
+          <button id="btn-play" class="btn small primary">▶ Play</button>
+          <button id="btn-next" class="btn small" title="Next step">▶</button>
+          <span id="step-counter" class="step-counter">0 / 0</span>
+        </div>
+        <div class="speed-control">
+          <label for="speed">Speed</label>
+          <select id="speed" aria-label="Animation speed">
+            <option value="slow">0.5× Slow</option>
+            <option value="normal" selected>1× Normal</option>
+            <option value="fast">2× Fast</option>
+            <option value="turbo">4× Turbo</option>
+            <option value="instant">Instant</option>
+          </select>
+        </div>
       </div>
     </section>
 

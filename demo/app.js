@@ -17,6 +17,24 @@ const elRulesEditor = $("rules-editor");
 const elRulesError = $("rules-error");
 const elPlayback = $("playback");
 const elStepCounter = $("step-counter");
+const elSpeed = $("speed");
+
+const elAnimLayer = document.createElement("div");
+elAnimLayer.className = "anim-layer";
+document.body.appendChild(elAnimLayer);
+
+const SPEED_STORAGE_KEY = "dealbreaker-demo-speed";
+const SPEEDS = {
+  slow: { duration: 460, pause: 140 },
+  normal: { duration: 240, pause: 60 },
+  fast: { duration: 130, pause: 25 },
+  turbo: { duration: 65, pause: 10 },
+  instant: { duration: 0, pause: 40 },
+};
+
+function getSpeed() {
+  return SPEEDS[elSpeed?.value] || SPEEDS.normal;
+}
 
 const btnDeal = $("btn-deal");
 const btnSolve = $("btn-solve");
@@ -46,7 +64,11 @@ let busy = false;
 let playbackStates = [];
 let playbackSteps = [];
 let playbackIdx = 0;
-let playTimer = null;
+let isPlaying = false;
+let playLoopId = 0;
+let sleepTimer = null;
+let sleepResolve = null;
+let activeAnim = null;
 
 function setStatus(msg) {
   elStatus.textContent = msg;
@@ -62,16 +84,67 @@ function setBusy(on) {
   btnUndo.disabled = on || history.length === 0;
 }
 
-function stopPlayback() {
-  if (playTimer !== null) {
-    clearInterval(playTimer);
-    playTimer = null;
-    btnPlay.textContent = "▶ Play";
+function cancelActiveAnimation() {
+  if (!activeAnim) return;
+  const current = activeAnim;
+  activeAnim = null;
+  for (const anim of current.animations) {
+    try {
+      anim.cancel();
+    } catch {
+      // Ignore already-finished animations
+    }
+  }
+  for (const el of current.hiddenEls) {
+    el.classList.remove("anim-hidden");
+  }
+  for (const el of current.tempEls) {
+    el.remove();
+  }
+  elAnimLayer.innerHTML = "";
+}
+
+function cancelSleep() {
+  if (sleepTimer !== null) {
+    clearTimeout(sleepTimer);
+    sleepTimer = null;
+  }
+  if (sleepResolve) {
+    const res = sleepResolve;
+    sleepResolve = null;
+    res();
+  }
+}
+
+function sleep(ms, loopId) {
+  return new Promise((resolve) => {
+    if (!isPlaying || loopId !== playLoopId || ms <= 0) {
+      resolve();
+      return;
+    }
+    sleepResolve = resolve;
+    sleepTimer = setTimeout(() => {
+      sleepTimer = null;
+      sleepResolve = null;
+      resolve();
+    }, ms);
+  });
+}
+
+function stopPlayback(rerender = true) {
+  playLoopId++;
+  isPlaying = false;
+  cancelSleep();
+  cancelActiveAnimation();
+  btnPlay.textContent = "▶ Play";
+  if (rerender && playbackSteps.length > 0) {
+    hintedStep = playbackIdx < playbackSteps.length ? playbackSteps[playbackIdx] : null;
+    renderBoard();
   }
 }
 
 function clearPlayback() {
-  stopPlayback();
+  stopPlayback(false);
   playbackStates = [];
   playbackSteps = [];
   playbackIdx = 0;
@@ -130,11 +203,14 @@ function parseCard(str) {
   };
 }
 
-function renderCardEl(cardStr, topPx) {
+function renderCardEl(cardStr, topPx, cardIndex) {
   const c = parseCard(cardStr);
   const div = document.createElement("div");
   div.className = "card" + (c.down ? " down" : c.joker ? " joker" : c.red ? " red" : "");
   div.style.top = `${topPx}px`;
+  if (cardIndex !== undefined) {
+    div.dataset.cardIndex = String(cardIndex);
+  }
   if (!c.down) {
     const label = `${c.text}${c.suit}`;
     const top = document.createElement("span");
@@ -148,6 +224,304 @@ function renderCardEl(cardStr, topPx) {
     div.append(top, center, bot);
   }
   return div;
+}
+
+function pileKey(ref) {
+  return `${ref.group}\0${ref.index}`;
+}
+
+function cardsOf(st, ref) {
+  return st?.piles?.[ref.group]?.[ref.index] || [];
+}
+
+function captureBoardRects() {
+  const piles = new Map();
+  for (const pileEl of elBoard.querySelectorAll(".pile")) {
+    const key = `${pileEl.dataset.group}\0${pileEl.dataset.index}`;
+    const cards = new Map();
+    let topCardRect = null;
+    for (const cardEl of pileEl.querySelectorAll(".card")) {
+      const rect = cardEl.getBoundingClientRect();
+      const idx = Number(cardEl.dataset.cardIndex);
+      if (!Number.isNaN(idx)) cards.set(idx, rect);
+      topCardRect = rect;
+    }
+    piles.set(key, {
+      pileRect: pileEl.getBoundingClientRect(),
+      topCardRect,
+      cards,
+    });
+  }
+  return piles;
+}
+
+function lookupCardRect(snapshot, ref, cardIndex) {
+  const entry = snapshot.get(pileKey(ref));
+  if (!entry) return null;
+  return entry.cards.get(cardIndex) || entry.topCardRect || entry.pileRect;
+}
+
+function computeStepAnimations(prevState, nextState, step, reverse) {
+  const flights = [];
+  const fadeouts = [];
+  if (!prevState || !nextState || !step) return { flights, fadeouts };
+
+  if (step.type === "move") {
+    const from = reverse ? step.to : step.from;
+    const to = reverse ? step.from : step.to;
+    const prevFrom = cardsOf(prevState, from);
+    const nextTo = cardsOf(nextState, to);
+    const count = Math.min(step.count || 1, prevFrom.length, nextTo.length);
+    for (let j = 0; j < count; j++) {
+      const fromIdx = prevFrom.length - count + j;
+      const toIdx = nextTo.length - count + j;
+      flights.push({
+        cardStr: nextTo[toIdx] || prevFrom[fromIdx],
+        fromRef: from,
+        fromIdx,
+        toRef: to,
+        toIdx,
+        delayMs: 0,
+      });
+    }
+    return { flights, fadeouts };
+  }
+
+  if (step.type === "pick") {
+    if (!reverse) {
+      const prevFrom = cardsOf(prevState, step.from);
+      const nextTo = cardsOf(nextState, step.to);
+      const fromIdx = Math.min(step.index, Math.max(0, prevFrom.length - 1));
+      const toIdx = nextTo.length - 1;
+      if (prevFrom.length > 0 && toIdx >= 0) {
+        flights.push({
+          cardStr: nextTo[toIdx] || prevFrom[fromIdx],
+          fromRef: step.from,
+          fromIdx,
+          toRef: step.to,
+          toIdx,
+          delayMs: 0,
+        });
+      }
+    } else {
+      const prevFrom = cardsOf(prevState, step.to);
+      const nextTo = cardsOf(nextState, step.from);
+      const fromIdx = prevFrom.length - 1;
+      const toIdx = Math.min(step.index, Math.max(0, nextTo.length - 1));
+      if (fromIdx >= 0 && nextTo.length > 0) {
+        flights.push({
+          cardStr: nextTo[toIdx] || prevFrom[fromIdx],
+          fromRef: step.to,
+          fromIdx,
+          toRef: step.from,
+          toIdx,
+          delayMs: 0,
+        });
+      }
+    }
+    return { flights, fadeouts };
+  }
+
+  if (step.type === "extract" || step.type === "deal_secondary") {
+    const from = reverse ? step.to : step.from;
+    const to = reverse ? step.from : step.to;
+    const prevFrom = cardsOf(prevState, from);
+    const prevTo = cardsOf(prevState, to);
+    const nextTo = cardsOf(nextState, to);
+    const moved = Math.max(1, nextTo.length - prevTo.length);
+    const count = Math.min(moved, prevFrom.length, nextTo.length);
+    for (let j = 0; j < count; j++) {
+      const fromIdx = prevFrom.length - count + j;
+      const toIdx = nextTo.length - count + j;
+      flights.push({
+        cardStr: nextTo[toIdx] || prevFrom[fromIdx],
+        fromRef: from,
+        fromIdx,
+        toRef: to,
+        toIdx,
+        delayMs: 0,
+      });
+    }
+    return { flights, fadeouts };
+  }
+
+  if (step.type === "remove") {
+    if (!reverse) {
+      for (const ref of step.piles || []) {
+        const prevCards = cardsOf(prevState, ref);
+        if (prevCards.length > 0) {
+          fadeouts.push({
+            cardStr: prevCards[prevCards.length - 1],
+            fromRef: ref,
+            fromIdx: prevCards.length - 1,
+          });
+        }
+      }
+    }
+    return { flights, fadeouts };
+  }
+
+  // Generic diff for deal, redeal, and any other multi-pile transitions
+  const sources = [];
+  const dests = [];
+  for (const grp of currentRules?.groups || []) {
+    const prevGroup = prevState.piles?.[grp.name] || [];
+    const nextGroup = nextState.piles?.[grp.name] || [];
+    const len = Math.max(prevGroup.length, nextGroup.length);
+    for (let i = 0; i < len; i++) {
+      const prevCards = prevGroup[i] || [];
+      const nextCards = nextGroup[i] || [];
+      const delta = nextCards.length - prevCards.length;
+      if (delta < 0) {
+        sources.push({
+          ref: { group: grp.name, index: i },
+          lost: -delta,
+          prevLen: prevCards.length,
+        });
+      } else if (delta > 0) {
+        dests.push({
+          ref: { group: grp.name, index: i },
+          gained: delta,
+          prevLen: prevCards.length,
+          nextCards,
+        });
+      }
+    }
+  }
+
+  if (sources.length > 0 && dests.length > 0) {
+    const MAX_FLIGHTS = 12;
+    let srcIdx = 0;
+    let srcUsed = 0;
+    let count = 0;
+    for (let d = 0; d < dests.length && count < MAX_FLIGHTS; d++) {
+      const dst = dests[d];
+      for (let j = 0; j < dst.gained && count < MAX_FLIGHTS; j++) {
+        while (srcIdx < sources.length - 1 && srcUsed >= sources[srcIdx].lost) {
+          srcIdx++;
+          srcUsed = 0;
+        }
+        const src = sources[srcIdx];
+        const fromIdx = Math.max(0, src.prevLen - 1 - srcUsed);
+        const toIdx = dst.prevLen + j;
+        flights.push({
+          cardStr: dst.nextCards[toIdx],
+          fromRef: src.ref,
+          fromIdx,
+          toRef: dst.ref,
+          toIdx,
+          delayMs: dests.length > 1 ? Math.min(count * 16, 110) : 0,
+        });
+        srcUsed++;
+        count++;
+      }
+    }
+  }
+
+  return { flights, fadeouts };
+}
+
+async function animateBoardTransition(prevState, nextState, step, reverse, durationMs, renderFn) {
+  cancelActiveAnimation();
+  if (durationMs <= 0 || !prevState || !step || typeof Element.prototype.animate !== "function") {
+    renderFn();
+    return;
+  }
+
+  const beforeRects = captureBoardRects();
+  const { flights, fadeouts } = computeStepAnimations(prevState, nextState, step, reverse);
+  renderFn();
+
+  if (flights.length === 0 && fadeouts.length === 0) return;
+
+  const afterRects = captureBoardRects();
+  const animState = { animations: [], hiddenEls: [], tempEls: [] };
+  const tempUnderAdded = new Set();
+
+  for (const fl of flights) {
+    const fromRect = lookupCardRect(beforeRects, fl.fromRef, fl.fromIdx);
+    const toRect = lookupCardRect(afterRects, fl.toRef, fl.toIdx);
+    if (!fromRect || !toRect) continue;
+
+    const toPileEl = elBoard.querySelector(
+      `.pile[data-group="${CSS.escape(fl.toRef.group)}"][data-index="${fl.toRef.index}"]`,
+    );
+    if (toPileEl) {
+      const targetCardEl = toPileEl.querySelector(`.card[data-card-index="${fl.toIdx}"]`);
+      if (targetCardEl) {
+        targetCardEl.classList.add("anim-hidden");
+        animState.hiddenEls.push(targetCardEl);
+        const pKey = pileKey(fl.toRef);
+        if (toPileEl.dataset.fan === "0" && !tempUnderAdded.has(pKey)) {
+          tempUnderAdded.add(pKey);
+          const prevDestCards = cardsOf(prevState, fl.toRef);
+          if (prevDestCards.length > 0) {
+            const under = renderCardEl(prevDestCards[prevDestCards.length - 1], 0);
+            under.style.zIndex = "0";
+            toPileEl.insertBefore(under, targetCardEl);
+            animState.tempEls.push(under);
+          }
+        }
+      }
+    }
+
+    const fly = renderCardEl(fl.cardStr, 0);
+    fly.classList.add("flying-card");
+    fly.style.width = `${fromRect.width}px`;
+    fly.style.height = `${fromRect.height}px`;
+    elAnimLayer.appendChild(fly);
+
+    const midX = (fromRect.left + toRect.left) * 0.5;
+    const midY = (fromRect.top + toRect.top) * 0.5;
+    const stagger = flights.length > 1 ? Math.min(fl.delayMs, Math.floor(durationMs * 0.45)) : 0;
+    const anim = fly.animate(
+      [
+        { transform: `translate3d(${fromRect.left}px, ${fromRect.top}px, 0) scale(1)` },
+        { transform: `translate3d(${midX}px, ${midY}px, 0) scale(1.04)`, offset: 0.5 },
+        { transform: `translate3d(${toRect.left}px, ${toRect.top}px, 0) scale(1)` },
+      ],
+      {
+        duration: durationMs,
+        delay: stagger,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "both",
+      },
+    );
+    animState.animations.push(anim);
+  }
+
+  for (const fo of fadeouts) {
+    const fromRect = lookupCardRect(beforeRects, fo.fromRef, fo.fromIdx);
+    if (!fromRect) continue;
+    const fly = renderCardEl(fo.cardStr, 0);
+    fly.classList.add("flying-card");
+    fly.style.width = `${fromRect.width}px`;
+    fly.style.height = `${fromRect.height}px`;
+    elAnimLayer.appendChild(fly);
+    const anim = fly.animate(
+      [
+        { transform: `translate3d(${fromRect.left}px, ${fromRect.top}px, 0) scale(1)`, opacity: 1 },
+        {
+          transform: `translate3d(${fromRect.left}px, ${fromRect.top - 18}px, 0) scale(0.88)`,
+          opacity: 0,
+        },
+      ],
+      {
+        duration: durationMs,
+        easing: "ease-out",
+        fill: "both",
+      },
+    );
+    animState.animations.push(anim);
+  }
+
+  if (animState.animations.length === 0) return;
+
+  activeAnim = animState;
+  await Promise.all(animState.animations.map((a) => a.finished.catch(() => {})));
+  if (activeAnim === animState) {
+    cancelActiveAnimation();
+  }
 }
 
 function targetsForSelected() {
@@ -265,6 +639,9 @@ function renderGroup(grp) {
     const ref = { group: grp.name, index: i };
     const pileEl = document.createElement("div");
     pileEl.className = "pile";
+    pileEl.dataset.group = grp.name;
+    pileEl.dataset.index = String(i);
+    pileEl.dataset.fan = fan ? "1" : "0";
     if (samePile(selectedPile, ref)) pileEl.classList.add("selected");
     if (targets.some((t) => samePile(t.pile, ref))) pileEl.classList.add("target");
     if (pileIsHinted(ref)) pileEl.classList.add("hinted");
@@ -275,14 +652,14 @@ function renderGroup(grp) {
       const stepUp = 20;
       let y = 0;
       for (let k = 0; k < cards.length; k++) {
-        pileEl.appendChild(renderCardEl(cards[k], y));
+        pileEl.appendChild(renderCardEl(cards[k], y, k));
         if (k + 1 < cards.length) {
           y += cards[k].startsWith("~") ? stepDown : stepUp;
         }
       }
       pileEl.style.height = `calc(var(--card-h) + ${y}px)`;
     } else if (cards.length > 0) {
-      pileEl.appendChild(renderCardEl(cards[cards.length - 1], 0));
+      pileEl.appendChild(renderCardEl(cards[cards.length - 1], 0, cards.length - 1));
       if (cards.length > 1) {
         const badge = document.createElement("span");
         badge.className = "pile-count";
@@ -349,11 +726,24 @@ async function refreshStateMeta() {
 
 async function applyUserStep(step) {
   clearPlayback();
-  history.push(state);
+  const prevState = state;
+  history.push(prevState);
   selectedPile = null;
   hintedStep = null;
-  state = await worker.playStep(state, step);
-  await refreshStateMeta();
+  const nextState = await worker.playStep(prevState, step);
+  legalSteps = await worker.legalSteps(nextState);
+  const won = await worker.isWon(nextState);
+  const sc = await worker.score(nextState);
+  btnUndo.disabled = busy || history.length === 0;
+  await animateBoardTransition(prevState, nextState, step, false, getSpeed().duration, () => {
+    state = nextState;
+    renderBoard();
+  });
+  if (won) {
+    setStatus(sc !== null ? `Won! Final score: ${sc}` : "Won!");
+  } else if (sc !== null) {
+    setStatus(`Current score: ${sc} · ${legalSteps.length} legal moves`);
+  }
 }
 
 async function respawnWorker(fromCustomRules = false) {
@@ -509,6 +899,7 @@ async function runSolve() {
   const scored = isScored();
   setStatus(scored ? "Searching for highest score…" : "Solving in Web Worker…");
   const t0 = performance.now();
+  let shouldAutoPlay = false;
   try {
     if (scored) {
       const r = await worker.best(state, { max_states: 250_000 });
@@ -517,6 +908,7 @@ async function runSolve() {
         `Best score: ${r.score}${r.proven ? " (proven)" : ""} · ${r.states.toLocaleString()} states · ${ms} ms`,
       );
       await setupPlayback(r.steps);
+      shouldAutoPlay = r.steps && r.steps.length > 0;
     } else {
       const r = await worker.solve(state, { max_states: 500_000 });
       const ms = Math.round(performance.now() - t0);
@@ -525,6 +917,7 @@ async function runSolve() {
           `Solved in ${r.steps.length} steps · ${r.states.toLocaleString()} states · ${ms} ms`,
         );
         await setupPlayback(r.steps);
+        shouldAutoPlay = r.steps && r.steps.length > 0;
       } else if (r.outcome === "unsolvable") {
         setStatus(`Unsolvable (proven) · ${r.states.toLocaleString()} states · ${ms} ms`);
       } else {
@@ -539,6 +932,9 @@ async function runSolve() {
     }
   } finally {
     setBusy(false);
+  }
+  if (shouldAutoPlay) {
+    void startPlayback();
   }
 }
 
@@ -594,7 +990,8 @@ async function setupPlayback(steps) {
 
 function updatePlaybackView() {
   state = playbackStates[playbackIdx];
-  hintedStep = playbackIdx < playbackSteps.length ? playbackSteps[playbackIdx] : null;
+  hintedStep =
+    !isPlaying && playbackIdx < playbackSteps.length ? playbackSteps[playbackIdx] : null;
   elStepCounter.textContent = `${playbackIdx} / ${playbackSteps.length}`;
   btnFirst.disabled = playbackIdx === 0;
   btnPrev.disabled = playbackIdx === 0;
@@ -602,7 +999,52 @@ function updatePlaybackView() {
   renderBoard();
 }
 
+async function transitionPlayback(fromIdx, toIdx, reverse, durationMs) {
+  const prevState = playbackStates[fromIdx];
+  const nextState = playbackStates[toIdx];
+  const step = reverse ? playbackSteps[toIdx] : playbackSteps[fromIdx];
+  playbackIdx = toIdx;
+  await animateBoardTransition(prevState, nextState, step, reverse, durationMs, () => {
+    updatePlaybackView();
+  });
+}
+
+async function startPlayback() {
+  if (playbackSteps.length === 0) return;
+  if (playbackIdx >= playbackSteps.length) {
+    playbackIdx = 0;
+    updatePlaybackView();
+  }
+  isPlaying = true;
+  btnPlay.textContent = "⏸ Pause";
+  const loopId = ++playLoopId;
+
+  while (isPlaying && loopId === playLoopId && playbackIdx < playbackSteps.length) {
+    const speed = getSpeed();
+    const fromIdx = playbackIdx;
+    const toIdx = playbackIdx + 1;
+    await transitionPlayback(fromIdx, toIdx, false, speed.duration);
+    if (!isPlaying || loopId !== playLoopId) return;
+    if (playbackIdx < playbackSteps.length && speed.pause > 0) {
+      await sleep(speed.pause, loopId);
+    }
+  }
+
+  if (loopId === playLoopId) {
+    isPlaying = false;
+    btnPlay.textContent = "▶ Play";
+    updatePlaybackView();
+  }
+}
+
 elPreset.addEventListener("change", () => loadPreset(elPreset.value));
+elSpeed.addEventListener("change", () => {
+  try {
+    localStorage.setItem(SPEED_STORAGE_KEY, elSpeed.value);
+  } catch {
+    // Ignore storage errors
+  }
+});
 btnDeal.addEventListener("click", () => dealCurrent());
 btnSolve.addEventListener("click", () => runSolve());
 btnHint.addEventListener("click", () => runHint());
@@ -633,34 +1075,23 @@ btnFirst.addEventListener("click", () => {
 btnPrev.addEventListener("click", () => {
   stopPlayback();
   if (playbackIdx > 0) {
-    playbackIdx--;
-    updatePlaybackView();
+    void transitionPlayback(playbackIdx, playbackIdx - 1, true, getSpeed().duration);
   }
 });
 
 btnNext.addEventListener("click", () => {
   stopPlayback();
   if (playbackIdx < playbackSteps.length) {
-    playbackIdx++;
-    updatePlaybackView();
+    void transitionPlayback(playbackIdx, playbackIdx + 1, false, getSpeed().duration);
   }
 });
 
 btnPlay.addEventListener("click", () => {
-  if (playTimer !== null) {
+  if (isPlaying) {
     stopPlayback();
     return;
   }
-  if (playbackIdx >= playbackSteps.length) playbackIdx = 0;
-  btnPlay.textContent = "⏸ Pause";
-  playTimer = setInterval(() => {
-    if (playbackIdx < playbackSteps.length) {
-      playbackIdx++;
-      updatePlaybackView();
-    } else {
-      stopPlayback();
-    }
-  }, 220);
+  void startPlayback();
 });
 
 btnApplyRules.addEventListener("click", async () => {
@@ -699,6 +1130,14 @@ btnShare.addEventListener("click", async () => {
 
 async function boot() {
   try {
+    try {
+      const savedSpeed = localStorage.getItem(SPEED_STORAGE_KEY);
+      if (savedSpeed && SPEEDS[savedSpeed]) {
+        elSpeed.value = savedSpeed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
     await init();
     const list = presets();
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));

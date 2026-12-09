@@ -183,10 +183,28 @@ input[type="number"] {
   color: var(--text);
 }
 
+.status-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
 .playback {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.speed-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.speed-control select {
+  padding: 4px 7px;
+  font-size: 0.82rem;
 }
 
 .step-counter {
@@ -335,6 +353,27 @@ input[type="number"] {
   text-align: right;
   font-size: 0.72rem;
   opacity: 0.78;
+}
+
+.anim-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1000;
+}
+
+.card.flying-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  margin: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.42);
+}
+
+.card.anim-hidden {
+  visibility: hidden;
 }
 
 .legal-section {
