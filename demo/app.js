@@ -59,6 +59,7 @@ let history = [];
 let selectedPile = null; // { group, index }
 let hintedStep = null;
 let busy = false;
+let preserveAutoplayHash = false;
 
 // Solution playback state
 let playbackStates = [];
@@ -138,7 +139,6 @@ function stopPlayback(rerender = true) {
   cancelActiveAnimation();
   btnPlay.textContent = "▶ Play";
   if (rerender && playbackSteps.length > 0) {
-    hintedStep = playbackIdx < playbackSteps.length ? playbackSteps[playbackIdx] : null;
     renderBoard();
   }
 }
@@ -850,6 +850,9 @@ async function syncUrlHash() {
       params.set("ms", elMsMode.checked ? "1" : "0");
     }
   }
+  if (preserveAutoplayHash) {
+    params.set("autoplay", "1");
+  }
   const next = "#" + params.toString();
   if (window.location.hash !== next) {
     window.history.replaceState(null, "", next);
@@ -990,8 +993,7 @@ async function setupPlayback(steps) {
 
 function updatePlaybackView() {
   state = playbackStates[playbackIdx];
-  hintedStep =
-    !isPlaying && playbackIdx < playbackSteps.length ? playbackSteps[playbackIdx] : null;
+  hintedStep = null;
   elStepCounter.textContent = `${playbackIdx} / ${playbackSteps.length}`;
   btnFirst.disabled = playbackIdx === 0;
   btnPrev.disabled = playbackIdx === 0;
@@ -1128,8 +1130,18 @@ btnShare.addEventListener("click", async () => {
   }
 });
 
+function isTruthyFlag(val) {
+  if (val === null) return false;
+  const norm = val.trim().toLowerCase();
+  return norm === "" || norm === "1" || norm === "true" || norm === "yes";
+}
+
 async function boot() {
   try {
+    const queryParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const getParam = (key) => (hashParams.has(key) ? hashParams.get(key) : queryParams.get(key));
+
     try {
       const savedSpeed = localStorage.getItem(SPEED_STORAGE_KEY);
       if (savedSpeed && SPEEDS[savedSpeed]) {
@@ -1138,13 +1150,21 @@ async function boot() {
     } catch {
       // Ignore storage errors
     }
+
+    const urlSpeed = getParam("speed");
+    if (urlSpeed && SPEEDS[urlSpeed]) {
+      elSpeed.value = urlSpeed;
+    }
+
+    const autoplay = isTruthyFlag(getParam("autoplay"));
+    preserveAutoplayHash = isTruthyFlag(hashParams.get("autoplay"));
+
     await init();
     const list = presets();
-    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    const hashGame = params.get("game");
-    const hashSeed = params.get("seed");
-    const hashMs = params.get("ms");
-    const hashRules = params.get("rules");
+    const hashGame = getParam("game");
+    const hashSeed = getParam("seed");
+    const hashMs = getParam("ms");
+    const hashRules = getParam("rules");
 
     if (hashGame && list.some((p) => p.id === hashGame)) {
       currentPreset = hashGame;
@@ -1176,6 +1196,9 @@ async function boot() {
         btnSolve.textContent = isScored() ? "Best Score" : "Solve";
         elMsWrap.classList.add("hidden");
         await dealCurrent();
+        if (autoplay) {
+          void runSolve();
+        }
         return;
       } catch (err) {
         elRulesError.textContent = `Invalid shared rules in URL: ${err.message}`;
@@ -1183,6 +1206,9 @@ async function boot() {
     }
 
     await loadPreset(currentPreset);
+    if (autoplay) {
+      void runSolve();
+    }
   } catch (err) {
     setStatus(`Failed to initialize WASM: ${err.message}`);
   }
