@@ -4,7 +4,7 @@
 
 > Looking for task-oriented examples? See [CLI & Scripting How-to](/how-to/cli-and-scripting).
 
-Install via Cargo (`cargo install dealbreaker-cli`) or download a pre-built binary from [GitHub Releases](https://github.com/samdobson/dealbreaker/releases).
+Install via Cargo (`cargo install dealbreaker-cli`) or download a pre-built binary from [GitHub Releases](https://github.com/aceshighlabs/dealbreaker/releases).
 
 ## Usage & Flags (`dealbreaker --help`)
 

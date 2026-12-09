@@ -8,7 +8,7 @@
 cargo build --release -p dealbreaker-ffi
 ```
 
-This produces `target/release/libdealbreaker_ffi.{a,dylib,so,dll}` alongside the header at [`crates/dealbreaker-ffi/include/dealbreaker.h`](https://github.com/samdobson/dealbreaker/blob/main/crates/dealbreaker-ffi/include/dealbreaker.h).
+This produces `target/release/libdealbreaker_ffi.{a,dylib,so,dll}` alongside the header at [`crates/dealbreaker-ffi/include/dealbreaker.h`](https://github.com/aceshighlabs/dealbreaker/blob/main/crates/dealbreaker-ffi/include/dealbreaker.h).
 
 ## Build an Apple XCFramework (iOS + macOS)
 

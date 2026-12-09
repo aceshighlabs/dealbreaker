@@ -5,10 +5,10 @@
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/samdobson/dealbreaker.git",
+    "url": "https://github.com/aceshighlabs/dealbreaker.git",
     "directory": "js"
   },
-  "homepage": "https://github.com/samdobson/dealbreaker",
+  "homepage": "https://github.com/aceshighlabs/dealbreaker",
   "keywords": [
     "solitaire",
     "patience",

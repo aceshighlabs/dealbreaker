@@ -193,7 +193,7 @@ def main() -> None:
         "",
         "# Python Reference",
         "",
-        "> Auto-generated from [`crates/dealbreaker-py/python/dealbreaker/__init__.py`](https://github.com/samdobson/dealbreaker/blob/main/crates/dealbreaker-py/python/dealbreaker/__init__.py) and [`_dealbreaker.pyi`](https://github.com/samdobson/dealbreaker/blob/main/crates/dealbreaker-py/python/dealbreaker/_dealbreaker.pyi).",
+        "> Auto-generated from [`crates/dealbreaker-py/python/dealbreaker/__init__.py`](https://github.com/aceshighlabs/dealbreaker/blob/main/crates/dealbreaker-py/python/dealbreaker/__init__.py) and [`_dealbreaker.pyi`](https://github.com/aceshighlabs/dealbreaker/blob/main/crates/dealbreaker-py/python/dealbreaker/_dealbreaker.pyi).",
         "",
         "```sh",
         "pip install dealbreaker",

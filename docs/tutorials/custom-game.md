@@ -10,7 +10,7 @@ Create a file called `mini-freecell.json`:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/samdobson/dealbreaker/main/docs/schemas/rules.schema.json",
+  "$schema": "https://raw.githubusercontent.com/aceshighlabs/dealbreaker/main/docs/schemas/rules.schema.json",
   "name": "Mini FreeCell",
   "pack": {
     "suits": ["hearts", "spades"],

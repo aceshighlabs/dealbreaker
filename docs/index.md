@@ -18,7 +18,7 @@ hero:
       target: _self
     - theme: alt
       text: GitHub
-      link: https://github.com/samdobson/dealbreaker
+      link: https://github.com/aceshighlabs/dealbreaker
 
 features:
   - title: Tutorials

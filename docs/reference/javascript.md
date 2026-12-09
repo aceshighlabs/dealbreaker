@@ -2,7 +2,7 @@
 
 # JavaScript / TypeScript Reference
 
-> Auto-generated from [`js/src/index.d.ts`](https://github.com/samdobson/dealbreaker/blob/main/js/src/index.d.ts), [`worker.d.ts`](https://github.com/samdobson/dealbreaker/blob/main/js/src/worker.d.ts), and [`types.d.ts`](https://github.com/samdobson/dealbreaker/blob/main/js/src/types.d.ts).
+> Auto-generated from [`js/src/index.d.ts`](https://github.com/aceshighlabs/dealbreaker/blob/main/js/src/index.d.ts), [`worker.d.ts`](https://github.com/aceshighlabs/dealbreaker/blob/main/js/src/worker.d.ts), and [`types.d.ts`](https://github.com/aceshighlabs/dealbreaker/blob/main/js/src/types.d.ts).
 
 ```sh
 npm install dealbreaker

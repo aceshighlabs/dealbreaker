@@ -4,11 +4,11 @@
 
 > Looking for a guided walkthrough instead? Start with the [Build a Custom Game tutorial](/tutorials/custom-game).
 
-This page is auto-generated from [`docs/schemas/rules.schema.json`](https://github.com/samdobson/dealbreaker/blob/main/docs/schemas/rules.schema.json). Add `"$schema"` to the top of any game JSON file for live autocomplete and validation in VS Code or JetBrains:
+This page is auto-generated from [`docs/schemas/rules.schema.json`](https://github.com/aceshighlabs/dealbreaker/blob/main/docs/schemas/rules.schema.json). Add `"$schema"` to the top of any game JSON file for live autocomplete and validation in VS Code or JetBrains:
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/samdobson/dealbreaker/main/docs/schemas/rules.schema.json",
+  "$schema": "https://raw.githubusercontent.com/aceshighlabs/dealbreaker/main/docs/schemas/rules.schema.json",
   "name": "My Game",
   "groups": [ ... ]
 }

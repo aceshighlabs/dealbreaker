@@ -13,7 +13,7 @@ Security fixes are provided for the latest `1.x` minor release:
 
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
-Instead, report vulnerabilities privately through [GitHub Security Advisories](https://github.com/samdobson/dealbreaker/security/advisories/new).
+Instead, report vulnerabilities privately through [GitHub Security Advisories](https://github.com/aceshighlabs/dealbreaker/security/advisories/new).
 
 Include as much detail as possible:
 

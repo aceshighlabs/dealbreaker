@@ -7,4 +7,4 @@ Dealbreaker follows **Semantic Versioning** across its Rust crate, CLI, npm pack
 * **Verdict stability:** Heuristic improvements and search tuning in minor/patch releases may change solution paths or speed, never whether a deal is judged solvable or unsolvable.
 * **Version parity:** `Cargo.toml`, `js/package.json`, and `crates/dealbreaker-py/pyproject.toml` always share the same version number, verified in CI.
 
-See [`CHANGELOG.md`](https://github.com/samdobson/dealbreaker/blob/main/CHANGELOG.md) for the full release history.
+See [`CHANGELOG.md`](https://github.com/aceshighlabs/dealbreaker/blob/main/CHANGELOG.md) for the full release history.

@@ -56,19 +56,19 @@ Every request may include an optional `"id"` field that is echoed in the respons
 Pre-built multi-arch (`linux/amd64`, `linux/arm64`) `scratch` images are published to GitHub Container Registry on every release:
 
 ```sh
-docker run --rm ghcr.io/samdobson/dealbreaker solve freecell --ms 1
+docker run --rm ghcr.io/aceshighlabs/dealbreaker solve freecell --ms 1
 ```
 
 Mount your working directory to pass custom rules or state JSON files:
 
 ```sh
-docker run --rm -v "$PWD:/work" -w /work ghcr.io/samdobson/dealbreaker solve my-game.json --state pos.json --json
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/aceshighlabs/dealbreaker solve my-game.json --state pos.json --json
 ```
 
 Pass `-i` to keep `stdin` open when driving `dealbreaker serve`:
 
 ```sh
-docker run --rm -i ghcr.io/samdobson/dealbreaker serve freecell <<'EOF'
+docker run --rm -i ghcr.io/aceshighlabs/dealbreaker serve freecell <<'EOF'
 {"id": 1, "cmd": "deal", "ms": 1}
 {"id": 2, "cmd": "quit"}
 EOF

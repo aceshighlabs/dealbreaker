@@ -2,7 +2,7 @@
 
 # C ABI Reference
 
-> Auto-generated from [`crates/dealbreaker-ffi/include/dealbreaker.h`](https://github.com/samdobson/dealbreaker/blob/main/crates/dealbreaker-ffi/include/dealbreaker.h).
+> Auto-generated from [`crates/dealbreaker-ffi/include/dealbreaker.h`](https://github.com/aceshighlabs/dealbreaker/blob/main/crates/dealbreaker-ffi/include/dealbreaker.h).
 
 Build the shared/static library with `cargo build --release -p dealbreaker-ffi`, or an Apple XCFramework with `./scripts/build-xcframework.sh`.
 

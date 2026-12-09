@@ -97,7 +97,7 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/samdobson/dealbreaker' },
+      { icon: 'github', link: 'https://github.com/aceshighlabs/dealbreaker' },
     ],
 
     search: {
@@ -105,7 +105,7 @@ export default defineConfig({
     },
 
     editLink: {
-      pattern: 'https://github.com/samdobson/dealbreaker/edit/main/docs/:path',
+      pattern: 'https://github.com/aceshighlabs/dealbreaker/edit/main/docs/:path',
       text: 'Edit this page on GitHub',
     },
 

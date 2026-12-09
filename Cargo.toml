@@ -13,7 +13,7 @@ version = "2.0.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 rust-version = "1.82"
-repository = "https://github.com/samdobson/dealbreaker"
+repository = "https://github.com/aceshighlabs/dealbreaker"
 
 [profile.release]
 debug = 1

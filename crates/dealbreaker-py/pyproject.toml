@@ -25,8 +25,8 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/samdobson/dealbreaker"
-Repository = "https://github.com/samdobson/dealbreaker"
+Homepage = "https://github.com/aceshighlabs/dealbreaker"
+Repository = "https://github.com/aceshighlabs/dealbreaker"
 
 [tool.maturin]
 python-source = "python"

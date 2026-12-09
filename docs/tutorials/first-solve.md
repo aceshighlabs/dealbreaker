@@ -15,7 +15,7 @@ cargo install dealbreaker-cli
 
 ```sh [Docker]
 # Pulls the multi-arch image (linux/amd64 and linux/arm64) automatically on first run
-docker pull ghcr.io/samdobson/dealbreaker
+docker pull ghcr.io/aceshighlabs/dealbreaker
 ```
 
 ```sh [JavaScript / TS]
@@ -43,7 +43,7 @@ dealbreaker solve freecell --ms 1
 ```
 
 ```sh [Docker]
-docker run --rm ghcr.io/samdobson/dealbreaker solve freecell --ms 1
+docker run --rm ghcr.io/aceshighlabs/dealbreaker solve freecell --ms 1
 ```
 
 ```ts [JavaScript / TS]
@@ -106,7 +106,7 @@ dealbreaker hint klondike --seed 2
 ```
 
 ```sh [Docker]
-docker run --rm ghcr.io/samdobson/dealbreaker hint klondike --seed 2
+docker run --rm ghcr.io/aceshighlabs/dealbreaker hint klondike --seed 2
 ```
 
 ```ts [JavaScript / TS]

@@ -80,7 +80,7 @@ See the [v1 to v2 Migration Guide](docs/how-to/migrate-v2.md) for step-by-step u
 
 - Added Python bindings (`crates/dealbreaker-py`, PyO3/maturin) with GIL release during search and automated PyPI wheel/sdist publishing.
 - Added C ABI crate (`crates/dealbreaker-ffi`) with C header (`dealbreaker.h`), module map, XCFramework build script, and pre-built FFI release archives.
-- Added multi-arch `FROM scratch` Docker image publishing to GHCR (`ghcr.io/samdobson/dealbreaker`), `cargo-binstall` metadata, and static Linux `musl` CLI release binaries.
+- Added multi-arch `FROM scratch` Docker image publishing to GHCR (`ghcr.io/aceshighlabs/dealbreaker`), `cargo-binstall` metadata, and static Linux `musl` CLI release binaries.
 - Added VitePress documentation site with auto-generated reference pages and a live WebAssembly web demo deployed to GitHub Pages.
 - Added optional `schema` feature (`schemars`) and checked-in JSON Schemas (`docs/schemas/*.schema.json`) for rules, states, steps, solve options, and hint options.
 

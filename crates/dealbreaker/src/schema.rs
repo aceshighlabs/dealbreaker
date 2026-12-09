@@ -86,7 +86,7 @@ mod tests {
         let mut v: serde_json::Value =
             serde_json::from_str(&crate::presets::freecell().to_json()).unwrap();
         v["$schema"] = serde_json::json!(
-            "https://raw.githubusercontent.com/samdobson/dealbreaker/main/docs/schemas/rules.schema.json"
+            "https://raw.githubusercontent.com/aceshighlabs/dealbreaker/main/docs/schemas/rules.schema.json"
         );
         let with_schema =
             Rules::from_json(&v.to_string()).expect("rules with $schema should parse");

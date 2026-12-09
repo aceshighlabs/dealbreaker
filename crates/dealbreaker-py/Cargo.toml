@@ -3,7 +3,7 @@ name = "dealbreaker-py"
 version = "2.0.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/samdobson/dealbreaker"
+repository = "https://github.com/aceshighlabs/dealbreaker"
 description = "Python bindings for the dealbreaker patience (solitaire) solver."
 publish = false
 

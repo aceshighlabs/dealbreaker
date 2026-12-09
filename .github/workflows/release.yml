@@ -371,7 +371,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=Dealbreaker
             org.opencontainers.image.description=A fast patience (solitaire) solver written in Rust, where every game is data.
-            org.opencontainers.image.url=https://samdobson.github.io/dealbreaker/
+            org.opencontainers.image.url=https://aceshighlabs.github.io/dealbreaker/
             org.opencontainers.image.licenses=MIT OR Apache-2.0
       - uses: docker/build-push-action@v7
         with:

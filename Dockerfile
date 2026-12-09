@@ -11,8 +11,8 @@ RUN RUSTFLAGS="-C target-feature=+crt-static -C strip=symbols" \
 FROM scratch
 LABEL org.opencontainers.image.title="Dealbreaker" \
       org.opencontainers.image.description="A fast patience (solitaire) solver written in Rust, where every game is data." \
-      org.opencontainers.image.url="https://samdobson.github.io/dealbreaker/" \
-      org.opencontainers.image.source="https://github.com/samdobson/dealbreaker" \
+      org.opencontainers.image.url="https://aceshighlabs.github.io/dealbreaker/" \
+      org.opencontainers.image.source="https://github.com/aceshighlabs/dealbreaker" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
 COPY --from=builder /src/target/release/dealbreaker /dealbreaker
 USER 65532:65532
