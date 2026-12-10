@@ -3,7 +3,7 @@
 use crate::card::{Card, FACES, JOKER, REAL_FACES};
 use crate::rules::*;
 
-use super::super::{EffectFlags, Game};
+use super::super::{EffectFlags, Game, Win};
 
 impl Game {
     pub(super) fn compile_fits(&mut self) {
@@ -483,5 +483,169 @@ impl Game {
             && self.waste.is_some_and(|w| {
                 self.pile_rules[w as usize].moves == MoveUnit::Top && never_accepts(w as usize)
             });
+
+        // Exact suit-agnostic check: true only when no rule, pile, group, win, or hook inspects suit/color.
+        let win_suit_agnostic = matches!(
+            self.win,
+            Win::AllOnFoundations
+                | Win::Empty(_)
+                | Win::AtMostPiles(_, _)
+                | Win::AllFull(_)
+                | Win::PilesBuilt { .. }
+        );
+        self.suit_agnostic = self.hooks.is_none()
+            && self.score.is_none()
+            && self.aux.is_none()
+            && self.removal.is_empty()
+            && self.redeal.is_none()
+            && self.row_win_fits.is_none()
+            && self.choose_base.is_none()
+            && self.latch_group.is_none()
+            && self.extract.is_none()
+            && win_suit_agnostic
+            && self.pile_rules.iter().all(|pr| {
+                matches!(pr.build.by, BuildBy::None | BuildBy::Any)
+                    && pr.empty_suit.is_none()
+                    && !pr.complete_runs
+                    && (pr.admits == crate::card::REAL_FACES
+                        || pr.admits == (crate::card::REAL_FACES | (1u64 << crate::card::JOKER)))
+            })
+            && self.groups.iter().all(|gr| {
+                gr.exclude_suit.is_none()
+                    && !gr.unique_suits
+                    && !gr.same_suit_group
+                    && gr.empty_match_suit_of.is_none()
+                    && !gr.match_depth_suit
+                    && gr.swap_bases.is_none()
+                    && gr.rank_sequence.is_empty()
+                    && gr.can_accept_cond.is_none()
+                    && gr.can_empty_accept_cond.is_none()
+                    && gr.can_leave_cond.is_none()
+                    && gr.flip_cond.is_none()
+                    && gr.flush_at_len.is_none()
+                    && gr.pair_flush.is_empty()
+                    && gr.tiered_set.is_none()
+                    && gr.staging.is_none()
+            });
+
+        // Exact C_13 rank-cycle connectivity pruning for wrapping ±1 single-foundation games
+        // where every non-foundation card must eventually be played to the foundation.
+        let all_non_found_must_empty = match &self.win {
+            Win::AllOnFoundations => true,
+            Win::Empty(gs) => (0..self.groups.len() as u16).all(|gi| {
+                self.groups[gi as usize].kind == PileKind::Foundation || gs.contains(&gi)
+            }),
+            _ => false,
+        };
+        self.wrap_either_single_found = if self.hooks.is_none()
+            && self.score.is_none()
+            && self.removal.is_empty()
+            && self.jokers == 0
+            && self.nranks == 13
+            && all_non_found_must_empty
+        {
+            let mut found_piles: Vec<u16> = Vec::new();
+            for gr in &self.groups {
+                if gr.kind == PileKind::Foundation {
+                    found_piles.extend(gr.piles());
+                }
+            }
+            if found_piles.len() == 1 {
+                let fp = found_piles[0];
+                let pr = &self.pile_rules[fp as usize];
+                if pr.build.by == BuildBy::Any
+                    && pr.build.dir == crate::rules::Dir::Either
+                    && pr.build.wrap
+                    && pr.build.step == 1
+                    && pr.moves == MoveUnit::None
+                    && (pr.admits & crate::card::REAL_FACES) == crate::card::REAL_FACES
+                {
+                    Some(fp)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // Exact dual-foundation (4 UP + 4 DOWN sink suit foundations) + non-accepting tableau dead-end pruning.
+        self.dual_found_fixed_tab = if self.hooks.is_none()
+            && self.score.is_none()
+            && self.removal.is_empty()
+            && self.jokers == 0
+            && self.nranks == 13
+            && self.copies == 2
+            && matches!(self.win, Win::AllOnFoundations)
+        {
+            let mut up_p = [u16::MAX; 4];
+            let mut dn_p = [u16::MAX; 4];
+            let mut found_ok = true;
+            let mut found_cnt = 0usize;
+            let mut has_tab = false;
+            let mut tab_ok = true;
+            for gr in &self.groups {
+                match gr.kind {
+                    PileKind::Foundation => {
+                        for p in gr.piles() {
+                            found_cnt += 1;
+                            let pr = &self.pile_rules[p as usize];
+                            if pr.build.by != BuildBy::Suit
+                                || pr.build.wrap
+                                || pr.build.step != 1
+                                || pr.moves != MoveUnit::None
+                            {
+                                found_ok = false;
+                                break;
+                            }
+                            let Some(su) = pr.empty_suit.or_else(|| {
+                                (0..4u8).find_map(|si| {
+                                    let sf = self.suit_faces[si as usize];
+                                    ((pr.admits & crate::card::REAL_FACES) == sf)
+                                        .then(|| crate::card::Suit::from_index(si))
+                                })
+                            }) else {
+                                found_ok = false;
+                                break;
+                            };
+                            let si = su as usize;
+                            match pr.build.dir {
+                                crate::rules::Dir::Up if up_p[si] == u16::MAX => up_p[si] = p,
+                                crate::rules::Dir::Down if dn_p[si] == u16::MAX => dn_p[si] = p,
+                                _ => {
+                                    found_ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    PileKind::Tableau => {
+                        has_tab = true;
+                        for p in gr.piles() {
+                            if !never_accepts(p as usize) {
+                                tab_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if found_ok
+                && tab_ok
+                && has_tab
+                && found_cnt == 8
+                && up_p.iter().all(|&p| p != u16::MAX)
+                && dn_p.iter().all(|&p| p != u16::MAX)
+            {
+                Some((up_p, dn_p))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
     }
 }

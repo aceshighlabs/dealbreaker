@@ -558,6 +558,9 @@ impl Game {
             compress_talon,
             simple_talon_filter: false,
             free_draw1_talon: false,
+            suit_agnostic: false,
+            wrap_either_single_found: None,
+            dual_found_fixed_tab: None,
             simple_settle,
             movable_piles: Vec::new(),
             pick_piles: Vec::new(),
@@ -641,6 +644,9 @@ impl Game {
         g.simple_settle = false;
         g.simple_talon_filter = false;
         g.free_draw1_talon = false;
+        g.suit_agnostic = false;
+        g.wrap_either_single_found = None;
+        g.dual_found_fixed_tab = None;
         for gr in &mut g.groups {
             gr.simple_movable = false;
             gr.simple_accept = false;

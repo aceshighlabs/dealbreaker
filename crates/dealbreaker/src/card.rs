@@ -156,6 +156,12 @@ impl Card {
     pub fn to_byte(self) -> u8 {
         self.0
     }
+
+    /// Raw byte with suit stripped (keeping face-down flag and rank/joker).
+    #[inline]
+    pub(crate) fn rank_only_byte(self) -> u8 {
+        (self.0 & FACE_DOWN) | if self.is_joker() { JOKER } else { self.rank() }
+    }
 }
 
 const RANK_CHARS: &[u8; 13] = b"A23456789TJQK";

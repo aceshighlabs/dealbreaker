@@ -865,6 +865,14 @@ pub struct Game {
     /// Unlimited-redeal draw-1 stock-to-waste talon where every card in stock+waste is freely
     /// playable at any time regardless of split position or order.
     pub(crate) free_draw1_talon: bool,
+    /// True if no rule, win condition, or pile policy inspects card suit or color.
+    pub(crate) suit_agnostic: bool,
+    /// Single wrapping `by: any, dir: either, step: 1` foundation pile index when exact
+    /// rank-cycle connectivity pruning is sound.
+    pub(crate) wrap_either_single_found: Option<u16>,
+    /// Paired `(up_piles[4], dn_piles[4])` sink suit foundations with non-accepting tableau
+    /// piles, enabling exact unreachable/ordering dead-end pruning.
+    pub(crate) dual_found_fixed_tab: Option<([u16; 4], [u16; 4])>,
     /// No compact, refill, auto-stock, or hooks: `settle` only needs `auto_flip`.
     pub(crate) simple_settle: bool,
     /// Piles that can ever be a move source (`moves != MoveUnit::None`).

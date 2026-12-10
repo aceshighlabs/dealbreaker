@@ -66,6 +66,38 @@ pub(super) fn hash_pile_fast(p: &[Card]) -> u128 {
 }
 
 #[inline]
+pub(super) fn hash_pile_rank_only(p: &[Card]) -> u128 {
+    let mut a = PREFIX_SEED as u64;
+    let mut b = (PREFIX_SEED >> 64) as u64;
+    let mut chunks = p.chunks_exact(8);
+    for ch in &mut chunks {
+        let w = u64::from_le_bytes([
+            ch[0].rank_only_byte(),
+            ch[1].rank_only_byte(),
+            ch[2].rank_only_byte(),
+            ch[3].rank_only_byte(),
+            ch[4].rank_only_byte(),
+            ch[5].rank_only_byte(),
+            ch[6].rank_only_byte(),
+            ch[7].rank_only_byte(),
+        ]);
+        a = (a ^ w).wrapping_mul(K1).rotate_left(29);
+        b = (b ^ w.rotate_left(17)).wrapping_mul(K2).rotate_left(31) ^ a;
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut buf = [0u8; 8];
+        for (dst, &c) in buf.iter_mut().zip(rem) {
+            *dst = c.rank_only_byte();
+        }
+        let w = u64::from_le_bytes(buf);
+        a = (a ^ w).wrapping_mul(K1).rotate_left(29);
+        b = (b ^ w.rotate_left(17)).wrapping_mul(K2).rotate_left(31) ^ a;
+    }
+    finish_prefix(((b as u128) << 64) | a as u128, p.len())
+}
+
+#[inline]
 pub(super) fn prefix_step(h: u128, c: u8) -> u128 {
     let (hi, lo) = ((h >> 64) as u64, h as u64);
     let a = (lo ^ c as u64).wrapping_mul(K1).rotate_left(29);
@@ -163,13 +195,25 @@ impl<'g, 'c> Ctx<'g, 'c> {
     #[inline]
     fn rehash_pile(&mut self, s: &State, i: usize) {
         let p = &s.piles[i];
+        let rank_only = self.g.suit_agnostic;
+        let card_byte = |c: Card| {
+            if rank_only {
+                c.rank_only_byte()
+            } else {
+                c.to_byte()
+            }
+        };
         let ph = if p.is_empty() {
             EMPTY_PILE_HASH
         } else if self.g.pile_rules[i].sink && p.len() > 1 {
             // Only the top card and the count of a pile nothing leaves can matter.
-            finish_prefix(prefix_step(PREFIX_SEED, p[p.len() - 1].to_byte()), p.len())
+            finish_prefix(prefix_step(PREFIX_SEED, card_byte(p[p.len() - 1])), p.len())
         } else if !self.use_prefix {
-            hash_pile_fast(p)
+            if rank_only {
+                hash_pile_rank_only(p)
+            } else {
+                hash_pile_fast(p)
+            }
         } else {
             if self.prefix.is_empty() {
                 self.prefix = vec![vec![PREFIX_SEED]; self.g.num_piles()];
@@ -178,7 +222,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             pre.truncate(p.len() + 1);
             while pre.len() <= p.len() {
                 let prev = pre.last().copied().unwrap_or(PREFIX_SEED);
-                let h = prefix_step(prev, p[pre.len() - 1].to_byte());
+                let h = prefix_step(prev, card_byte(p[pre.len() - 1]));
                 pre.push(h);
             }
             finish_prefix(pre[p.len()], p.len())
@@ -246,7 +290,16 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 let wp = wp as usize;
                 let mut sum = 0u128;
                 for &c in s.piles[sp].iter().chain(s.piles[wp].iter()) {
-                    sum = sum.wrapping_add(prefix_step(PREFIX_SEED, c.face()));
+                    let b = if g.suit_agnostic {
+                        if c.is_joker() {
+                            crate::card::JOKER
+                        } else {
+                            c.rank()
+                        }
+                    } else {
+                        c.face()
+                    };
+                    sum = sum.wrapping_add(prefix_step(PREFIX_SEED, b));
                 }
                 h.write_u128(sum);
                 h.write_u128((s.piles[sp].len() + s.piles[wp].len()) as u128);

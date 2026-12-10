@@ -744,6 +744,88 @@ impl<'g, 'c> Ctx<'g, 'c> {
     /// Visit every child of `s`, evaluating talon-compressed moves in place (one forward pass
     /// through the stock instead of replaying `k` deals per child). The callback is invoked
     /// while `s` is at the child state, and returns `true` to stop early.
+    /// Exact, sound dead-end check for structural rule patterns.
+    /// Returning `true` guarantees no winning line exists from `s`.
+    #[inline]
+    fn is_dead_end(&self, s: &State) -> bool {
+        let g = self.g;
+        if let Some(fp) = g.wrap_either_single_found {
+            if let Some(&ftop) = s.piles[fp as usize].last() {
+                let mut present = [false; 13];
+                present[(ftop.rank() - 1) as usize] = true;
+                let mut rem = 0usize;
+                for (pi, p) in s.piles.iter().enumerate() {
+                    if pi == fp as usize {
+                        continue;
+                    }
+                    rem += p.len();
+                    for &c in p {
+                        present[(c.rank() - 1) as usize] = true;
+                    }
+                }
+                if rem > 0 {
+                    let mut transitions = 0u8;
+                    for r in 0..13 {
+                        if present[r] != present[(r + 1) % 13] {
+                            transitions += 1;
+                        }
+                    }
+                    if transitions > 2 {
+                        return true;
+                    }
+                }
+            }
+        }
+        if let Some((up_p, dn_p)) = g.dual_found_fixed_tab {
+            let mut up = [0u8; 4];
+            let mut dn = [14u8; 4];
+            for si in 0..4 {
+                if let Some(&c) = s.piles[up_p[si] as usize].last() {
+                    up[si] = c.rank();
+                }
+                if let Some(&c) = s.piles[dn_p[si] as usize].last() {
+                    dn[si] = c.rank();
+                }
+            }
+            let mut tab_cnt = [[0u8; 14]; 4];
+            for gr in &g.groups {
+                if gr.kind != PileKind::Tableau {
+                    continue;
+                }
+                for tp in gr.piles() {
+                    let pile = &s.piles[tp as usize];
+                    let mut max_up_only = [0u8; 4];
+                    let mut min_dn_only = [14u8; 4];
+                    for &c in pile.iter().rev() {
+                        let si = c.suit() as usize;
+                        let r = c.rank();
+                        let fits_up = r > up[si];
+                        let fits_dn = r < dn[si];
+                        if !fits_up && !fits_dn {
+                            return true;
+                        }
+                        tab_cnt[si][r as usize] += 1;
+                        if tab_cnt[si][r as usize] == 2 && !(fits_up && fits_dn) {
+                            return true;
+                        }
+                        if fits_up && !fits_dn {
+                            if r <= max_up_only[si] {
+                                return true;
+                            }
+                            max_up_only[si] = r;
+                        } else if fits_dn && !fits_up {
+                            if r >= min_dn_only[si] {
+                                return true;
+                            }
+                            min_dn_only[si] = r;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     fn visit_children(
         &mut self,
         s: &mut State,
@@ -784,6 +866,10 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     self.unplay(s, mark);
                     continue;
                 }
+            }
+            if self.is_dead_end(s) {
+                self.unplay(s, mark);
+                continue;
             }
             let child_need = if parent_need.is_some() && self.touches_foundation(mv) {
                 Some(self.need(s))

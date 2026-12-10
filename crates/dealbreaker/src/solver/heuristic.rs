@@ -532,33 +532,65 @@ impl<'g, 'c> Ctx<'g, 'c> {
             h += bad_w * (bad + open_piles);
         } else if let Some(want) = length {
             let want = want as usize;
-            for p in g.groups[group as usize].piles() {
-                let cards = &s.piles[p as usize];
-                let len = cards.len();
-                if len == 0 {
-                    continue;
+            let rem_empty: usize = empty
+                .iter()
+                .flat_map(|&eg| g.groups[eg as usize].piles())
+                .map(|p| s.piles[p as usize].len())
+                .sum();
+            let gr = &g.groups[group as usize];
+            if rem_empty > want && bottom.is_none() {
+                // While stock/waste still has many cards, keep piles active (len < want) with
+                // distinct top ranks + empty columns so incoming cards can land without burying waste.
+                let mut open_top_mask = 0u16;
+                let mut empty_cols = 0u32;
+                let mut early_locked = 0u32;
+                for p in gr.piles() {
+                    let cards = &s.piles[p as usize];
+                    let len = cards.len();
+                    if len == 0 {
+                        empty_cols += 1;
+                    } else if len >= want {
+                        early_locked += 1;
+                    } else if let Some(&top) = cards.last() {
+                        if !top.is_joker() {
+                            open_top_mask |= 1u16 << (top.rank() as u32 & 15);
+                        }
+                    }
                 }
-                let bad_bottom = bottom.is_some_and(|b| cards[0].rank() != b);
-                if len == want && !bad_bottom {
-                    continue;
-                }
-                // Concave distance to nearest goal boundary (0 or `want`): strictly
-                // improves whenever a card moves from a shorter pile to a longer one.
-                // Use half progress weight when `empty` groups still hold cards so
-                // placing a card from stock/waste onto a short pile still improves h.
-                let dist = if len < want {
-                    len.min(want - len)
-                } else {
-                    len - want
-                };
-                let dw = if empty.is_empty() {
-                    pw
-                } else {
-                    (pw / 2).max(1)
-                };
-                h += dw * dist as u32;
-                if bad_bottom {
-                    h += pw * 2;
+                let active_catchers =
+                    (open_top_mask.count_ones() + empty_cols).min(gr.count as u32);
+                let missing = (gr.count as u32).saturating_sub(active_catchers);
+                let w = (pw / 2).max(1);
+                h += w * (missing + early_locked);
+            } else {
+                for p in gr.piles() {
+                    let cards = &s.piles[p as usize];
+                    let len = cards.len();
+                    if len == 0 {
+                        continue;
+                    }
+                    let bad_bottom = bottom.is_some_and(|b| cards[0].rank() != b);
+                    if len == want && !bad_bottom {
+                        continue;
+                    }
+                    // Concave distance to nearest goal boundary (0 or `want`): strictly
+                    // improves whenever a card moves from a shorter pile to a longer one.
+                    // Use half progress weight when `empty` groups still hold cards so
+                    // placing a card from stock/waste onto a short pile still improves h.
+                    let dist = if len < want {
+                        len.min(want - len)
+                    } else {
+                        len - want
+                    };
+                    let dw = if empty.is_empty() {
+                        pw
+                    } else {
+                        (pw / 2).max(1)
+                    };
+                    h += dw * dist as u32;
+                    if bad_bottom {
+                        h += pw * 2;
+                    }
                 }
             }
         }
