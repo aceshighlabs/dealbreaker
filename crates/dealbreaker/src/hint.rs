@@ -8,12 +8,14 @@
 //! In a game played for points, every possible next step is tried on every guess instead, and
 //! the step with the highest average best score is recommended.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::game::{Game, State, Step};
+use crate::game::{Game, IllegalStep, Move, Op, State, Step};
 use crate::rng::Rng;
-use crate::solver::{maximize_with_clock, solve_with_clock, Outcome, SolveOptions};
+use crate::solver::{
+    maximize_with_clock, run_playouts, safe_steps, solve_with_clock, Outcome, SolveOptions,
+};
 
 fn default_max_candidates() -> usize {
     3
@@ -33,6 +35,10 @@ pub struct HintOptions {
     /// Maximum ranked candidates returned by [`hints`] (default 3).
     #[serde(default = "default_max_candidates")]
     pub max_candidates: usize,
+    /// When true, break ties in determinized win counts by preferring moves that reveal
+    /// more previously unknown face-down cards (mitigating PIMC strategy fusion).
+    #[serde(default)]
+    pub info_gain_tiebreak: bool,
 }
 
 impl Default for HintOptions {
@@ -45,6 +51,7 @@ impl Default for HintOptions {
             },
             seed: 0,
             max_candidates: default_max_candidates(),
+            info_gain_tiebreak: false,
         }
     }
 }
@@ -70,6 +77,12 @@ impl HintOptions {
     /// Maximum ranked candidates returned by [`hints`].
     pub fn max_candidates(mut self, n: usize) -> Self {
         self.max_candidates = n;
+        self
+    }
+
+    /// Prefer moves that reveal more unknown cards when determinized win counts tie.
+    pub fn info_gain_tiebreak(mut self, enabled: bool) -> Self {
+        self.info_gain_tiebreak = enabled;
         self
     }
 }
@@ -106,10 +119,158 @@ pub struct HintReport {
     pub gave_up_samples: u32,
 }
 
+/// Tracks which card slots in a [`State`] are known to a non-peeking player.
+///
+/// Initially, only face-up cards are known. As moves are played through [`BeliefState::play_step`],
+/// cards that were seen face-up and later turned face-down deterministically (such as waste cards
+/// recycled back into the stock) remain known at their exact positions. If a move performs a
+/// random shuffle, face-down cards in shuffled piles are conservatively marked unknown again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BeliefState {
+    known: Vec<Vec<bool>>,
+}
+
+impl BeliefState {
+    /// Initialize belief state from a position: every face-up card is known, every face-down
+    /// card is unknown.
+    pub fn from_state(state: &State) -> Self {
+        let known = state
+            .piles
+            .iter()
+            .map(|pile| pile.iter().map(|c| c.is_face_up()).collect())
+            .collect();
+        Self { known }
+    }
+
+    /// Whether the player knows the card at `(pile, index)`.
+    pub fn is_known(&self, pile: usize, index: usize) -> bool {
+        self.known
+            .get(pile)
+            .and_then(|p| p.get(index))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Number of face-down cards whose identities are currently unknown to the player.
+    pub fn unknown_count(&self, state: &State) -> usize {
+        state
+            .piles
+            .iter()
+            .enumerate()
+            .map(|(p, pile)| {
+                pile.iter()
+                    .enumerate()
+                    .filter(|&(i, c)| !c.is_face_up() && !self.is_known(p, i))
+                    .count()
+            })
+            .sum()
+    }
+
+    /// Play `step` on `state` and update the belief state exactly from the resulting journal.
+    pub fn play_step(
+        &mut self,
+        game: &Game,
+        state: &mut State,
+        step: &Step,
+    ) -> Result<(), IllegalStep> {
+        let mv = game
+            .step_to_move(state, step)
+            .ok_or_else(|| IllegalStep(step.clone()))?;
+        self.apply_move(game, state, mv);
+        Ok(())
+    }
+
+    pub(crate) fn apply_move(&mut self, game: &Game, state: &mut State, mv: Move) {
+        let prev_seed = state.seed;
+        let mut journal = Vec::new();
+        game.apply(state, mv, &mut journal);
+        let shuffled = state.seed != prev_seed;
+        let mut shuffled_piles: Vec<usize> = Vec::new();
+        for op in &journal {
+            match *op {
+                Op::Shift { from, to, count } => {
+                    let fp = from as usize;
+                    let tp = to as usize;
+                    let len = self.known[fp].len();
+                    let start = len.saturating_sub(count as usize);
+                    let tail: Vec<bool> = self.known[fp].drain(start..).collect();
+                    self.known[tp].extend(tail);
+                }
+                Op::Pick { from, to, index } => {
+                    let k = self.known[from as usize].remove(index as usize);
+                    self.known[to as usize].push(k);
+                }
+                Op::Turn {
+                    from,
+                    to,
+                    count,
+                    up,
+                } => {
+                    let fp = from as usize;
+                    let tp = to as usize;
+                    for _ in 0..count {
+                        let k = self.known[fp].pop().unwrap_or(false);
+                        self.known[tp].push(if up { true } else { k });
+                    }
+                }
+                Op::Flip(_)
+                | Op::Redeal
+                | Op::SetBaseRank(_)
+                | Op::SetLatch { .. }
+                | Op::SetAux { .. } => {}
+                Op::Swap { pile, i, j } => {
+                    let p = pile as usize;
+                    if shuffled {
+                        if !shuffled_piles.contains(&p) {
+                            shuffled_piles.push(p);
+                        }
+                    } else {
+                        self.known[p].swap(i as usize, j as usize);
+                    }
+                }
+                Op::SwapPiles(a, b) => {
+                    self.known.swap(a as usize, b as usize);
+                }
+            }
+        }
+        if shuffled {
+            for p in shuffled_piles {
+                for (i, k) in self.known[p].iter_mut().enumerate() {
+                    if !state.piles[p][i].is_face_up() {
+                        *k = false;
+                    }
+                }
+            }
+        }
+        // Any card currently face-up is always known.
+        for (p, pile) in state.piles.iter().enumerate() {
+            debug_assert_eq!(self.known[p].len(), pile.len());
+            for (i, c) in pile.iter().enumerate() {
+                if c.is_face_up() {
+                    self.known[p][i] = true;
+                }
+            }
+        }
+    }
+}
+
 /// Recommend a next step without looking at face-down cards. `None` if no guess could be won
 /// within the budget.
 pub fn hint(game: &Game, state: &State, opts: &HintOptions) -> Option<Hint> {
-    hints_inner(game, state, opts, None, None)
+    hints_inner(game, state, None, opts, None, None)
+        .candidates
+        .into_iter()
+        .next()
+}
+
+/// Like [`hint`], keeping cards tracked as known in `belief` fixed instead of resampling them.
+pub fn hint_with_belief(
+    game: &Game,
+    state: &State,
+    belief: &BeliefState,
+    opts: &HintOptions,
+) -> Option<Hint> {
+    hints_inner(game, state, Some(belief), opts, None, None)
         .candidates
         .into_iter()
         .next()
@@ -126,7 +287,21 @@ pub fn hint_with_cancel(
     opts: &HintOptions,
     cancel: &AtomicBool,
 ) -> Option<Hint> {
-    hints_inner(game, state, opts, Some(cancel), None)
+    hints_inner(game, state, None, opts, Some(cancel), None)
+        .candidates
+        .into_iter()
+        .next()
+}
+
+/// Like [`hint_with_belief`], stopping early if `cancel` becomes `true`.
+pub fn hint_with_belief_and_cancel(
+    game: &Game,
+    state: &State,
+    belief: &BeliefState,
+    opts: &HintOptions,
+    cancel: &AtomicBool,
+) -> Option<Hint> {
+    hints_inner(game, state, Some(belief), opts, Some(cancel), None)
         .candidates
         .into_iter()
         .next()
@@ -141,7 +316,7 @@ pub fn hint_with_clock(
     cancel: Option<&AtomicBool>,
     now_ms: Option<&(dyn Fn() -> u64 + Sync)>,
 ) -> Option<Hint> {
-    hints_inner(game, state, opts, cancel, now_ms)
+    hints_inner(game, state, None, opts, cancel, now_ms)
         .candidates
         .into_iter()
         .next()
@@ -150,7 +325,17 @@ pub fn hint_with_clock(
 /// Recommend up to [`HintOptions::max_candidates`] ranked next steps without looking at
 /// face-down cards, along with sample outcome counts (solved / unsolvable / gave up).
 pub fn hints(game: &Game, state: &State, opts: &HintOptions) -> HintReport {
-    hints_inner(game, state, opts, None, None)
+    hints_inner(game, state, None, opts, None, None)
+}
+
+/// Like [`hints`], keeping cards tracked as known in `belief` fixed instead of resampling them.
+pub fn hints_with_belief(
+    game: &Game,
+    state: &State,
+    belief: &BeliefState,
+    opts: &HintOptions,
+) -> HintReport {
+    hints_inner(game, state, Some(belief), opts, None, None)
 }
 
 /// Like [`hints`], stopping early if `cancel` becomes `true`.
@@ -160,7 +345,18 @@ pub fn hints_with_cancel(
     opts: &HintOptions,
     cancel: &AtomicBool,
 ) -> HintReport {
-    hints_inner(game, state, opts, Some(cancel), None)
+    hints_inner(game, state, None, opts, Some(cancel), None)
+}
+
+/// Like [`hints_with_belief`], stopping early if `cancel` becomes `true`.
+pub fn hints_with_belief_and_cancel(
+    game: &Game,
+    state: &State,
+    belief: &BeliefState,
+    opts: &HintOptions,
+    cancel: &AtomicBool,
+) -> HintReport {
+    hints_inner(game, state, Some(belief), opts, Some(cancel), None)
 }
 
 /// Like [`hints`], using an optional cooperative clock hook (`now_ms`) to enforce `timeout_ms`.
@@ -172,7 +368,7 @@ pub fn hints_with_clock(
     cancel: Option<&AtomicBool>,
     now_ms: Option<&(dyn Fn() -> u64 + Sync)>,
 ) -> HintReport {
-    hints_inner(game, state, opts, cancel, now_ms)
+    hints_inner(game, state, None, opts, cancel, now_ms)
 }
 
 fn empty_report() -> HintReport {
@@ -185,9 +381,41 @@ fn empty_report() -> HintReport {
     }
 }
 
+fn has_random_future(game: &Game) -> bool {
+    game.rules().redeal.as_ref().is_some_and(|r| {
+        matches!(
+            r.how,
+            crate::rules::RedealHow::Shuffle { .. }
+                | crate::rules::RedealHow::ShuffleTopUp { .. }
+                | crate::rules::RedealHow::ShuffleRedeal
+                | crate::rules::RedealHow::ShuffleFill { .. }
+                | crate::rules::RedealHow::GridShuffle
+                | crate::rules::RedealHow::GridShuffleRandomGaps
+                | crate::rules::RedealHow::GridShuffleEndGaps
+        )
+    }) || game.rules().stock.as_ref().is_some_and(|st| {
+        st.redeal_shuffle || st.fill_empty_or_reshuffle || st.reshuffle_at_counter.is_some()
+    })
+}
+
+fn step_info_gain(game: &Game, sample: &State, belief: &BeliefState, step: &Step) -> usize {
+    let before = belief.unknown_count(sample);
+    if before == 0 {
+        return 0;
+    }
+    let mut s = sample.clone();
+    let mut b = belief.clone();
+    if b.play_step(game, &mut s, step).is_ok() {
+        before.saturating_sub(b.unknown_count(&s))
+    } else {
+        0
+    }
+}
+
 fn hints_inner(
     game: &Game,
     state: &State,
+    belief: Option<&BeliefState>,
     opts: &HintOptions,
     cancel: Option<&AtomicBool>,
     now_ms: Option<&(dyn Fn() -> u64 + Sync)>,
@@ -202,25 +430,12 @@ fn hints_inner(
         .flat_map(|(p, pile)| {
             pile.iter()
                 .enumerate()
-                .filter(|(_, c)| !c.is_face_up())
+                .filter(move |&(i, c)| !c.is_face_up() && !belief.is_some_and(|b| b.is_known(p, i)))
                 .map(move |(i, _)| (p, i))
         })
         .collect();
     // A shuffling redeal makes the future unknown even with every card face up.
-    let random_future = game.rules().redeal.as_ref().is_some_and(|r| {
-        matches!(
-            r.how,
-            crate::rules::RedealHow::Shuffle { .. }
-                | crate::rules::RedealHow::ShuffleTopUp { .. }
-                | crate::rules::RedealHow::ShuffleRedeal
-                | crate::rules::RedealHow::ShuffleFill { .. }
-                | crate::rules::RedealHow::GridShuffle
-                | crate::rules::RedealHow::GridShuffleRandomGaps
-                | crate::rules::RedealHow::GridShuffleEndGaps
-        )
-    }) || game.rules().stock.as_ref().is_some_and(|st| {
-        st.redeal_shuffle || st.fill_empty_or_reshuffle || st.reshuffle_at_counter.is_some()
-    });
+    let random_future = has_random_future(game);
     let samples = if hidden.is_empty() && !random_future {
         1
     } else {
@@ -335,9 +550,38 @@ fn hints_inner(
             Outcome::GaveUp => gave_up_samples += 1,
         }
     }
-    // Most wins; earliest found breaks ties.
+    // Most wins; optional info-gain tie-breaker; earliest found breaks remaining ties.
+    let info_gains: HashMap<String, usize> = if opts.info_gain_tiebreak && order.len() > 1 {
+        let base_belief = belief
+            .cloned()
+            .unwrap_or_else(|| BeliefState::from_state(state));
+        let sample = guess(&mut rng);
+        order
+            .iter()
+            .map(|k| {
+                let gain = step_info_gain(game, &sample, &base_belief, &votes[k].0);
+                (k.clone(), gain)
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
     let mut ranked: Vec<(usize, String)> = order.into_iter().enumerate().collect();
-    ranked.sort_by(|(ia, ka), (ib, kb)| votes[kb].1.cmp(&votes[ka].1).then_with(|| ia.cmp(ib)));
+    ranked.sort_by(|(ia, ka), (ib, kb)| {
+        votes[kb]
+            .1
+            .cmp(&votes[ka].1)
+            .then_with(|| {
+                if opts.info_gain_tiebreak {
+                    let ga = info_gains.get(ka).copied().unwrap_or(0);
+                    let gb = info_gains.get(kb).copied().unwrap_or(0);
+                    gb.cmp(&ga)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| ia.cmp(ib))
+    });
     let limit = opts.max_candidates.max(1);
     let candidates = ranked
         .into_iter()
@@ -509,6 +753,242 @@ fn scored_hints(
     }
 }
 
+/// Non-peeking playout policy tier for evaluating the imperfect-information gap.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FairPlayPolicy {
+    /// L0: Fast non-peeking heuristic playout (same engine as deal grading).
+    Heuristic,
+    /// L1: Determinized PIMC (`hints`) resampling every face-down card on each move.
+    Pimc,
+    /// L2: Belief-aware PIMC tracking previously revealed cards across stock/waste cycles
+    /// and breaking ties by information gain.
+    BeliefPimc,
+}
+
+/// Configuration for [`play_fair`].
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+#[non_exhaustive]
+pub struct FairPlayOptions {
+    pub policy: FairPlayPolicy,
+    /// Hint options used by `Pimc` and `BeliefPimc` policies.
+    pub hint: HintOptions,
+    /// RNG seed for deterministic playouts.
+    pub seed: u64,
+    /// Safety cap on total steps taken during a playout (default 500).
+    pub max_steps: usize,
+}
+
+impl Default for FairPlayOptions {
+    fn default() -> Self {
+        Self {
+            policy: FairPlayPolicy::BeliefPimc,
+            hint: HintOptions {
+                samples: 16,
+                solve: SolveOptions {
+                    max_states: 25_000,
+                    shorten: false,
+                    ..SolveOptions::default()
+                },
+                max_candidates: 8,
+                ..HintOptions::default()
+            },
+            seed: 0,
+            max_steps: 500,
+        }
+    }
+}
+
+impl FairPlayOptions {
+    pub fn policy(mut self, policy: FairPlayPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    pub fn hint(mut self, hint: HintOptions) -> Self {
+        self.hint = hint;
+        self
+    }
+
+    pub fn seed(mut self, seed: u64) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    pub fn max_steps(mut self, max_steps: usize) -> Self {
+        self.max_steps = max_steps;
+        self
+    }
+}
+
+/// Outcome of a single non-peeking playout from [`play_fair`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub struct FairPlayResult {
+    pub won: bool,
+    pub steps: usize,
+    /// Number of PIMC hint queries performed (`0` for `Heuristic`).
+    pub decisions: usize,
+}
+
+fn state_fingerprint(s: &State) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in &s.piles {
+        p.len().hash(&mut h);
+        for c in p {
+            c.hash(&mut h);
+        }
+    }
+    s.redeals_used.hash(&mut h);
+    s.base_rank.hash(&mut h);
+    s.aux.hash(&mut h);
+    h.finish()
+}
+
+/// Play a full deal without peeking at hidden cards under the requested [`FairPlayPolicy`].
+pub fn play_fair(game: &Game, start: &State, opts: &FairPlayOptions) -> FairPlayResult {
+    play_fair_with_cancel(game, start, opts, None)
+}
+
+/// Like [`play_fair`], stopping early if `cancel` becomes `true`.
+pub fn play_fair_with_cancel(
+    game: &Game,
+    start: &State,
+    opts: &FairPlayOptions,
+    cancel: Option<&AtomicBool>,
+) -> FairPlayResult {
+    if game.is_won(start) {
+        return FairPlayResult {
+            won: true,
+            steps: 0,
+            decisions: 0,
+        };
+    }
+    if opts.policy == FairPlayPolicy::Heuristic {
+        let won = run_playouts(game, start, 1, opts.seed, cancel) > 0;
+        return FairPlayResult {
+            won,
+            steps: 0,
+            decisions: 0,
+        };
+    }
+
+    let use_belief = opts.policy == FairPlayPolicy::BeliefPimc;
+    let random_future = has_random_future(game);
+    let mut state = start.clone();
+    let mut belief = BeliefState::from_state(&state);
+    let mut visited: HashSet<u64> = HashSet::new();
+    visited.insert(state_fingerprint(&state));
+
+    let mut steps = 0usize;
+    let mut decisions = 0usize;
+    let mut hint_opts = opts.hint.clone();
+    hint_opts.max_candidates = hint_opts.max_candidates.max(8);
+    hint_opts.info_gain_tiebreak = use_belief;
+
+    while steps < opts.max_steps {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
+        // Apply sound, visible-only forced foundation moves first.
+        let forced = safe_steps(game, &state);
+        if !forced.is_empty() {
+            for step in forced {
+                if steps >= opts.max_steps {
+                    break;
+                }
+                if belief.play_step(game, &mut state, &step).is_err() {
+                    break;
+                }
+                steps += 1;
+                visited.insert(state_fingerprint(&state));
+            }
+            if game.is_won(&state) {
+                return FairPlayResult {
+                    won: true,
+                    steps,
+                    decisions,
+                };
+            }
+        }
+
+        // If all cards are known to this policy (and no future shuffle exists), solve directly.
+        let all_known = if use_belief {
+            belief.unknown_count(&state) == 0
+        } else {
+            state.piles.iter().all(|p| p.iter().all(|c| c.is_face_up()))
+        };
+        if all_known && !random_future {
+            decisions += 1;
+            let r = solve_with_clock(game, &state, &hint_opts.solve, cancel, None);
+            if let Outcome::Solved(moves) = r.outcome {
+                let tail_steps = game.steps(&state, &moves);
+                return FairPlayResult {
+                    won: true,
+                    steps: steps + tail_steps.len(),
+                    decisions,
+                };
+            }
+            return FairPlayResult {
+                won: false,
+                steps,
+                decisions,
+            };
+        }
+
+        hint_opts.seed = opts
+            .seed
+            .wrapping_add((decisions as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        decisions += 1;
+        let report = hints_inner(
+            game,
+            &state,
+            use_belief.then_some(&belief),
+            &hint_opts,
+            cancel,
+            None,
+        );
+
+        let mut chosen: Option<Step> = None;
+        for cand in report.candidates {
+            let mut probe = state.clone();
+            if game.play_step(&mut probe, &cand.step).is_ok()
+                && !visited.contains(&state_fingerprint(&probe))
+            {
+                chosen = Some(cand.step);
+                break;
+            }
+        }
+        let Some(step) = chosen else {
+            break;
+        };
+        if belief.play_step(game, &mut state, &step).is_err() {
+            break;
+        }
+        steps += 1;
+        visited.insert(state_fingerprint(&state));
+        if game.is_won(&state) {
+            return FairPlayResult {
+                won: true,
+                steps,
+                decisions,
+            };
+        }
+    }
+
+    FairPlayResult {
+        won: game.is_won(&state),
+        steps,
+        decisions,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,5 +1129,79 @@ mod tests {
         assert_eq!(r.samples, 1);
         assert_eq!(r.gave_up_samples, 1);
         assert_eq!(r.solved_samples, 0);
+    }
+
+    #[test]
+    fn belief_state_tracks_recycled_stock_cards() {
+        let g = Game::new(presets::klondike1()).unwrap();
+        let mut s = g.deal(1);
+        let mut b = BeliefState::from_state(&s);
+        let stock = g.pile_index("stock", 0).unwrap() as usize;
+        let initial_stock_len = s.piles[stock].len();
+        assert_eq!(initial_stock_len, 24);
+        // Initially all 24 stock cards are face-down and unknown.
+        for i in 0..initial_stock_len {
+            assert!(!b.is_known(stock, i));
+        }
+        // Deal all 24 cards to waste (seeing every one face-up), then recycle back to stock.
+        for _ in 0..initial_stock_len {
+            b.play_step(&g, &mut s, &Step::Deal).unwrap();
+        }
+        assert!(s.piles[stock].is_empty());
+        b.play_step(&g, &mut s, &Step::Redeal).unwrap();
+        assert_eq!(s.piles[stock].len(), initial_stock_len);
+        // Every card in stock is face-down again, yet now known to BeliefState!
+        for (i, c) in s.piles[stock].iter().enumerate() {
+            assert!(!c.is_face_up());
+            assert!(b.is_known(stock, i));
+        }
+        // Tableau face-down cards remain unknown.
+        let tab1 = g.pile_index("tableau", 1).unwrap() as usize;
+        assert!(!b.is_known(tab1, 0));
+    }
+
+    #[test]
+    fn play_fair_policies_run_cleanly() {
+        let g = Game::new(presets::klondike1()).unwrap();
+        let s = g.deal(1);
+        let l0 = play_fair(
+            &g,
+            &s,
+            &FairPlayOptions::default()
+                .policy(FairPlayPolicy::Heuristic)
+                .seed(1),
+        );
+        let l0_b = play_fair(
+            &g,
+            &s,
+            &FairPlayOptions::default()
+                .policy(FairPlayPolicy::Heuristic)
+                .seed(1),
+        );
+        assert_eq!(l0, l0_b);
+
+        let fast_hint = HintOptions::default()
+            .samples(2)
+            .solve(SolveOptions::default().max_states(2_000));
+        let l1 = play_fair(
+            &g,
+            &s,
+            &FairPlayOptions::default()
+                .policy(FairPlayPolicy::Pimc)
+                .hint(fast_hint.clone())
+                .max_steps(15)
+                .seed(1),
+        );
+        let l2 = play_fair(
+            &g,
+            &s,
+            &FairPlayOptions::default()
+                .policy(FairPlayPolicy::BeliefPimc)
+                .hint(fast_hint)
+                .max_steps(15)
+                .seed(1),
+        );
+        assert!(l1.steps <= 15);
+        assert!(l2.steps <= 15);
     }
 }

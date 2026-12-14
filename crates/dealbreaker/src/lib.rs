@@ -58,7 +58,12 @@ pub use grade::{
     grade_with_cancel, BatchGrade, DealGrade, DealMetrics, Difficulty, DifficultyCutoffs,
     FindDealOptions, FoundDeal, GameDifficultySummary, GradeOptions,
 };
-pub use hint::{hint, hint_with_cancel, hints, hints_with_cancel, Hint, HintOptions, HintReport};
+pub use hint::{
+    hint, hint_with_belief, hint_with_belief_and_cancel, hint_with_cancel, hints,
+    hints_with_belief, hints_with_belief_and_cancel, hints_with_cancel, play_fair,
+    play_fair_with_cancel, BeliefState, FairPlayOptions, FairPlayPolicy, FairPlayResult, Hint,
+    HintOptions, HintReport,
+};
 pub use hooks::Hooks;
 pub use io::{microsoft_deal, StateData, StateError};
 pub use rules::*;
