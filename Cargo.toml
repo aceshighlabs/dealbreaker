@@ -15,10 +15,20 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.82"
 repository = "https://github.com/aceshighlabs/dealbreaker"
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
-debug = 1
+debug = 0
 lto = "thin"
 codegen-units = 1
+
+[profile.profiling]
+inherits = "release"
+debug = 1
 
 [profile.fast]
 inherits = "release"
