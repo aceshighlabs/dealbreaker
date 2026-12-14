@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::game::{Action, Game, State};
 use crate::rules::PileKind;
 
-use super::{solve_with_clock, Ctx, SolveOptions, Stop};
+use super::{solve_with_clock, Ctx, Outcome, SolveOptions, SolveResult, Stop};
 
 /// Result of [`autocomplete`].
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -285,4 +285,157 @@ fn last_winnable_inner(
         undo_steps: best.map(|i| n - i),
         states: total_states,
     })
+}
+
+/// Build a strictly weaker (monotonically easier) relaxation of `game` for sound unsolvability
+/// proving, when one exists. Currently relaxes Draw-`k` / finite-redeal stock-to-waste games
+/// (such as Klondike Draw-3 or Vegas) to Draw-1 with unlimited redeals, unlocking multiset
+/// talon hashing (`free_draw1_talon`).
+fn stock_draw1_relaxation(game: &Game) -> Option<Game> {
+    if game.hooks.is_some()
+        || game.score.is_some()
+        || game.aux.is_some()
+        || game.redeal.is_some()
+        || !matches!(game.win, crate::game::Win::AllOnFoundations)
+    {
+        return None;
+    }
+    let st = game.stock.as_ref()?;
+    if st.target_kind != crate::rules::PileKind::Waste {
+        return None;
+    }
+    // Only useful if the original game is strictly tighter than Draw-1 unlimited.
+    if st.count <= 1 && st.redeals == u32::MAX {
+        return None;
+    }
+    if st.redeal_shuffle
+        || st.redeal_reverse
+        || st.redeal_flip_stock
+        || st.redeal_gather_only
+        || st.redeal_deal_all_alternating
+        || st.redeal_redistribute_reverse
+        || st.redeal_waste_onto_group
+        || !st.redeal_from_groups.is_empty()
+        || st.bookend.is_some()
+        || st.sweep_to_discard_round1.is_some()
+        || st.sweep_group_on_waste.is_some()
+        || st.sweep_scratch.is_some()
+        || st.fan_rows.is_some()
+        || st.can_deal_cond.is_some()
+        || st.max_deals.is_some()
+        || st.bonus_redeals.is_some()
+        || !st.count_per_round.is_empty()
+        || st.final_to.is_some()
+        || st.final_split_to.is_some()
+        || st.final_also_to.is_some()
+        || st.fill_empty_or_reshuffle
+        || st.reshuffle_at_counter.is_some()
+        || st.auto
+        || !st.divert_ranks.is_empty()
+        || st.deal_after_play_to.is_some()
+        || st.drop_to_before_deal.is_some()
+    {
+        return None;
+    }
+    let groups_ok = game.groups.iter().all(|gr| {
+        gr.can_accept_cond.is_none()
+            && gr.can_empty_accept_cond.is_none()
+            && gr.can_leave_cond.is_none()
+            && gr.flip_cond.is_none()
+            && !gr.no_build_single_while_stock
+            && gr.first_round_bans.is_empty()
+            && gr.move_from_frontier.is_none()
+    });
+    if !groups_ok {
+        return None;
+    }
+    let mut rules = game.rules().clone();
+    if let Some(ref mut sr) = rules.stock {
+        sr.count = 1;
+        sr.unlimited_redeals = true;
+        sr.redeals = 0;
+    }
+    Game::new(rules).ok()
+}
+
+/// Like [`crate::solve`], but if exact search gives up (`Outcome::GaveUp`), automatically tests
+/// a strictly weaker relaxation (e.g., Draw-1 unlimited redeals for Draw-3 / finite-redeal
+/// stock-to-waste games). If the strictly weaker game is proven `Outcome::Unsolvable`, the
+/// original position is guaranteed `Outcome::Unsolvable`.
+pub fn solve_with_relaxation(game: &Game, state: &State, opts: &SolveOptions) -> SolveResult {
+    solve_with_relaxation_and_cancel(game, state, opts, None)
+}
+
+/// Like [`solve_with_relaxation`], stopping early if `cancel` becomes `true`.
+pub fn solve_with_relaxation_and_cancel(
+    game: &Game,
+    state: &State,
+    opts: &SolveOptions,
+    cancel: Option<&AtomicBool>,
+) -> SolveResult {
+    let exact = solve_with_clock(game, state, opts, cancel, None);
+    if !matches!(exact.outcome, Outcome::GaveUp)
+        || cancel.is_some_and(|c| c.load(Ordering::Relaxed))
+    {
+        return exact;
+    }
+    let Some(relaxed_game) = stock_draw1_relaxation(game) else {
+        return exact;
+    };
+    let mut relaxed_state = state.clone();
+    relaxed_state.redeals_used = 0;
+    let relaxed_opts = SolveOptions {
+        shorten: false,
+        ..opts.clone()
+    };
+    let rel = solve_with_clock(&relaxed_game, &relaxed_state, &relaxed_opts, cancel, None);
+    let total_states = exact.states.saturating_add(rel.states);
+    match rel.outcome {
+        Outcome::Unsolvable => SolveResult {
+            outcome: Outcome::Unsolvable,
+            states: total_states,
+        },
+        // Never claim Solved from a relaxed game!
+        Outcome::Solved(_) | Outcome::GaveUp => SolveResult {
+            outcome: Outcome::GaveUp,
+            states: total_states,
+        },
+    }
+}
+
+#[cfg(test)]
+mod relaxation_tests {
+    use super::*;
+    use crate::presets;
+
+    #[test]
+    fn relaxation_proves_unsolvable_draw3_deal() {
+        let g3 = Game::new(presets::klondike3()).unwrap();
+        let g1 = Game::new(presets::klondike1()).unwrap();
+        // Find a Klondike Draw-1 unsolvable deal (hence also Draw-3 unsolvable).
+        let mut found = None;
+        for seed in 1..200u64 {
+            let s = g1.deal(seed);
+            let r = solve_with_clock(
+                &g1,
+                &s,
+                &SolveOptions::default().max_states(50_000).shorten(false),
+                None,
+                None,
+            );
+            if matches!(r.outcome, Outcome::Unsolvable) {
+                found = Some(seed);
+                break;
+            }
+        }
+        let seed = found.expect("at least one Draw-1 unsolvable seed in 1..200");
+        let s3 = g3.deal(seed);
+        // Give exact search a tiny budget so it gives up, then relaxation proves Unsolvable.
+        let r = solve_with_relaxation(
+            &g3,
+            &s3,
+            &SolveOptions::default().max_states(50_000).shorten(false),
+        );
+        assert!(matches!(r.outcome, Outcome::Unsolvable));
+    }
 }

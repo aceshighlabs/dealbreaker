@@ -65,10 +65,10 @@ pub use hint::{
     HintOptions, HintReport,
 };
 pub use hooks::Hooks;
-pub use io::{microsoft_deal, StateData, StateError};
+pub use io::{microsoft_deal, mt19937_deal, Mt19937, StateData, StateError};
 pub use rules::*;
 pub use solver::{
     autocomplete, last_winnable, last_winnable_with_cancel, maximize, maximize_with_cancel,
-    safe_steps, solve, solve_with_cancel, AutoComplete, LastWinnable, MaxResult, Outcome,
-    SolveOptions, SolveResult, Strategy,
+    safe_steps, solve, solve_with_cancel, solve_with_relaxation, solve_with_relaxation_and_cancel,
+    AutoComplete, LastWinnable, MaxResult, Outcome, SolveOptions, SolveResult, Strategy,
 };

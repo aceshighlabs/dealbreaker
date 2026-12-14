@@ -34,7 +34,7 @@ use heuristic::{effective_search, PileHeur};
 
 pub use analysis::{
     autocomplete, last_winnable, last_winnable_with_cancel, last_winnable_with_clock, safe_steps,
-    AutoComplete, LastWinnable,
+    solve_with_relaxation, solve_with_relaxation_and_cancel, AutoComplete, LastWinnable,
 };
 #[cfg(feature = "internal-bench")]
 #[doc(hidden)]

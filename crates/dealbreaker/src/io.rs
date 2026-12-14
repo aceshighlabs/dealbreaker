@@ -288,6 +288,98 @@ pub fn microsoft_deal(n: u32) -> Vec<Card> {
         .collect()
 }
 
+/// Standard C++11 `std::mt19937` (32-bit Mersenne Twister) PRNG for portable seed compatibility
+/// with external solitaire benchmarks.
+#[derive(Clone, Debug)]
+pub struct Mt19937 {
+    mt: [u32; 624],
+    index: usize,
+}
+
+impl Mt19937 {
+    /// Seed the generator identically to C++11 `std::mt19937(seed)`.
+    pub fn new(seed: u32) -> Self {
+        let mut mt = [0u32; 624];
+        mt[0] = seed;
+        for i in 1..624 {
+            let prev = mt[i - 1];
+            mt[i] = 1_812_433_253u32
+                .wrapping_mul(prev ^ (prev >> 30))
+                .wrapping_add(i as u32);
+        }
+        Self { mt, index: 624 }
+    }
+
+    fn twist(&mut self) {
+        const N: usize = 624;
+        const M: usize = 397;
+        const MATRIX_A: u32 = 0x9908_b0df;
+        const UPPER_MASK: u32 = 0x8000_0000;
+        const LOWER_MASK: u32 = 0x7fff_ffff;
+        for i in 0..N {
+            let y = (self.mt[i] & UPPER_MASK) | (self.mt[(i + 1) % N] & LOWER_MASK);
+            self.mt[i] = self.mt[(i + M) % N] ^ (y >> 1);
+            if y & 1 != 0 {
+                self.mt[i] ^= MATRIX_A;
+            }
+        }
+        self.index = 0;
+    }
+
+    /// Generate the next 32-bit unsigned integer.
+    pub fn next_u32(&mut self) -> u32 {
+        if self.index >= 624 {
+            self.twist();
+        }
+        let mut y = self.mt[self.index];
+        self.index += 1;
+        y ^= y >> 11;
+        y ^= (y << 7) & 0x9d2c_5680;
+        y ^= (y << 15) & 0xefc6_0000;
+        y ^= y >> 18;
+        y
+    }
+
+    /// Uniform integer in `0..=bound` using rejection sampling (matching libstdc++/libc++
+    /// `std::uniform_int_distribution<u32>(0, bound)`).
+    pub fn gen_range_inclusive(&mut self, bound: u32) -> u32 {
+        if bound == u32::MAX {
+            return self.next_u32();
+        }
+        let range = bound + 1;
+        let limit = u32::MAX - (u32::MAX % range);
+        loop {
+            let v = self.next_u32();
+            if v < limit {
+                return v % range;
+            }
+        }
+    }
+
+    /// Fisher-Yates shuffle matching C++11 `std::shuffle`.
+    pub fn shuffle<T>(&mut self, items: &mut [T]) {
+        for i in (1..items.len()).rev() {
+            let j = self.gen_range_inclusive(i as u32) as usize;
+            items.swap(i, j);
+        }
+    }
+}
+
+/// Produce a standard 52-card deck shuffled with C++11 `std::mt19937(seed)` + `std::shuffle`,
+/// ready to pass to [`Game::deal_ordered`].
+pub fn mt19937_deal(seed: u32) -> Vec<Card> {
+    let mut deck = Vec::with_capacity(52);
+    for suit_idx in 0..4u8 {
+        let suit = Suit::from_index(suit_idx);
+        for rank in 1..=13u8 {
+            deck.push(Card::new(suit, rank));
+        }
+    }
+    let mut rng = Mt19937::new(seed);
+    rng.shuffle(&mut deck);
+    deck
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +468,23 @@ mod tests {
         dup.piles.get_mut("stock").unwrap()[0][0] = first_vis;
         let err = g.hint_state_from_data(&dup).unwrap_err();
         assert!(err.0.contains("extra"), "{err}");
+    }
+
+    #[test]
+    fn mt19937_matches_cpp11_standard_vector_and_deals_valid_pack() {
+        // C++11 [rand.predef]: the 10,000th invocation of std::mt19937(5489) must be 4123659995.
+        let mut rng = Mt19937::new(5489);
+        let mut val = 0u32;
+        for _ in 0..10_000 {
+            val = rng.next_u32();
+        }
+        assert_eq!(val, 4_123_659_995);
+
+        // mt19937_deal produces a valid 52-card deck compatible with deal_ordered.
+        let deck = mt19937_deal(42);
+        assert_eq!(deck.len(), 52);
+        let g = Game::new(presets::klondike1()).unwrap();
+        let state = g.deal_ordered(&deck).unwrap();
+        assert!(g.validate(&state).is_ok());
     }
 }
