@@ -34,6 +34,10 @@ required-features = ["schema"]
 name = "info_gap_bench"
 required-features = ["parallel"]
 
+[[example]]
+name = "solvitaire_audit"
+required-features = ["parallel"]
+
 [[bench]]
 name = "solver"
 harness = false
