@@ -4,6 +4,7 @@ use super::{Ctx, Outcome, SolveResult};
 
 struct Child {
     mv: Move,
+    follow_up: Option<Move>,
     hash: u128,
     score: u32,
     won: bool,
@@ -13,7 +14,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
     /// Push unseen children of a position onto `out`, best heuristic score first.
     fn push_dfs_children(&mut self, s: &mut State, out: &mut Vec<Child>) {
         let start = out.len();
-        self.visit_children(s, |ctx, st, mv, need| {
+        self.visit_children(s, |ctx, st, mv, follow_up, need| {
             let hash = ctx.hash(st);
             if ctx.seen.contains(&hash) {
                 return false;
@@ -26,6 +27,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             };
             out.push(Child {
                 mv,
+                follow_up,
                 hash,
                 score,
                 won,
@@ -71,29 +73,39 @@ impl<'g, 'c> Ctx<'g, 'c> {
             end: kids_buf.len(),
             next: 0,
         }];
-        let mut path: Vec<(Move, usize)> = Vec::new();
+        let mut path: Vec<(Move, Option<Move>, usize)> = Vec::new();
         while let Some(f) = frames.last_mut() {
             if f.next == f.end {
                 let start = f.start;
                 frames.pop();
                 kids_buf.truncate(start);
-                if let Some((_, mark)) = path.pop() {
+                if let Some((_, _, mark)) = path.pop() {
                     self.unplay(&mut s, mark);
                 }
                 continue;
             }
             let c = &kids_buf[f.next];
-            let (mv, hash, won) = (c.mv, c.hash, c.won);
+            let (mv, follow_up, hash, won) = (c.mv, c.follow_up, c.hash, c.won);
             f.next += 1;
             if !self.seen.insert(hash) {
                 continue;
             }
             let mark = self.play(&mut s, mv);
+            if let Some(mv2) = follow_up {
+                self.play(&mut s, mv2);
+            }
             states += 1;
-            path.push((mv, mark));
+            path.push((mv, follow_up, mark));
             if won {
+                let mut moves = Vec::with_capacity(path.len());
+                for (m, fu, _) in path {
+                    moves.push(m);
+                    if let Some(m2) = fu {
+                        moves.push(m2);
+                    }
+                }
                 return SolveResult {
-                    outcome: Outcome::Solved(path.into_iter().map(|(m, _)| m).collect()),
+                    outcome: Outcome::Solved(moves),
                     states,
                 };
             }

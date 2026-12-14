@@ -193,16 +193,16 @@ impl<'g, 'c> Ctx<'g, 'c> {
             arena.restore_into(node.snap, &mut s);
             self.forget_all();
             let depth = node.depth;
-            let mut won_mv: Option<Move> = None;
+            let mut won_mv: Option<(Move, Option<Move>)> = None;
             let mut hit_budget = false;
-            self.visit_children(&mut s, |ctx, st, mv, need| {
+            self.visit_children(&mut s, |ctx, st, mv, follow_up, need| {
                 let hash = ctx.hash(st);
                 if !ctx.seen.insert(hash) {
                     return false;
                 }
                 states += 1;
                 if ctx.g.is_won(st) {
-                    won_mv = Some(mv);
+                    won_mv = Some((mv, follow_up));
                     return true;
                 }
                 let h = ctx.heuristic_with_need(st, need);
@@ -211,11 +211,22 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     last_improve = states;
                 }
                 let snap = arena.push_state(st);
+                let (parent_id, d, final_mv) = if let Some(mv2) = follow_up {
+                    let mid = nodes.len() as u32;
+                    nodes.push(Node {
+                        parent: idx,
+                        mv,
+                        depth: depth + 1,
+                        snap: u32::MAX,
+                    });
+                    (mid, depth + 2, mv2)
+                } else {
+                    (idx, depth + 1, mv)
+                };
                 let n = nodes.len() as u32;
-                let d = depth + 1;
                 nodes.push(Node {
-                    parent: idx,
-                    mv,
+                    parent: parent_id,
+                    mv: final_mv,
                     depth: d,
                     snap,
                 });
@@ -238,8 +249,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 }
                 false
             });
-            if let Some(mv) = won_mv {
-                let mut line = vec![mv];
+            if let Some((mv, follow_up)) = won_mv {
+                let mut line = Vec::new();
+                if let Some(mv2) = follow_up {
+                    line.push(mv2);
+                }
+                line.push(mv);
                 let mut at = idx;
                 while at != 0 {
                     line.push(nodes[at as usize].mv);
@@ -311,6 +326,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             h: u32,
             parent: u32,
             mv: Move,
+            follow_up: Option<Move>,
             snap: u32,
         }
         let mut tree: Vec<TreeNode> = vec![TreeNode {
@@ -332,7 +348,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         while !frontier.is_empty() {
             candidates.clear();
             next_arena.clear();
-            let mut won: Option<(u32, Move)> = None;
+            let mut won: Option<(u32, Move, Option<Move>)> = None;
             let mut hit_budget = false;
 
             for entry in &frontier {
@@ -345,14 +361,14 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 cur_arena.restore_into(entry.snap, &mut s);
                 self.forget_all();
                 let parent_idx = entry.node_idx;
-                self.visit_children(&mut s, |ctx, st, mv, need| {
+                self.visit_children(&mut s, |ctx, st, mv, follow_up, need| {
                     let hash = ctx.hash(st);
                     if !ctx.seen.insert(hash) {
                         return false;
                     }
                     states += 1;
                     if ctx.g.is_won(st) {
-                        won = Some((parent_idx, mv));
+                        won = Some((parent_idx, mv, follow_up));
                         return true;
                     }
                     let h = ctx.heuristic_with_need(st, need);
@@ -367,6 +383,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         h,
                         parent: parent_idx,
                         mv,
+                        follow_up,
                         snap,
                     });
                     if states >= budget || ctx.stop.should_stop(states) {
@@ -380,8 +397,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 }
             }
 
-            if let Some((parent_idx, mv)) = won {
-                let mut line = vec![mv];
+            if let Some((parent_idx, mv, follow_up)) = won {
+                let mut line = Vec::new();
+                if let Some(mv2) = follow_up {
+                    line.push(mv2);
+                }
+                line.push(mv);
                 let mut at = parent_idx;
                 while at != 0 {
                     line.push(tree[at as usize].mv);
@@ -414,10 +435,20 @@ impl<'g, 'c> Ctx<'g, 'c> {
             frontier.clear();
             cur_arena.clear();
             for c in &candidates {
+                let (parent_id, final_mv) = if let Some(mv2) = c.follow_up {
+                    let mid = tree.len() as u32;
+                    tree.push(TreeNode {
+                        parent: c.parent,
+                        mv: c.mv,
+                    });
+                    (mid, mv2)
+                } else {
+                    (c.parent, c.mv)
+                };
                 let node_idx = tree.len() as u32;
                 tree.push(TreeNode {
-                    parent: c.parent,
-                    mv: c.mv,
+                    parent: parent_id,
+                    mv: final_mv,
                 });
                 let snap = cur_arena.copy_from(&next_arena, c.snap);
                 frontier.push(BeamEntry { node_idx, snap });
@@ -493,24 +524,24 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         states,
                     };
                 }
-                let mut won_mv: Option<Move> = None;
-                let mut best: Option<(u32, Move, u128)> = None;
+                let mut won_mv: Option<(Move, Option<Move>)> = None;
+                let mut best: Option<(u32, Move, Option<Move>, u128)> = None;
                 let mut hit_budget = false;
-                self.visit_children(&mut s, |ctx, st, mv, need| {
+                self.visit_children(&mut s, |ctx, st, mv, follow_up, need| {
                     let hash = ctx.hash(st);
                     if ctx.seen.contains(&hash) {
                         return false;
                     }
                     states += 1;
                     if ctx.g.is_won(st) {
-                        won_mv = Some(mv);
+                        won_mv = Some((mv, follow_up));
                         return true;
                     }
                     let h = ctx.heuristic_with_need(st, need);
                     let jitter = (rng.next_u64() as u32) & noise_mask;
                     let score = h.saturating_add(jitter);
-                    if best.is_none_or(|(b, _, _)| score < b) {
-                        best = Some((score, mv, hash));
+                    if best.is_none_or(|(b, _, _, _)| score < b) {
+                        best = Some((score, mv, follow_up, hash));
                     }
                     if states >= budget || ctx.stop.should_stop(states) {
                         hit_budget = true;
@@ -518,8 +549,11 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     }
                     false
                 });
-                if let Some(mv) = won_mv {
+                if let Some((mv, follow_up)) = won_mv {
                     line.push(mv);
+                    if let Some(mv2) = follow_up {
+                        line.push(mv2);
+                    }
                     return SolveResult {
                         outcome: Outcome::Solved(line),
                         states,
@@ -531,13 +565,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         states,
                     };
                 }
-                let Some((_, mv, hash)) = best else {
+                let Some((_, mv, follow_up, hash)) = best else {
                     break;
                 };
                 self.seen.insert(hash);
                 let mark = self.play(&mut s, mv);
+                if let Some(mv2) = follow_up {
+                    self.play(&mut s, mv2);
+                }
                 self.journal.truncate(mark);
                 line.push(mv);
+                if let Some(mv2) = follow_up {
+                    line.push(mv2);
+                }
             }
         }
         SolveResult {
@@ -641,7 +681,7 @@ pub(crate) fn run_playouts(
                 work.seed = s.seed;
             }
             ctx.forget_all();
-            ctx.visit_children(&mut work, |c, st, _mv, need| {
+            ctx.visit_children(&mut work, |c, st, _mv, _fu, need| {
                 if c.g.is_won(st) {
                     won_this = true;
                     return true;

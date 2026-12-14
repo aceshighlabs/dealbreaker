@@ -934,7 +934,13 @@ impl<'g, 'c> Ctx<'g, 'c> {
     fn visit_children(
         &mut self,
         s: &mut State,
-        mut on_child: impl FnMut(&mut Ctx<'g, 'c>, &State, Move, Option<&[u8; FACES]>) -> bool,
+        mut on_child: impl FnMut(
+            &mut Ctx<'g, 'c>,
+            &State,
+            Move,
+            Option<Move>,
+            Option<&[u8; FACES]>,
+        ) -> bool,
     ) {
         let g = self.g;
         let mut moves = std::mem::take(&mut self.scratch);
@@ -965,7 +971,15 @@ impl<'g, 'c> Ctx<'g, 'c> {
             .then(|| self.need(s));
         let mut stop = false;
         for &mv in &moves {
+            let follow_up = if !forced && !self.visible_only {
+                self.theorem4_followup(s, mv)
+            } else {
+                None
+            };
             let mark = self.play(s, mv);
+            if let Some(mv2) = follow_up {
+                self.play(s, mv2);
+            }
             if let Some((sc, t)) = target {
                 if sc.bound(g, s) < t {
                     self.unplay(s, mark);
@@ -976,13 +990,14 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 self.unplay(s, mark);
                 continue;
             }
-            let child_need = if parent_need.is_some() && self.touches_foundation(mv) {
-                Some(self.need(s))
-            } else {
-                None
-            };
+            let child_need =
+                if parent_need.is_some() && (self.touches_foundation(mv) || follow_up.is_some()) {
+                    Some(self.need(s))
+                } else {
+                    None
+                };
             let need_ref = child_need.as_ref().or(parent_need.as_ref());
-            stop = on_child(self, s, mv, need_ref);
+            stop = on_child(self, s, mv, follow_up, need_ref);
             self.unplay(s, mark);
             if stop {
                 break;
@@ -1104,7 +1119,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     None
                 };
                 let need_ref = child_need.as_ref().or(parent_need.as_ref());
-                stop = on_child(self, s, mv, need_ref);
+                stop = on_child(self, s, mv, None, need_ref);
                 self.unplay(s, act_mark);
                 if stop {
                     break;
@@ -1329,6 +1344,119 @@ impl<'g, 'c> Ctx<'g, 'c> {
             }
             true
         });
+    }
+
+    /// Stronger Theorem 4 (Blake & Gent): when splitting a built run `[..., exposed, bottom, ...]`
+    /// onto an indistinguishable `top_to` (`fits[exposed] == fits[top_to]`) in a symmetric
+    /// `MoveUnit::Run` group, the only sound reason to split is to immediately send `exposed` to
+    /// its foundation. When a unique/canonical foundation pile accepts `exposed`, return that
+    /// forced follow-up move so the intermediate branching state is collapsed.
+    fn theorem4_followup(&self, s: &State, mv: Move) -> Option<Move> {
+        let g = self.g;
+        if mv.talon != 0
+            || g.hooks.is_some()
+            || g.jokers > 0
+            || g.score.is_some()
+            || g.redeal.is_some()
+            || !matches!(g.win, crate::game::Win::AllOnFoundations)
+            || !g.removal.is_empty()
+            || g.extract.is_some()
+            || !g.pick_piles.is_empty()
+            || self.stock_deals_to_building
+        {
+            return None;
+        }
+        let Action::Transfer { from, to, count } = mv.action else {
+            return None;
+        };
+        let fgi = g.pile_group[from as usize] as usize;
+        let tgi = g.pile_group[to as usize] as usize;
+        if fgi != tgi || !g.is_group_symmetric(fgi, s) {
+            return None;
+        }
+        let fr = g.rule(from);
+        let fg = &g.groups[fgi];
+        if fr.moves != crate::rules::MoveUnit::Run
+            || !fg.move_fits.is_empty()
+            || !fg.simple_accept
+            || fr.max_cards != u16::MAX
+            || fr.max_accept != u16::MAX
+            || fr.empty_max_accept != u16::MAX
+            || fr.non_empty_max_accept != u16::MAX
+            || fr.min_accept > 1
+            || fg.can_leave_cond.is_some()
+            || fg.compact
+            || fg.compact_face_up
+            || !fg.refill_from.is_empty()
+            || !g.targets_for_group[fgi].iter().all(|&p| {
+                g.pile_group[p as usize] as usize == fgi || g.pile_kind(p) == PileKind::Foundation
+            })
+        {
+            return None;
+        }
+        let src = &s.piles[from as usize];
+        let dst = &s.piles[to as usize];
+        let n = count as usize;
+        let top_to = *dst.last()?;
+        if n >= src.len() {
+            return None;
+        }
+        let exposed = src[src.len() - n - 1];
+        let bottom = src[src.len() - n];
+        if !(exposed.is_face_up()
+            && top_to.is_face_up()
+            && (fr.fits[exposed.face() as usize] >> bottom.face()) & 1 != 0
+            && fr.fits[exposed.face() as usize] == fr.fits[top_to.face() as usize])
+        {
+            return None;
+        }
+        // Find canonical foundation target for `exposed`.
+        let mut chosen: Option<u16> = None;
+        let mut chosen_empty_group: Option<u16> = None;
+        for fp in 0..g.num_piles() as u16 {
+            if g.pile_kind(fp) != PileKind::Foundation {
+                continue;
+            }
+            let fgr = g.group_of(fp);
+            let fpr = g.rule(fp);
+            let accepts = match s.piles[fp as usize].last() {
+                None => g.empty_accepts(fp, exposed, s),
+                Some(t) => (fpr.fits[t.face() as usize] >> exposed.face()) & 1 != 0,
+            };
+            if !accepts {
+                continue;
+            }
+            if fpr.competing_foundation
+                || fgr.can_accept_cond.is_some()
+                || fgr.can_empty_accept_cond.is_some()
+                || !fgr.push_off_to.is_empty()
+                || fgr.replace_on_drop.is_some()
+            {
+                return None;
+            }
+            if chosen.is_some() {
+                let cur_gi = g.pile_group[fp as usize];
+                if s.piles[fp as usize].is_empty()
+                    && chosen_empty_group == Some(cur_gi)
+                    && g.is_group_symmetric(cur_gi as usize, s)
+                {
+                    continue;
+                }
+                return None;
+            } else {
+                chosen = Some(fp);
+                if s.piles[fp as usize].is_empty() {
+                    chosen_empty_group = Some(g.pile_group[fp as usize]);
+                }
+            }
+        }
+        chosen.map(|fp| {
+            Move::new(Action::Transfer {
+                from,
+                to: fp,
+                count: 1,
+            })
+        })
     }
 
     /// A move that can be made without losing anything, if the rules allow finding one.

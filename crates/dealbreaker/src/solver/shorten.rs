@@ -39,21 +39,30 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
         ctx.forget_all();
         let mut i = 0;
         while i < line.len() {
-            let mut best: Option<(usize, Move)> = None;
-            ctx.visit_children(&mut s, |c, st, m, _| {
+            let mut best: Option<(usize, Move, Option<Move>)> = None;
+            ctx.visit_children(&mut s, |c, st, m, fu, _| {
                 let h = c.hash(st);
                 if let Some(&k) = index.get(&h) {
-                    if k > i + 1 && best.is_none_or(|(b, _)| k > b) && arena.eq_state(k as u32, st)
+                    let step_len = if fu.is_some() { 2 } else { 1 };
+                    if k > i + step_len
+                        && best.is_none_or(|(b, _, _)| k > b)
+                        && arena.eq_state(k as u32, st)
                     {
-                        best = Some((k, m));
+                        best = Some((k, m, fu));
                     }
                 }
                 false
             });
-            let (next, m) = best.unwrap_or((i + 1, line[i]));
+            let (next, m, fu) = best.unwrap_or((i + 1, line[i], None));
             let mark = ctx.play(&mut s, m);
+            if let Some(m2) = fu {
+                ctx.play(&mut s, m2);
+            }
             ctx.journal.truncate(mark);
             out.push(m);
+            if let Some(m2) = fu {
+                out.push(m2);
+            }
             i = next;
         }
         if out.len() == line.len() {
