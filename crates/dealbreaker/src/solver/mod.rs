@@ -36,10 +36,10 @@ pub use analysis::{
     autocomplete, last_winnable, last_winnable_with_cancel, last_winnable_with_clock, safe_steps,
     AutoComplete, LastWinnable,
 };
-pub(crate) use best_first::run_playouts;
 #[cfg(feature = "internal-bench")]
 #[doc(hidden)]
 pub use best_first::BoardArena;
+pub(crate) use best_first::{rank_visible_moves, run_playouts};
 pub use maximize::{maximize, maximize_with_cancel, maximize_with_clock, MaxResult};
 pub use shorten::shorten;
 

@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::game::{Game, IllegalStep, Move, Op, State, Step};
 use crate::rng::Rng;
 use crate::solver::{
-    maximize_with_clock, run_playouts, safe_steps, solve_with_clock, Outcome, SolveOptions,
+    maximize_with_clock, rank_visible_moves, run_playouts, safe_steps, solve_with_clock, Outcome,
+    SolveOptions,
 };
 
 fn default_max_candidates() -> usize {
@@ -963,6 +964,62 @@ pub fn play_fair_with_cancel(
             {
                 chosen = Some(cand.step);
                 break;
+            }
+        }
+        // If PIMC found no non-revisiting winning line within budget, fall back to a leak-proof
+        // visible-only heuristic step on a randomly determinized sample of unknown cards.
+        if chosen.is_none() {
+            let mut rng = Rng::new(hint_opts.seed ^ 0x517c_c1b7_2722_0a95);
+            let mut sample = state.clone();
+            if random_future {
+                sample.seed = rng.next_u64();
+            }
+            let belief_ref = &belief;
+            let unknown_slots: Vec<(usize, usize)> = state
+                .piles
+                .iter()
+                .enumerate()
+                .flat_map(|(p, pile)| {
+                    pile.iter()
+                        .enumerate()
+                        .filter(move |&(i, c)| {
+                            !c.is_face_up() && !(use_belief && belief_ref.is_known(p, i))
+                        })
+                        .map(move |(i, _)| (p, i))
+                })
+                .collect();
+            let mut cards: Vec<_> = unknown_slots
+                .iter()
+                .map(|&(p, i)| state.piles[p][i])
+                .collect();
+            rng.shuffle(&mut cards);
+            for (&(p, i), c) in unknown_slots.iter().zip(cards) {
+                sample.piles[p][i] = c;
+            }
+            let mut fallback = rank_visible_moves(game, &sample);
+            if use_belief && fallback.len() > 1 {
+                let gains: Vec<usize> = fallback
+                    .iter()
+                    .map(|(st, _)| step_info_gain(game, &sample, &belief, st))
+                    .collect();
+                let mut order: Vec<usize> = (0..fallback.len()).collect();
+                order.sort_by(|&a, &b| {
+                    fallback[a]
+                        .1
+                        .cmp(&fallback[b].1)
+                        .then_with(|| gains[b].cmp(&gains[a]))
+                        .then_with(|| a.cmp(&b))
+                });
+                fallback = order.into_iter().map(|i| fallback[i].clone()).collect();
+            }
+            for (step, _) in fallback {
+                let mut probe = state.clone();
+                if game.play_step(&mut probe, &step).is_ok()
+                    && !visited.contains(&state_fingerprint(&probe))
+                {
+                    chosen = Some(step);
+                    break;
+                }
             }
         }
         let Some(step) = chosen else {

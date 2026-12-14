@@ -666,3 +666,38 @@ pub(crate) fn run_playouts(
     }
     wins
 }
+
+/// Rank all distinct legal next steps from `sample` using the visible-only heuristic
+/// (lower score is better). Callers must pass a determinized/masked state if `sample`
+/// contains hidden cards so that newly flipped cards do not leak true hidden identities.
+pub(crate) fn rank_visible_moves(game: &Game, sample: &State) -> Vec<(crate::game::Step, u32)> {
+    let opts = SolveOptions {
+        autoplay: false,
+        shorten: false,
+        ..SolveOptions::default()
+    };
+    let mut ctx = Ctx::new(game, &opts, Stop::none());
+    ctx.fast = true;
+    ctx.visible_only = true;
+    ctx.use_prefix = false;
+    let moves = game.distinct_moves(sample);
+    let mut ranked: Vec<(crate::game::Step, u32)> = Vec::with_capacity(moves.len());
+    let mut s = sample.clone();
+    let mut j = Vec::new();
+    for mv in moves {
+        let Some(step) = game.steps(sample, &[mv]).into_iter().next() else {
+            continue;
+        };
+        let mark = j.len();
+        game.apply(&mut s, mv, &mut j);
+        let h = if game.is_won(&s) {
+            0
+        } else {
+            ctx.heuristic_with_need(&s, None)
+        };
+        game.undo_to(&mut s, &mut j, mark);
+        ranked.push((step, h));
+    }
+    ranked.sort_by_key(|&(_, h)| h);
+    ranked
+}
