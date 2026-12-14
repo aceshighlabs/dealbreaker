@@ -748,6 +748,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
     /// Returning `true` guarantees no winning line exists from `s`.
     #[inline]
     fn is_dead_end(&self, s: &State) -> bool {
+        if self.visible_only {
+            return false;
+        }
         let g = self.g;
         if let Some(fp) = g.wrap_either_single_found {
             if let Some(&ftop) = s.piles[fp as usize].last() {
@@ -818,6 +821,108 @@ impl<'g, 'c> Ctx<'g, 'c> {
                                 return true;
                             }
                             min_dn_only[si] = r;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ref dc) = g.deadlock_config {
+            let mut on_sink_found = 0u64;
+            if dc.found_is_sink {
+                for &fp in &dc.found_piles {
+                    for &c in &s.piles[fp as usize] {
+                        on_sink_found |= 1u64 << c.face();
+                    }
+                }
+            }
+            let mut unpark_suit = [0u8; 52];
+            let mut unpark_rank = [0u8; 52];
+            let mut unpark_ext = [[0u8; 4]; 52];
+            let mut n_unpark = 0usize;
+
+            for &bp in &dc.blocked_piles {
+                let pile = &s.piles[bp as usize];
+                if pile.len() < 2 {
+                    continue;
+                }
+                let mut ext = if dc.up { [u8::MAX; 4] } else { [0u8; 4] };
+                for (idx, &c) in pile.iter().enumerate() {
+                    let f = c.face() as usize;
+                    let su = c.suit() as usize;
+                    let ri = g.rank_idx[c.rank() as usize];
+                    if idx > 0
+                        && (dc.tab_empty_admits & (1u64 << f)) == 0
+                        && (dc.tab_parents[f] & !on_sink_found) == 0
+                    {
+                        // Self-loop: unparkable card directly blocks a prerequisite of its own suit.
+                        if dc.up {
+                            if ext[su] < ri {
+                                return true;
+                            }
+                        } else if ext[su] > ri + 1 {
+                            return true;
+                        }
+                        if n_unpark < 52 {
+                            unpark_suit[n_unpark] = su as u8;
+                            unpark_rank[n_unpark] = ri;
+                            unpark_ext[n_unpark] = ext;
+                            n_unpark += 1;
+                        }
+                    }
+                    if dc.up {
+                        if ri < ext[su] {
+                            ext[su] = ri;
+                        }
+                    } else if ri + 1 > ext[su] {
+                        ext[su] = ri + 1;
+                    }
+                }
+            }
+
+            // Detect any directed cycle among unparkable cards (typically <= 4 nodes).
+            if n_unpark >= 2 {
+                // 0 = unvisited, 1 = on recursion stack, 2 = finished
+                let mut color = [0u8; 52];
+                let mut stack_node = [0usize; 52];
+                let mut stack_next = [0usize; 52];
+                for start in 0..n_unpark {
+                    if color[start] != 0 {
+                        continue;
+                    }
+                    let mut sp = 0usize;
+                    color[start] = 1;
+                    stack_node[0] = start;
+                    stack_next[0] = 0;
+                    loop {
+                        let u = stack_node[sp];
+                        let v = stack_next[sp];
+                        if v >= n_unpark {
+                            color[u] = 2;
+                            if sp == 0 {
+                                break;
+                            }
+                            sp -= 1;
+                            continue;
+                        }
+                        stack_next[sp] = v + 1;
+                        let sv = unpark_suit[v] as usize;
+                        let rv = unpark_rank[v];
+                        let has_edge = if dc.up {
+                            unpark_ext[u][sv] < rv
+                        } else {
+                            unpark_ext[u][sv] > rv + 1
+                        };
+                        if !has_edge {
+                            continue;
+                        }
+                        if color[v] == 1 {
+                            return true;
+                        }
+                        if color[v] == 0 {
+                            sp += 1;
+                            color[v] = 1;
+                            stack_node[sp] = v;
+                            stack_next[sp] = 0;
                         }
                     }
                 }

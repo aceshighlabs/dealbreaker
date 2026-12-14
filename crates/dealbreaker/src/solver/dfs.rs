@@ -53,6 +53,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 states,
             };
         }
+        if self.is_dead_end(&s) {
+            return SolveResult {
+                outcome: Outcome::Unsolvable,
+                states,
+            };
+        }
         struct Frame {
             start: usize,
             end: usize,

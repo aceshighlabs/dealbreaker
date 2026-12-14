@@ -828,6 +828,23 @@ pub(crate) enum Win {
     },
 }
 
+/// Compile-time-verified configuration for exact cyclic blocking-graph deadlock detection.
+#[derive(Clone, Debug)]
+pub(crate) struct DeadlockConfig {
+    /// True if foundations build Up (`rank_idx` ascending), false if Down (`rank_idx` descending).
+    pub up: bool,
+    /// True if all foundations are sinks (`MoveUnit::None`), enabling dynamic unparkable checks.
+    pub found_is_sink: bool,
+    /// For each face `f`, bitmask of faces `g` that can be a non-foundation build parent of `f`.
+    pub tab_parents: [u64; FACES],
+    /// Bitmask of faces accepted on at least one empty non-foundation pile.
+    pub tab_empty_admits: u64,
+    /// Non-foundation piles where cards cannot bypass a card sitting above them.
+    pub blocked_piles: Vec<u16>,
+    /// Foundation pile indices (used when `found_is_sink` is true).
+    pub found_piles: Vec<u16>,
+}
+
 /// A game ready to play and solve: [`Rules`] compiled into tables.
 #[derive(Clone, Debug)]
 pub struct Game {
@@ -873,6 +890,8 @@ pub struct Game {
     /// Paired `(up_piles[4], dn_piles[4])` sink suit foundations with non-accepting tableau
     /// piles, enabling exact unreachable/ordering dead-end pruning.
     pub(crate) dual_found_fixed_tab: Option<([u16; 4], [u16; 4])>,
+    /// Compile-time-verified exact cyclic blocking-graph deadlock detector config.
+    pub(crate) deadlock_config: Option<DeadlockConfig>,
     /// No compact, refill, auto-stock, or hooks: `settle` only needs `auto_flip`.
     pub(crate) simple_settle: bool,
     /// Piles that can ever be a move source (`moves != MoveUnit::None`).

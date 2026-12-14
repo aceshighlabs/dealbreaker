@@ -7248,3 +7248,117 @@ fn randomized_cond_hooks_soundness() {
     }
     assert_eq!(tested, 10, "expected 10 winnable randomized Cond variants");
 }
+
+#[test]
+fn cyclic_blocking_deadlock() {
+    // 1) Mini-Klondike (SP x, BP *): any-suit building, EmptyRule::None, worrying back allowed.
+    //    3 suits x 4 ranks = 12 cards, 3 tableau piles (counts 1, 2, 3), stock -> waste (unlimited).
+    let pack1 = Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]);
+    let mut r1 = Rules::new(
+        "mini-klondike-sp-none-bp-any",
+        pack1,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .moves(MoveUnit::Top)
+                .max_cards(4),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Any, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Run),
+        ],
+        vec![
+            DealStep::to("tableau").counts(&[0, 1, 2]).down(),
+            DealStep::to("tableau").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st1 = StockRules::to("waste");
+    st1.unlimited_redeals = true;
+    r1.stock = Some(st1);
+    check(r1, 0..60);
+
+    // 2) Sink foundations + AltColor building + EmptyRule::None (exercises dynamic unparkables).
+    //    4 suits x 3 ranks = 12 cards, 3 tableau piles.
+    let pack2 = Pack::new(
+        &[Suit::Spades, Suit::Hearts, Suit::Clubs, Suit::Diamonds],
+        &[1, 2, 3],
+    );
+    let mut r2 = Rules::new(
+        "mini-sink-alt-deadlock",
+        pack2,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 4)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .moves(MoveUnit::None)
+                .max_cards(3),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Run),
+        ],
+        vec![
+            DealStep::to("tableau").counts(&[2, 2, 2]),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st2 = StockRules::to("waste");
+    st2.unlimited_redeals = true;
+    r2.stock = Some(st2);
+    check(r2, 0..60);
+
+    // 3) Down-building sink foundations (starting at rank 4) + Up-building tableau + EmptyRule::None.
+    let pack3 = Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3, 4]);
+    let mut r3 = Rules::new(
+        "mini-down-found-deadlock",
+        pack3,
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            GroupRules::new("waste", PileKind::Waste, 1),
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Down)
+                .empty(EmptyRule::Rank(4))
+                .moves(MoveUnit::None)
+                .max_cards(4),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Any, Dir::Up)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("tableau").counts(&[2, 2, 2]),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    let mut st3 = StockRules::to("waste");
+    st3.unlimited_redeals = true;
+    r3.stock = Some(st3);
+    check(r3, 0..60);
+
+    // 4) Yukon-like MoveUnit::AnyFaceUp + EmptyRule::None: unparkable cards CAN be carried by
+    //    lower cards, so deadlock detector must stay safely disabled.
+    let pack4 = Pack::new(&[Suit::Spades, Suit::Hearts, Suit::Clubs], &[1, 2, 3]);
+    let r4 = Rules::new(
+        "mini-yukon-sp-none",
+        pack4,
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 3)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .moves(MoveUnit::None)
+                .max_cards(3),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Any, Dir::Down)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::AnyFaceUp),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 3])],
+    );
+    check(r4, 0..40);
+}

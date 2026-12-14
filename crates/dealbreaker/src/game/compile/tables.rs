@@ -647,5 +647,214 @@ impl Game {
         } else {
             None
         };
+
+        // Compile-time-verified cyclic blocking-graph deadlock detector for single-deck
+        // foundation-win games with ordered suit foundations and restricted empty spaces.
+        self.deadlock_config = if self.hooks.is_none()
+            && self.score.is_none()
+            && self.removal.is_empty()
+            && self.redeal.is_none()
+            && self.jokers == 0
+            && self.copies == 1
+            && self.choose_base.is_none()
+            && self.extract.is_none()
+            && !self.has_covers
+            && self.pick_piles.is_empty()
+            && matches!(self.win, Win::AllOnFoundations)
+            && self.nranks >= 2
+        {
+            let mut found_piles: Vec<u16> = Vec::new();
+            let mut found_dir: Option<bool> = None; // Some(true) = Up, Some(false) = Down
+            let mut found_ok = true;
+            let mut found_is_sink = true;
+
+            let min_rank = (1..=13u8).find(|&r| self.rank_idx[r as usize] == 0);
+            let max_rank = (1..=13u8).find(|&r| self.rank_idx[r as usize] == self.nranks - 1);
+            let empty_mask = |pr: &crate::game::PileRules| -> u64 {
+                let base = match &pr.empty {
+                    EmptyRule::None => 0u64,
+                    EmptyRule::Rank(r) => self.rank_faces.get(*r as usize).copied().unwrap_or(0),
+                    EmptyRule::Ranks(rs) => rs.iter().fold(0u64, |m, &r| {
+                        m | self.rank_faces.get(r as usize).copied().unwrap_or(0)
+                    }),
+                    _ => crate::card::REAL_FACES,
+                };
+                let suit_mask = pr
+                    .empty_suit
+                    .map_or(crate::card::REAL_FACES, |su| self.suit_faces[su as usize]);
+                base & suit_mask & pr.admits
+            };
+
+            for gr in &self.groups {
+                if gr.kind != PileKind::Foundation {
+                    continue;
+                }
+                for p in gr.piles() {
+                    found_piles.push(p);
+                    let pr = &self.pile_rules[p as usize];
+                    if pr.build.by != BuildBy::Suit || pr.build.wrap || pr.build.step != 1 {
+                        found_ok = false;
+                        break;
+                    }
+                    if pr.moves != MoveUnit::None {
+                        found_is_sink = false;
+                    }
+                    let is_up = match pr.build.dir {
+                        crate::rules::Dir::Up => true,
+                        crate::rules::Dir::Down => false,
+                        _ => {
+                            found_ok = false;
+                            break;
+                        }
+                    };
+                    if let Some(prev) = found_dir {
+                        if prev != is_up {
+                            found_ok = false;
+                            break;
+                        }
+                    } else {
+                        found_dir = Some(is_up);
+                    }
+                    // Empty foundation must only accept the starting rank for this direction.
+                    let base_rank = if is_up { min_rank } else { max_rank };
+                    let Some(br) = base_rank else {
+                        found_ok = false;
+                        break;
+                    };
+                    let allowed_base = self.rank_faces[br as usize];
+                    if (empty_mask(pr) & !allowed_base) != 0 {
+                        found_ok = false;
+                        break;
+                    }
+                }
+            }
+
+            let stock_ok = self.stock.as_ref().is_none_or(|st| {
+                (st.redeals == 0 || st.target_kind == PileKind::Waste)
+                    && !st.fill_empty_or_reshuffle
+                    && st.reshuffle_at_counter.is_none()
+                    && !st.redeal_redistribute_reverse
+                    && st.redeal_from_groups.is_empty()
+                    && st.bookend.is_none()
+                    && st.sweep_to_discard_round1.is_none()
+                    && st.sweep_group_on_waste.is_none()
+                    && st.sweep_scratch.is_none()
+                    && st.fan_rows.is_none()
+                    && st.drop_to_before_deal.is_none()
+                    && st.redeal_bottom_count_from.is_none()
+                    && st.top_up_group_to.is_none()
+            });
+            let groups_ok = self.groups.iter().all(|gr| {
+                gr.swap_bases.is_none()
+                    && gr.swap_on_waste_match.is_none()
+                    && gr.flush_at_len.is_none()
+                    && gr.pair_flush.is_empty()
+                    && gr.tiered_set.is_none()
+                    && gr.staging.is_none()
+                    && gr.push_off_to.is_empty()
+                    && !gr.spill_when_hollow
+                    && gr.replace_on_drop.is_none()
+                    && gr.clear_when_full.is_none()
+                    && gr.clear_tops.is_none()
+                    && !gr.accept_any_on_single
+                    && gr.unrestricted_from == 0
+                    && gr.empty_open_after_bases.is_none()
+                    && gr.empty_open_when_full.is_none()
+                    && gr.empty_match_suit_of.is_none()
+                    && gr.staged_empty.is_none()
+                    && !gr.fission_shift
+                    && gr.secondary_stock.is_none()
+                    && gr.move_fits.is_empty()
+                    && !gr.accept_whole_from_group
+                    && !gr.compact
+                    && !gr.compact_face_up
+                    && gr.one_way_split.is_none()
+            });
+
+            if found_ok && stock_ok && groups_ok && !found_piles.is_empty() {
+                let up = found_dir.unwrap();
+                let mut tab_parents = [0u64; FACES];
+                let mut tab_empty_admits = 0u64;
+                let mut blocked_piles: Vec<u16> = Vec::new();
+                let mut all_pack_faces = 0u64;
+                for (f, &in_p) in self.in_pack.iter().enumerate() {
+                    if in_p {
+                        all_pack_faces |= 1u64 << f;
+                    }
+                }
+
+                for (gi, gr) in self.groups.iter().enumerate() {
+                    if gr.kind == PileKind::Foundation {
+                        continue;
+                    }
+                    let gi16 = gi as u16;
+                    let is_stock_or_waste = matches!(gr.kind, PileKind::Stock | PileKind::Waste);
+                    let touched_by_stock_gather = self.stock.as_ref().is_some_and(|st| {
+                        st.redeal_from_groups.contains(&gi16)
+                            || st.bookend == Some(gi16)
+                            || st.sweep_group_on_waste == Some(gi16)
+                    });
+                    for p in gr.piles() {
+                        let pr = &self.pile_rules[p as usize];
+                        if !never_accepts(p as usize) {
+                            tab_empty_admits |= empty_mask(pr) & all_pack_faces;
+                            for g_face in 0..FACES {
+                                if !self.in_pack[g_face] {
+                                    continue;
+                                }
+                                let mut kids = pr.fits[g_face] & pr.admits & all_pack_faces;
+                                while kids != 0 {
+                                    let f = kids.trailing_zeros() as usize;
+                                    tab_parents[f] |= 1u64 << g_face;
+                                    kids &= kids - 1;
+                                }
+                            }
+                        }
+                        let safe_move_unit = matches!(
+                            pr.moves,
+                            MoveUnit::None
+                                | MoveUnit::Top
+                                | MoveUnit::Run
+                                | MoveUnit::SuitRun
+                                | MoveUnit::Supermove
+                                | MoveUnit::AltColorRun
+                                | MoveUnit::SameColorRun
+                        );
+                        if !is_stock_or_waste
+                            && !touched_by_stock_gather
+                            && self.stock_pile != Some(p)
+                            && safe_move_unit
+                        {
+                            blocked_piles.push(p);
+                        }
+                    }
+                }
+
+                // Only enable when at least one face in the pack can potentially be unparkable
+                // (not admitted on any empty non-foundation pile, and either statically parentless
+                // or foundations are sinks so parents can disappear onto foundations).
+                let can_ever_be_unparkable = (0..FACES).any(|f| {
+                    self.in_pack[f]
+                        && (tab_empty_admits & (1u64 << f)) == 0
+                        && (tab_parents[f] == 0 || found_is_sink)
+                });
+                if can_ever_be_unparkable && !blocked_piles.is_empty() {
+                    Some(crate::game::DeadlockConfig {
+                        up,
+                        found_is_sink,
+                        tab_parents,
+                        tab_empty_admits,
+                        blocked_piles,
+                        found_piles,
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
     }
 }

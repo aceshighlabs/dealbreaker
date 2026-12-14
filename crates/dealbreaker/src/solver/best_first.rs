@@ -164,6 +164,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 states: 1,
             };
         }
+        if self.is_dead_end(start) {
+            return SolveResult {
+                outcome: Outcome::Unsolvable,
+                states: 1,
+            };
+        }
         let root_snap = arena.push_state(start);
         nodes.push(Node {
             parent: u32::MAX,
@@ -283,6 +289,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
         if g.is_won(start) {
             return SolveResult {
                 outcome: Outcome::Solved(Vec::new()),
+                states: 1,
+            };
+        }
+        if self.is_dead_end(start) {
+            return SolveResult {
+                outcome: Outcome::GaveUp,
                 states: 1,
             };
         }
@@ -432,6 +444,12 @@ impl<'g, 'c> Ctx<'g, 'c> {
         if g.is_won(start) {
             return SolveResult {
                 outcome: Outcome::Solved(Vec::new()),
+                states: 1,
+            };
+        }
+        if self.is_dead_end(start) {
+            return SolveResult {
+                outcome: Outcome::GaveUp,
                 states: 1,
             };
         }
