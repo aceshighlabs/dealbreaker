@@ -283,7 +283,33 @@ fn solve_inner(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_>) 
     let mut r = search(game, start, opts, stop);
     if opts.shorten && !stop.is_stopped_now() {
         if let Outcome::Solved(moves) = &r.outcome {
-            r.outcome = Outcome::Solved(shorten(game, start, moves));
+            let mut best = shorten(game, start, moves);
+            let total_cards: usize = start.piles.iter().map(|p| p.len()).sum();
+            let polish_threshold = total_cards.saturating_mul(4).max(120);
+            if best.len() > polish_threshold
+                && game.target_score().is_none()
+                && !stop.is_stopped_now()
+            {
+                let polish_budget = opts.max_states.saturating_sub(r.states).min(30_000);
+                if polish_budget >= 2_000 {
+                    let mut ctx = Ctx::new(game, opts, stop);
+                    let rp = ctx.best_first_bounded(
+                        start,
+                        polish_budget,
+                        true,
+                        u64::MAX,
+                        best.len().min(u32::MAX as usize) as u32,
+                    );
+                    r.states += rp.states;
+                    if let Outcome::Solved(cand) = rp.outcome {
+                        let cand_short = shorten(game, start, &cand);
+                        if cand_short.len() < best.len() {
+                            best = cand_short;
+                        }
+                    }
+                }
+            }
+            r.outcome = Outcome::Solved(best);
         }
     }
     r
@@ -1954,6 +1980,31 @@ mod tests {
             fc.play(&mut end2, m).unwrap();
         }
         assert!(fc.is_won(&end2));
+    }
+
+    #[test]
+    fn best_first_bounded_respects_max_depth() {
+        let fc = Game::new(presets::freecell()).unwrap();
+        let deal = fc.deal_ordered(&microsoft_deal(1)).unwrap();
+        let opts = SolveOptions::default().max_states(50_000).shorten(false);
+
+        // Tight depth cap (5 moves) cannot solve a full 52-card FreeCell deal.
+        let mut ctx_tight = Ctx::new(&fc, &opts, Stop::none());
+        let r_tight = ctx_tight.best_first_bounded(&deal, 10_000, true, u64::MAX, 5);
+        assert!(!matches!(r_tight.outcome, Outcome::Solved(_)));
+
+        // Generous depth cap finds a solution strictly shorter than the cap.
+        let mut ctx_ok = Ctx::new(&fc, &opts, Stop::none());
+        let r_ok = ctx_ok.best_first_bounded(&deal, 50_000, true, u64::MAX, 200);
+        let Outcome::Solved(moves) = r_ok.outcome else {
+            panic!("expected weighted bounded best-first to solve MS #1 within 200 moves");
+        };
+        assert!(moves.len() < 200);
+        let mut end = deal;
+        for &m in &moves {
+            fc.play(&mut end, m).unwrap();
+        }
+        assert!(fc.is_won(&end));
     }
 
     #[test]

@@ -139,6 +139,17 @@ impl<'g, 'c> Ctx<'g, 'c> {
         weighted: bool,
         stall_limit: u64,
     ) -> SolveResult {
+        self.best_first_bounded(start, budget, weighted, stall_limit, u32::MAX)
+    }
+
+    pub(super) fn best_first_bounded(
+        &mut self,
+        start: &State,
+        budget: u64,
+        weighted: bool,
+        stall_limit: u64,
+        max_depth: u32,
+    ) -> SolveResult {
         if self.stop.is_stopped_now() {
             return SolveResult {
                 outcome: Outcome::GaveUp,
@@ -190,12 +201,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 };
             }
             let node = &nodes[idx as usize];
+            let depth = node.depth;
+            if depth.saturating_add(1) >= max_depth {
+                continue;
+            }
             arena.restore_into(node.snap, &mut s);
             self.forget_all();
-            let depth = node.depth;
             let mut won_mv: Option<(Move, Option<Move>)> = None;
             let mut hit_budget = false;
             self.visit_children(&mut s, |ctx, st, mv, follow_up, need| {
+                let d = depth + if follow_up.is_some() { 2 } else { 1 };
+                if d >= max_depth {
+                    return false;
+                }
                 let hash = ctx.hash(st);
                 if !ctx.seen.insert(hash) {
                     return false;
@@ -211,7 +229,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     last_improve = states;
                 }
                 let snap = arena.push_state(st);
-                let (parent_id, d, final_mv) = if let Some(mv2) = follow_up {
+                let (parent_id, final_mv) = if let Some(mv2) = follow_up {
                     let mid = nodes.len() as u32;
                     nodes.push(Node {
                         parent: idx,
@@ -219,9 +237,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
                         depth: depth + 1,
                         snap: u32::MAX,
                     });
-                    (mid, depth + 2, mv2)
+                    (mid, mv2)
                 } else {
-                    (idx, depth + 1, mv)
+                    (idx, mv)
                 };
                 let n = nodes.len() as u32;
                 nodes.push(Node {
