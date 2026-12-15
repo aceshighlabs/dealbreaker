@@ -2764,7 +2764,7 @@ Dealbreaker ships with **50 built-in games**. Every preset is a standard [Rules 
     "blocker_weight": 1,
     "cell_weight": 1,
     "stock_weight": 1,
-    "fast_share": 90
+    "fast_share": 35
   }
 }
 ```
