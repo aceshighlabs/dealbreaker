@@ -67,6 +67,8 @@ For example, across 30 deals (`--max-states 200000 --playouts 24`):
 | Forty Thieves | `hard` | 0.93 | 1% | `0.89 / 0.92` |
 | Spider (4 suit) | `hard` | 0.97 | 0% | `0.96 / 0.96` |
 
+For the complete 50-preset breakdown (thoughtful 95% Wilson CIs, fair-play win rates, shortened solution lengths, and point-of-no-return metrics), see the [Winnability & Difficulty Table](/explanation/winnability-and-difficulty).
+
 ## Quick Usage
 
 ### CLI
