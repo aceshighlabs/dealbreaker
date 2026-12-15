@@ -4,6 +4,11 @@
   "description": "Hint settings.",
   "type": "object",
   "properties": {
+    "info_gain_tiebreak": {
+      "description": "When true, break ties in determinized win counts by preferring moves that reveal\nmore previously unknown face-down cards (mitigating PIMC strategy fusion).",
+      "type": "boolean",
+      "default": false
+    },
     "max_candidates": {
       "description": "Maximum ranked candidates returned by [`hints`] (default 3).",
       "type": "integer",
