@@ -128,7 +128,7 @@ Every single game with matching rules overlaps cleanly with Solvitaire's million
 
 Dealbreaker comes with **50 built-in solitaire games** covering styles that earlier solvers never modeled — including games with limited passes through the deck, pair-matching games, two-deck games, games that reshuffle leftover cards, and points-scoring games.
 
-We ran all 50 games across **100 identical deals (`seeds 1..=100`, up to `150,000` positions per deal)** — the entire sweep finished in **3 minutes 55 seconds**.
+We ran all 50 games across **200 identical deals (`seeds 1..=200`, up to `300,000` positions per deal)** — the entire sweep finished in **12 minutes 9 seconds**.
 
 ### All 50 games at a glance
 
@@ -139,9 +139,9 @@ We ran all 50 games across **100 identical deals (`seeds 1..=100`, up to `150,00
 
 ![Full-Taxonomy Winnability Atlas across 48 win/loss presets](../research-taxonomy-atlas.png)
 
-The other **2 built-in games** are scored for points rather than win/loss (like trying to build the highest-scoring poker or cribbage hands on a 5×5 grid). Across 100 deals, the best achievable scores were:
-- **`poker-squares`:** average **`190.2`** points, typical (median) **`183.0`**, range **`[127, 325]`**.
-- **`cribbage-squares`:** average **`71.4`** points, typical (median) **`72.0`**, range **`[52, 101]`**.
+The other **2 built-in games** are scored for points rather than win/loss (like trying to build the highest-scoring poker or cribbage hands on a 5×5 grid). Across 200 deals, the best achievable scores were:
+- **`poker-squares`:** average **`192.3`** points, typical (median) **`182.5`**, range **`[127, 325]`**.
+- **`cribbage-squares`:** average **`72.9`** points, typical (median) **`72.0`**, range **`[52, 103]`**.
 
 *(Want the full searchable table for all 50 games? See the [Winnability & Difficulty Table](/explanation/winnability-and-difficulty).)*
 
@@ -161,9 +161,9 @@ To separate "easy to win" from "winnable on paper, brutal in practice," we compa
 
 Three clear personalities emerge:
 
-- **Same theoretical odds, totally different feel:** `freecell` (`100%` winnable), `la-belle-lucie` (`100%`), `montana` (`99%`), and `spider-2suit` (`89%`) can all be won almost every time with X-ray vision — yet fair-play win rates plunge from **`55%` → `17%` → `20%` → `6%`**.
-- **Late slips vs. instant traps:** In classic `klondike` (typical fatal mistake at move **113**) and `spider-1suit` (move **150**), you can play for a long time before one bad decision sinks you. In `klondike-draw3` (move **21**), `klondike-vegas` (move **18**), `bakers-game` (move **3**), and 4-suit `spider` (move **2**), a single wrong move right out of the gate can quietly doom the entire deal!
-- **Luck of the draw — rare wins, forgiving play:** Games like `elevens` (`14%` winnable, **`100%`** of winnable deals won fairly) and `russian` (`12%` winnable, **`91.7%`** won fairly) rarely deal a winnable hand. You lose mostly because the shuffle was doomed — but whenever the deck *does* give you a chance, you almost always win.
+- **Same theoretical odds, totally different feel:** `freecell` (`100%` winnable), `la-belle-lucie` (`99%`), `montana` (`100%`), and `spider-2suit` (`93%`) can all be won almost every time with X-ray vision — yet fair-play win rates plunge from **`52.5%` → `22%` → `21%` → `6.5%`**.
+- **Late slips vs. instant traps:** In classic `klondike` (typical fatal mistake at move **113**) and `spider-1suit` (move **150**), you can play for a long time before one bad decision sinks you. In `klondike-draw3` (move **23**), `klondike-vegas` (move **19**), `bakers-game` (move **3**), and 4-suit `spider` (move **4**), a single wrong move right out of the gate can quietly doom the entire deal!
+- **Luck of the draw — rare wins, forgiving play:** Games like `elevens` (`11.5%` winnable, **`100%`** of winnable deals won fairly) and `russian` (`7.5%` winnable, **`93.3%`** won fairly) rarely deal a winnable hand. You lose mostly because the shuffle was doomed — but whenever the deck *does* give you a chance, you almost always win.
 
 ### How one tiny rule change can make or break a game
 
@@ -234,7 +234,7 @@ python3 scripts/research/info_gap_report.py info_gap_100.json --chart info_gap_1
 
 # Section 4: 50-game atlas & rule-tweak cliff sweeps
 cargo run --release -p dealbreaker --features parallel --example landscape_atlas -- \
-  --seeds 1..=100 --max-states 150000 --ponr-samples 15 --out landscape_atlas.json
+  --seeds 1..=200 --max-states 300000 --ponr-samples 15 --out landscape_atlas.json
 cargo run --release -p dealbreaker --features parallel --example lattice_sweep -- \
   --seeds 1..=150 --max-states 150000 --out lattice_sweep.json
 python3 scripts/research/phase3_report.py \

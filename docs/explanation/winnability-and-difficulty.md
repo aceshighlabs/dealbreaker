@@ -1,11 +1,11 @@
 # Winnability & Difficulty Table (All 50 Presets)
 
-How often can each solitaire game be won in theory, how often does a fair player actually win without peeking, and how forgiving is a typical deal? This table compares all 50 built-in Dealbreaker presets on the exact same 100 deals (`seeds 1..=100`).
+How often can each solitaire game be won in theory, how often does a fair player actually win without peeking, and how forgiving is a typical deal? This table compares all 50 built-in Dealbreaker presets on the exact same 200 deals (`seeds 1..=200`).
 
 ### How to Read This Table
 
-- **Thoughtful 95% CI:** How often the deal can be won by a solver that sees face-down cards (`max_states = 150,000`). Timeouts (`unknown`) are never discarded — they widen the interval so the true rate is honestly bounded.
-- **Fair-Play (L0):** How often a fast, non-peeking heuristic player (`FairPlayPolicy::Heuristic`) wins the same 100 deals.
+- **Thoughtful 95% CI:** How often the deal can be won by a solver that sees face-down cards (`max_states = 300,000`). Timeouts (`unknown`) are never discarded — they widen the interval so the true rate is honestly bounded.
+- **Fair-Play (L0):** How often a fast, non-peeking heuristic player (`FairPlayPolicy::Heuristic`) wins the same 200 deals.
 - **Capture %:** Out of the deals that *can* be won in theory, how many the non-peeking player actually wins.
 - **Difficulty:** Overall playability tier from Fair-Play win rate — **Easy** (`>= 45%`), **Medium** (`15%–44%`), **Hard** (`< 15%`). See [Difficulty Grading](/explanation/difficulty-grading) for how individual deals are graded.
 - **Median Steps:** Typical winning solution length after removing redundant moves (`shorten = true`).
@@ -15,69 +15,69 @@ How often can each solitaire game be won in theory, how often does a fair player
 
 | Preset | Family | Difficulty | Thoughtful 95% CI | Fair-Play (L0) | Capture % | Median Steps | Median Blunder Step |
 |---|---|---|---:|---:|---:|---:|---:|
-| `grandfathers-clock` | Open Builders & Fans | **Easy** | `[93.0%, 99.4%]` | 95% | 97% | 50 | 10 |
-| `cruel` | Redeal, Gaps & Builders | **Easy** | `[90.2%, 99.8%]` | 81% | 84% | 75 | 32 |
-| `monte-carlo` | Removal & Pairing | **Easy** | `[83.8%, 95.2%]` | 81% | 89% | 35 | 3 |
-| `wasp` | Spider & Scorpion | **Easy** | `[74.5%, 93.0%]` | 78% | 94% | 61 | 4 |
-| `penguin` | FreeCell | **Easy** | `[96.3%, 100.0%]` | 64% | 64% | 86 | 8 |
-| `tripeaks` | Removal & Pairing | **Easy** | `[93.0%, 100.0%]` | 63% | 64% | 47 | 16 |
-| `klondike-jokers` | Klondike | **Easy** | `[96.3%, 100.0%]` | 61% | 61% | 199 | 150 |
-| `eight-off` | FreeCell | **Easy** | `[96.3%, 100.0%]` | 58% | 58% | 88 | 13 |
-| `simple-simon` | Spider & Scorpion | **Easy** | `[83.8%, 95.2%]` | 57% | 63% | 103 | 8 |
-| `freecell` | FreeCell | **Easy** | `[96.3%, 100.0%]` | 55% | 55% | 102 | 10 |
-| `easthaven` | Klondike | **Easy** | `[70.0%, 89.1%]` | 53% | 67% | 97 | 18 |
-| `spider-1suit` | Spider & Scorpion | **Easy** | `[90.2%, 100.0%]` | 48% | 50% | 124 | 150 |
-| `bisley` | Open Builders & Fans | **Easy** | `[74.5%, 98.4%]` | 48% | 58% | 64 | 4 |
-| `whitehead` | Klondike | **Easy** | `[87.5%, 97.8%]` | 46% | 49% | 117 | 23 |
-| `yukon` | Yukon | **Medium** | `[77.9%, 98.4%]` | 42% | 48% | 92 | 10 |
-| `seahaven-towers` | FreeCell | **Medium** | `[81.4%, 95.2%]` | 37% | 42% | 85 | 5 |
-| `canfield` | Canfield | **Medium** | `[77.9%, 94.5%]` | 36% | 42% | 213 | 31 |
-| `klondike` | Klondike | **Medium** | `[81.4%, 99.4%]` | 34% | 38% | 147 | 113 |
-| `bakers-game` | FreeCell | **Medium** | `[59.4%, 77.2%]` | 28% | 41% | 92 | 3 |
-| `bakers-dozen` | Open Builders & Fans | **Medium** | `[83.8%, 100.0%]` | 26% | 27% | 79 | 19 |
-| `montana` | Redeal, Gaps & Builders | **Medium** | `[94.6%, 100.0%]` | 20% | 20% | 119 | 64 |
-| `klondike-draw3` | Klondike | **Medium** | `[73.3%, 95.2%]` | 20% | 24% | 149 | 21 |
-| `pyramid` | Removal & Pairing | **Medium** | `[47.2%, 91.5%]` | 20% | 35% | 62 | 17 |
-| `la-belle-lucie` | Redeal, Gaps & Builders | **Medium** | `[96.3%, 100.0%]` | 17% | 17% | 68 | 15 |
-| `raglan` | Klondike | **Hard** | `[68.9%, 89.9%]` | 14% | 18% | 102 | 6 |
-| `elevens` | Removal & Pairing | **Hard** | `[8.5%, 22.1%]` | 14% | 100% | 24 | — |
-| `calculation` | Redeal, Gaps & Builders | **Hard** | `[58.3%, 100.0%]` | 13% | 19% | 124 | 29 |
-| `fortress` | Open Builders & Fans | **Hard** | `[10.9%, 25.5%]` | 13% | 76% | 110 | 4 |
-| `gypsy` | Forty Thieves | **Hard** | `[80.2%, 100.0%]` | 12% | 14% | 192 | 110 |
-| `scorpion` | Spider & Scorpion | **Hard** | `[8.5%, 63.4%]` | 12% | 86% | 54 | 9 |
-| `russian` | Yukon | **Hard** | `[7.0%, 19.8%]` | 11% | 92% | 83 | 4 |
-| `aces-up` | Removal & Pairing | **Hard** | `[35.6%, 70.9%]` | 10% | 22% | 73 | 47 |
-| `king-albert` | Klondike | **Hard** | `[44.3%, 77.2%]` | 8% | 15% | 113 | 4 |
-| `beleaguered-castle` | Open Builders & Fans | **Hard** | `[45.2%, 74.5%]` | 7% | 13% | 110 | 10 |
-| `spider-2suit` | Spider & Scorpion | **Hard** | `[81.4%, 100.0%]` | 6% | 7% | 155 | 83 |
-| `nestor` | Removal & Pairing | **Hard** | `[7.0%, 19.8%]` | 6% | 50% | 26 | 4 |
-| `flower-garden` | Open Builders & Fans | **Hard** | `[34.7%, 97.8%]` | 5% | 11% | 102 | 6 |
-| `klondike-vegas` | Klondike | **Hard** | `[50.2%, 81.6%]` | 3% | 5% | 107 | 18 |
-| `black-hole` | Removal & Pairing | **Hard** | `[50.2%, 92.2%]` | 2% | 3% | 51 | 8 |
-| `streets-and-alleys` | Open Builders & Fans | **Hard** | `[20.1%, 59.6%]` | 2% | 7% | 126 | 4 |
-| `forty-thieves` | Forty Thieves | **Hard** | `[21.9%, 100.0%]` | 1% | 3% | 246 | 105 |
-| `sir-tommy` | Redeal, Gaps & Builders | **Hard** | `[15.8%, 100.0%]` | 1% | 4% | 138 | 17 |
-| `spiderette` | Spider & Scorpion | **Hard** | `[66.8%, 99.4%]` | 0% | 0% | 127 | 8 |
-| `little-spider` | Open Builders & Fans | **Hard** | `[29.1%, 100.0%]` | 0% | 0% | 622 | 141 |
-| `spider` | Spider & Scorpion | **Hard** | `[21.0%, 100.0%]` | 0% | 0% | 213 | 2 |
-| `gaps-single-deal` | Redeal, Gaps & Builders | **Hard** | `[12.5%, 99.4%]` | 0% | 0% | 100 | 13 |
-| `accordion` | Removal & Pairing | **Hard** | `[7.8%, 100.0%]` | 0% | 0% | 102 | 26 |
-| `golf` | Removal & Pairing | **Hard** | `[14.2%, 93.0%]` | 0% | 0% | 50 | 19 |
+| `little-spider` | Open Builders & Fans | **Easy** | `[98.1%, 100.0%]` | 97.5% | 98% | 130 | 150 |
+| `grandfathers-clock` | Open Builders & Fans | **Easy** | `[95.7%, 99.5%]` | 96% | 97% | 54 | 3 |
+| `cruel` | Redeal, Gaps & Builders | **Easy** | `[93.6%, 99.5%]` | 83.5% | 86% | 75 | 32 |
+| `wasp` | Spider & Scorpion | **Easy** | `[81.1%, 93.0%]` | 79.5% | 92% | 61 | 8 |
+| `monte-carlo` | Removal & Pairing | **Easy** | `[82.8%, 91.8%]` | 76.5% | 87% | 35 | 5 |
+| `penguin` | FreeCell | **Easy** | `[98.1%, 100.0%]` | 63% | 63% | 87 | 8 |
+| `tripeaks` | Removal & Pairing | **Easy** | `[94.3%, 99.9%]` | 61.5% | 63% | 48 | 14 |
+| `klondike-jokers` | Klondike | **Easy** | `[98.1%, 100.0%]` | 61% | 61% | 200 | 150 |
+| `simple-simon` | Spider & Scorpion | **Easy** | `[88.0%, 96.2%]` | 57.5% | 62% | 100 | 8 |
+| `eight-off` | FreeCell | **Easy** | `[98.1%, 100.0%]` | 57% | 57% | 88 | 13 |
+| `easthaven` | Klondike | **Easy** | `[78.3%, 90.1%]` | 54.5% | 65% | 98 | 19 |
+| `freecell` | FreeCell | **Easy** | `[98.1%, 100.0%]` | 52.5% | 52% | 104 | 10 |
+| `spider-1suit` | Spider & Scorpion | **Easy** | `[95.7%, 100.0%]` | 48.5% | 49% | 124 | 150 |
+| `bisley` | Open Builders & Fans | **Easy** | `[75.5%, 95.0%]` | 48.5% | 60% | 63 | 4 |
+| `whitehead` | Klondike | **Medium** | `[86.8%, 95.4%]` | 44% | 48% | 117 | 27 |
+| `canfield` | Canfield | **Medium** | `[80.0%, 93.0%]` | 41.5% | 49% | 210 | 30 |
+| `yukon` | Yukon | **Medium** | `[81.6%, 98.0%]` | 41% | 47% | 92 | 10 |
+| `seahaven-towers` | FreeCell | **Medium** | `[81.6%, 92.6%]` | 39% | 44% | 85 | 6 |
+| `klondike` | Klondike | **Medium** | `[86.8%, 99.2%]` | 35% | 38% | 144 | 113 |
+| `bakers-game` | FreeCell | **Medium** | `[64.4%, 76.8%]` | 28% | 39% | 92 | 3 |
+| `bakers-dozen` | Open Builders & Fans | **Medium** | `[92.3%, 100.0%]` | 27.5% | 29% | 81 | 25 |
+| `pyramid` | Removal & Pairing | **Medium** | `[52.6%, 84.5%]` | 23.5% | 39% | 63 | 17 |
+| `klondike-draw3` | Klondike | **Medium** | `[77.7%, 94.2%]` | 22.5% | 27% | 149 | 22 |
+| `la-belle-lucie` | Redeal, Gaps & Builders | **Medium** | `[96.4%, 100.0%]` | 22% | 22% | 71 | 22 |
+| `montana` | Redeal, Gaps & Builders | **Medium** | `[98.1%, 100.0%]` | 21% | 21% | 120 | 64 |
+| `raglan` | Klondike | **Medium** | `[72.8%, 87.6%]` | 20% | 25% | 106 | 5 |
+| `sir-tommy` | Redeal, Gaps & Builders | **Hard** | `[63.8%, 100.0%]` | 14% | 20% | 140 | 8 |
+| `fortress` | Open Builders & Fans | **Hard** | `[11.6%, 21.7%]` | 13.5% | 84% | 114 | 5 |
+| `beleaguered-castle` | Open Builders & Fans | **Hard** | `[59.2%, 76.4%]` | 12.5% | 19% | 114 | 6 |
+| `gypsy` | Forty Thieves | **Hard** | `[80.5%, 100.0%]` | 11.5% | 13% | 192 | 130 |
+| `elevens` | Removal & Pairing | **Hard** | `[7.8%, 16.7%]` | 11.5% | 100% | 24 | — |
+| `scorpion` | Spider & Scorpion | **Hard** | `[9.4%, 38.8%]` | 10% | 74% | 55 | 10 |
+| `aces-up` | Removal & Pairing | **Hard** | `[39.7%, 59.8%]` | 9.5% | 20% | 73 | 48 |
+| `calculation` | Redeal, Gaps & Builders | **Hard** | `[62.8%, 100.0%]` | 9% | 13% | 124 | 25 |
+| `black-hole` | Removal & Pairing | **Hard** | `[69.1%, 90.6%]` | 8.5% | 11% | 51 | 4 |
+| `flower-garden` | Open Builders & Fans | **Hard** | `[53.1%, 97.3%]` | 8.5% | 14% | 103 | 5 |
+| `russian` | Yukon | **Hard** | `[4.6%, 12.0%]` | 7% | 93% | 83 | 4 |
+| `spider-2suit` | Spider & Scorpion | **Hard** | `[88.6%, 100.0%]` | 6.5% | 7% | 155 | 150 |
+| `king-albert` | Klondike | **Hard** | `[52.1%, 74.1%]` | 6.5% | 11% | 118 | 4 |
+| `nestor` | Removal & Pairing | **Hard** | `[9.9%, 19.5%]` | 5% | 36% | 26 | 4 |
+| `streets-and-alleys` | Open Builders & Fans | **Hard** | `[36.3%, 60.8%]` | 4% | 9% | 130 | 5 |
+| `klondike-vegas` | Klondike | **Hard** | `[54.6%, 77.3%]` | 2.5% | 4% | 106 | 18 |
+| `golf` | Removal & Pairing | **Hard** | `[23.6%, 59.3%]` | 1.5% | 5% | 50 | 12 |
+| `spiderette` | Spider & Scorpion | **Hard** | `[76.1%, 99.5%]` | 0.5% | 1% | 130 | 20 |
+| `forty-thieves` | Forty Thieves | **Hard** | `[26.4%, 100.0%]` | 0.5% | 2% | 246 | 139 |
+| `spider` | Spider & Scorpion | **Hard** | `[32.0%, 100.0%]` | 0% | 0% | 221 | 4 |
+| `gaps-single-deal` | Redeal, Gaps & Builders | **Hard** | `[16.4%, 99.5%]` | 0% | 0% | 97 | 7 |
+| `accordion` | Removal & Pairing | **Hard** | `[12.0%, 100.0%]` | 0% | 0% | 102 | 13 |
 
 ## Scored Presets (2 Games)
 
-Scored games maximize points rather than binary win/loss (`maximize`, `seeds 1..=100`, `max_states = 150,000`):
+Scored games maximize points rather than binary win/loss (`maximize`, `seeds 1..=200`, `max_states = 300,000`):
 
 | Preset | Deals | Mean Optimal Score | Median Optimal Score | Range (`[min, max]`) |
 |---|---:|---:|---:|---:|
-| `poker-squares` | 100 | 190.2 | 183 | `[127, 325]` |
-| `cribbage-squares` | 100 | 71.4 | 72 | `[52, 101]` |
+| `poker-squares` | 200 | 192.3 | 182.5 | `[127, 325]` |
+| `cribbage-squares` | 200 | 72.9 | 72 | `[52, 103]` |
 
 ## Reproducing This Table
 
 ```bash
 cargo run --release -p dealbreaker --features parallel --example landscape_atlas -- \
-  --seeds 1..=100 --max-states 150000 --ponr-samples 15 --out landscape_atlas.json
+  --seeds 1..=200 --max-states 300000 --ponr-samples 15 --out landscape_atlas.json
 ```
 
 For charts, memory-aware fair-play benchmarks (L1/L2), rule-tweak cliffs, tightened `N = 500–2,000` confidence intervals, and cross-verification against Solvitaire, see [Solvability Research & Cross-Verification](/explanation/research-findings).
