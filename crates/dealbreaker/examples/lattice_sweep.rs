@@ -14,9 +14,11 @@
 //!   cargo run --release -p dealbreaker --features parallel --example lattice_sweep -- \
 //!     --seeds 1..=200 --max-states 200000 --out lattice_sweep.json
 
-use std::path::PathBuf;
+mod common;
+
 use std::time::Instant;
 
+use common::{next_arg, parse_range, wilson_95, write_json_out, WilsonInterval};
 use dealbreaker::{
     play_fair, presets, solve_with_relaxation, BuildBy, Dir, EmptyRule, FairPlayOptions,
     FairPlayPolicy, Game, Outcome, Rules, SolveOptions,
@@ -30,12 +32,6 @@ struct LatticeReport {
     seed_end: u64,
     max_states: u64,
     lattices: Vec<LatticeSummary>,
-}
-
-#[derive(Serialize)]
-struct WilsonInterval {
-    lo: f64,
-    hi: f64,
 }
 
 #[derive(Serialize)]
@@ -81,36 +77,6 @@ struct LatticeNode {
     looser: Vec<usize>,
     /// Indices of strictly weaker/tighter nodes (`A <= self`).
     tighter: Vec<usize>,
-}
-
-fn wilson_95(k: usize, n: usize) -> (f64, f64) {
-    if n == 0 {
-        return (0.0, 1.0);
-    }
-    let z = 1.959963984540054_f64;
-    let nf = n as f64;
-    let p = k as f64 / nf;
-    let z2 = z * z;
-    let denom = 1.0 + z2 / nf;
-    let center = (p + z2 / (2.0 * nf)) / denom;
-    let half = (z * (p * (1.0 - p) / nf + z2 / (4.0 * nf * nf)).sqrt()) / denom;
-    (
-        (center - half).clamp(0.0, 1.0),
-        (center + half).clamp(0.0, 1.0),
-    )
-}
-
-fn parse_range(spec: &str) -> (u64, u64) {
-    if let Some((a, b)) = spec.split_once("..=") {
-        (a.parse().expect("seed start"), b.parse().expect("seed end"))
-    } else if let Some((a, b)) = spec.split_once("..") {
-        let lo: u64 = a.parse().expect("seed start");
-        let hi: u64 = b.parse().expect("seed end");
-        (lo, hi.saturating_sub(1))
-    } else {
-        let n: u64 = spec.parse().expect("seed count");
-        (1, n)
-    }
 }
 
 /// Evaluate all nodes in a monotonic lattice over `seeds` using parallel per-seed propagation.
@@ -509,24 +475,27 @@ fn main() {
     let mut seed_start = 1u64;
     let mut seed_end = 150u64;
     let mut max_states = 150_000u64;
-    let mut out_path: Option<PathBuf> = None;
+    let mut out_path: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "-h" | "--help" => {
+                eprintln!("Usage: lattice_sweep [--seeds A..=B] [--max-states N] [--out FILE]");
+                return;
+            }
             "--seeds" => {
-                i += 1;
-                let (lo, hi) = parse_range(&args[i]);
+                let (lo, hi) = parse_range(next_arg(&args, &mut i, "--seeds"));
                 seed_start = lo;
                 seed_end = hi;
             }
             "--max-states" => {
-                i += 1;
-                max_states = args[i].parse().expect("max-states");
+                max_states = next_arg(&args, &mut i, "--max-states")
+                    .parse()
+                    .expect("max-states");
             }
             "--out" => {
-                i += 1;
-                out_path = Some(PathBuf::from(&args[i]));
+                out_path = Some(next_arg(&args, &mut i, "--out").to_string());
             }
             other => {
                 eprintln!("Unknown arg: {other}");
@@ -563,11 +532,5 @@ fn main() {
         max_states,
         lattices: vec![fc, kl, sp],
     };
-    let json = serde_json::to_string_pretty(&report).expect("serialize lattice report");
-    if let Some(path) = out_path {
-        std::fs::write(&path, &json).expect("write lattice report");
-        eprintln!("Wrote lattice report to {}", path.display());
-    } else {
-        println!("{json}");
-    }
+    write_json_out(&report, out_path.as_deref());
 }

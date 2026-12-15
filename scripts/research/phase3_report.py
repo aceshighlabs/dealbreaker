@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Phase 3 charts and Markdown summary from landscape_atlas.json and lattice_sweep.json."""
+"""Render Phase 3 charts from landscape_atlas.json and lattice_sweep.json."""
 
 import argparse
 import json
@@ -99,51 +99,59 @@ def plot_lattices(lat_data: dict, out_dir: Path) -> None:
     import matplotlib.pyplot as plt
 
     by_name = {l["name"]: l for l in lat_data["lattices"]}
+    fc = by_name.get("freecell_bakers")
+    kl = by_name.get("klondike")
+    if fc is None and kl is None:
+        return
     fig, axes = plt.subplots(1, 2, figsize=(13, 5.4))
 
     # Panel A: FreeCell / Baker's Game phase transition curves (cells 0..4)
     ax = axes[0]
-    fc = by_name["freecell_bakers"]
-    for build, ls in [("alt", "-"), ("suit", "--")]:
-        for empty, marker, col in [("any", "o", "#16a34a"), ("king", "s", "#2563eb"), ("none", "^", "#dc2626")]:
-            pts = sorted(
-                [p for p in fc["points"] if p["params"]["build"] == build and p["params"]["empty"] == empty],
-                key=lambda p: p["params"]["cells"],
-            )
-            xs = [p["params"]["cells"] for p in pts]
-            ys = [0.5 * (p["winnability_ci95"]["lo"] + p["winnability_ci95"]["hi"]) * 100.0 for p in pts]
-            bname = "Alt (FreeCell)" if build == "alt" else "Suit (Baker's)"
-            ax.plot(xs, ys, linestyle=ls, marker=marker, color=col, linewidth=2, label=f"{bname}, empty={empty}")
-    ax.set_xticks([0, 1, 2, 3, 4])
-    ax.set_ylim(-3, 105)
-    ax.set_xlabel("Number of Free Cells")
-    ax.set_ylabel("Thoughtful Winnability (%)")
-    ax.set_title(f"FreeCell / Baker's Game Phase Transitions\n({fc['compute_saved_pct']:.1f}% compute saved by monotonicity)")
-    ax.grid(alpha=0.25)
-    ax.legend(fontsize=7.8, loc="lower right")
+    if fc is not None:
+        for build, ls in [("alt", "-"), ("suit", "--")]:
+            for empty, marker, col in [("any", "o", "#16a34a"), ("king", "s", "#2563eb"), ("none", "^", "#dc2626")]:
+                pts = sorted(
+                    [p for p in fc["points"] if p["params"]["build"] == build and p["params"]["empty"] == empty],
+                    key=lambda p: p["params"]["cells"],
+                )
+                xs = [p["params"]["cells"] for p in pts]
+                ys = [0.5 * (p["winnability_ci95"]["lo"] + p["winnability_ci95"]["hi"]) * 100.0 for p in pts]
+                bname = "Alt (FreeCell)" if build == "alt" else "Suit (Baker's)"
+                ax.plot(xs, ys, linestyle=ls, marker=marker, color=col, linewidth=2, label=f"{bname}, empty={empty}")
+        ax.set_xticks([0, 1, 2, 3, 4])
+        ax.set_ylim(-3, 105)
+        ax.set_xlabel("Number of Free Cells")
+        ax.set_ylabel("Thoughtful Winnability (%)")
+        ax.set_title(f"FreeCell / Baker's Game Phase Transitions\n({fc['compute_saved_pct']:.1f}% compute saved by monotonicity)")
+        ax.grid(alpha=0.25)
+        ax.legend(fontsize=7.8, loc="lower right")
+    else:
+        ax.axis("off")
 
     # Panel B: Klondike phase transition curves (passes: 1pass, 3pass, unlim) for Draw 1 & Draw 3 (alt build)
     ax = axes[1]
-    kl = by_name["klondike"]
-    pass_order = ["1pass", "3pass", "unlim"]
-    for draw, ls in [(1, "-"), (3, "--")]:
-        for empty, marker, col in [("any", "o", "#16a34a"), ("king", "s", "#2563eb"), ("none", "^", "#dc2626")]:
-            pts = [
-                p for p in kl["points"]
-                if p["params"]["draw"] == draw and p["params"]["empty"] == empty and p["params"]["build"] == "alt"
-            ]
-            pts.sort(key=lambda p: pass_order.index(p["params"]["passes"]))
-            xs = list(range(len(pass_order)))
-            ys = [0.5 * (p["winnability_ci95"]["lo"] + p["winnability_ci95"]["hi"]) * 100.0 for p in pts]
-            ax.plot(xs, ys, linestyle=ls, marker=marker, color=col, linewidth=2, label=f"Draw {draw}, empty={empty}")
-    ax.set_xticks([0, 1, 2])
-    ax.set_xticklabels(["1-Pass (0 redeals)", "3-Pass (2 redeals)", "Unlimited"])
-    ax.set_ylim(-3, 105)
-    ax.set_xlabel("Stock Pass Limit (Alt-Color Building)")
-    ax.set_ylabel("Thoughtful Winnability (%)")
-    ax.set_title(f"Klondike Rule-Lattice Phase Transitions\n({kl['compute_saved_pct']:.1f}% compute saved by monotonicity)")
-    ax.grid(alpha=0.25)
-    ax.legend(fontsize=7.8, loc="upper left")
+    if kl is not None:
+        pass_order = ["1pass", "3pass", "unlim"]
+        for draw, ls in [(1, "-"), (3, "--")]:
+            for empty, marker, col in [("any", "o", "#16a34a"), ("king", "s", "#2563eb"), ("none", "^", "#dc2626")]:
+                pts = [
+                    p for p in kl["points"]
+                    if p["params"]["draw"] == draw and p["params"]["empty"] == empty and p["params"]["build"] == "alt"
+                ]
+                pts.sort(key=lambda p: pass_order.index(p["params"]["passes"]))
+                xs = list(range(len(pass_order)))
+                ys = [0.5 * (p["winnability_ci95"]["lo"] + p["winnability_ci95"]["hi"]) * 100.0 for p in pts]
+                ax.plot(xs, ys, linestyle=ls, marker=marker, color=col, linewidth=2, label=f"Draw {draw}, empty={empty}")
+        ax.set_xticks([0, 1, 2])
+        ax.set_xticklabels(["1-Pass (0 redeals)", "3-Pass (2 redeals)", "Unlimited"])
+        ax.set_ylim(-3, 105)
+        ax.set_xlabel("Stock Pass Limit (Alt-Color Building)")
+        ax.set_ylabel("Thoughtful Winnability (%)")
+        ax.set_title(f"Klondike Rule-Lattice Phase Transitions\n({kl['compute_saved_pct']:.1f}% compute saved by monotonicity)")
+        ax.grid(alpha=0.25)
+        ax.legend(fontsize=7.8, loc="upper left")
+    else:
+        ax.axis("off")
 
     fig.tight_layout()
     fig.savefig(out_dir / "phase3_lattice_transitions.png", dpi=150)

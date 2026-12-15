@@ -15,9 +15,14 @@
 //!     --games klondike,klondike-draw3,canfield,yukon,easthaven,spider-1suit,pyramid,tripeaks \
 //!     --seeds 1..=200 --policies l0,l1,l2 --out info_gap_results.json
 
+mod common;
+
 use std::collections::HashSet;
 use std::time::Instant;
 
+use common::{
+    conservative_wilson, next_arg, parse_range, wilson_95, write_json_out, WilsonInterval,
+};
 use dealbreaker::{
     play_fair, presets, solve, FairPlayOptions, FairPlayPolicy, Game, HintOptions, Outcome,
     SolveOptions,
@@ -47,12 +52,6 @@ struct BenchmarkReport {
     pimc_max_states: u64,
     policies: Vec<String>,
     games: Vec<GameSummary>,
-}
-
-#[derive(Serialize)]
-struct WilsonInterval {
-    lo: f64,
-    hi: f64,
 }
 
 #[derive(Serialize)]
@@ -101,30 +100,6 @@ struct SeedRecord {
     l2_won: Option<bool>,
 }
 
-/// 95% Wilson score interval `(lo, hi)` for `k` successes out of `n` trials.
-fn wilson_95(k: usize, n: usize) -> (f64, f64) {
-    if n == 0 {
-        return (0.0, 1.0);
-    }
-    let z = 1.959963984540054_f64;
-    let nf = n as f64;
-    let p = k as f64 / nf;
-    let z2 = z * z;
-    let denom = 1.0 + z2 / nf;
-    let center = (p + z2 / (2.0 * nf)) / denom;
-    let half = (z * (p * (1.0 - p) / nf + z2 / (4.0 * nf * nf)).sqrt()) / denom;
-    (
-        (center - half).clamp(0.0, 1.0),
-        (center + half).clamp(0.0, 1.0),
-    )
-}
-
-fn conservative_wilson(wins: usize, unknown: usize, n: usize) -> WilsonInterval {
-    let (lo, _) = wilson_95(wins, n);
-    let (_, hi) = wilson_95(wins + unknown, n);
-    WilsonInterval { lo, hi }
-}
-
 fn summarize_policy(
     records: &[(bool, Option<(bool, usize)>)],
     solvable_total: usize,
@@ -164,19 +139,6 @@ fn summarize_policy(
     }
 }
 
-fn parse_range(spec: &str) -> (u64, u64) {
-    if let Some((a, b)) = spec.split_once("..=") {
-        (a.parse().expect("seed start"), b.parse().expect("seed end"))
-    } else if let Some((a, b)) = spec.split_once("..") {
-        let lo: u64 = a.parse().expect("seed start");
-        let hi: u64 = b.parse().expect("seed end");
-        (lo, hi.saturating_sub(1))
-    } else {
-        let n: u64 = spec.parse().expect("seed count");
-        (1, n)
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut games: Vec<String> = DEFAULT_GAMES.iter().map(|s| s.to_string()).collect();
@@ -191,43 +153,48 @@ fn main() {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "-h" | "--help" => {
+                eprintln!(
+                    "Usage: info_gap_bench [--games LIST] [--seeds A..=B] [--solve-budget N] [--pimc-samples N] [--pimc-budget N] [--policies l0,l1,l2] [--out FILE]"
+                );
+                return;
+            }
             "--games" => {
-                i += 1;
-                games = args[i]
+                games = next_arg(&args, &mut i, "--games")
                     .split(',')
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .collect();
             }
             "--seeds" => {
-                i += 1;
-                let (lo, hi) = parse_range(&args[i]);
+                let (lo, hi) = parse_range(next_arg(&args, &mut i, "--seeds"));
                 seed_start = lo;
                 seed_end = hi;
             }
             "--solve-budget" => {
-                i += 1;
-                solve_max_states = args[i].parse().expect("solve budget");
+                solve_max_states = next_arg(&args, &mut i, "--solve-budget")
+                    .parse()
+                    .expect("solve budget");
             }
             "--pimc-samples" => {
-                i += 1;
-                pimc_samples = args[i].parse().expect("pimc samples");
+                pimc_samples = next_arg(&args, &mut i, "--pimc-samples")
+                    .parse()
+                    .expect("pimc samples");
             }
             "--pimc-budget" => {
-                i += 1;
-                pimc_max_states = args[i].parse().expect("pimc budget");
+                pimc_max_states = next_arg(&args, &mut i, "--pimc-budget")
+                    .parse()
+                    .expect("pimc budget");
             }
             "--policies" => {
-                i += 1;
-                policies = args[i]
+                policies = next_arg(&args, &mut i, "--policies")
                     .split(',')
                     .map(|s| s.trim().to_ascii_lowercase())
                     .filter(|s| !s.is_empty())
                     .collect();
             }
             "--out" => {
-                i += 1;
-                out_path = Some(args[i].clone());
+                out_path = Some(next_arg(&args, &mut i, "--out").to_string());
             }
             other => {
                 eprintln!("Unknown arg: {other}");
@@ -402,11 +369,5 @@ fn main() {
         games: summaries,
     };
 
-    let json = serde_json::to_string_pretty(&report).expect("serialize report");
-    if let Some(path) = out_path {
-        std::fs::write(&path, &json).expect("write report");
-        eprintln!("Wrote report to {path}");
-    } else {
-        println!("{json}");
-    }
+    write_json_out(&report, out_path.as_deref());
 }

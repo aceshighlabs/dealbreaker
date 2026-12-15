@@ -22,6 +22,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy -p dealbreaker --all-features --all-targets -- -D warnings
       - run: cargo test -p dealbreaker --lib --no-default-features
       - run: cargo test -p dealbreaker --lib --features schema
       - run: cargo test -p dealbreaker --lib --features parallel

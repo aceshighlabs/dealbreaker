@@ -11,10 +11,13 @@
 //!     --game klondike-draw3 --rng mt19937 --seeds 1..=1000 --max-states 500000 --relaxation \
 //!     --out audit_klondike3.json
 
+mod common;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use common::{next_arg, parse_range, wilson_95, write_json_out, WilsonInterval};
 use dealbreaker::{
     microsoft_deal, mt19937_deal, presets, solve, solve_with_relaxation, Game, Outcome, Rules,
     SolveOptions,
@@ -37,12 +40,6 @@ impl RngKind {
             Self::Microsoft => "microsoft",
         }
     }
-}
-
-#[derive(Serialize)]
-struct WilsonInterval {
-    lo: f64,
-    hi: f64,
 }
 
 #[derive(Serialize)]
@@ -110,36 +107,6 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     h
 }
 
-fn wilson_95(k: usize, n: usize) -> (f64, f64) {
-    if n == 0 {
-        return (0.0, 1.0);
-    }
-    let z = 1.959963984540054_f64;
-    let nf = n as f64;
-    let p = k as f64 / nf;
-    let z2 = z * z;
-    let denom = 1.0 + z2 / nf;
-    let center = (p + z2 / (2.0 * nf)) / denom;
-    let half = (z * (p * (1.0 - p) / nf + z2 / (4.0 * nf * nf)).sqrt()) / denom;
-    (
-        (center - half).clamp(0.0, 1.0),
-        (center + half).clamp(0.0, 1.0),
-    )
-}
-
-fn parse_range(spec: &str) -> (u64, u64) {
-    if let Some((a, b)) = spec.split_once("..=") {
-        (a.parse().expect("seed start"), b.parse().expect("seed end"))
-    } else if let Some((a, b)) = spec.split_once("..") {
-        let lo: u64 = a.parse().expect("seed start");
-        let hi: u64 = b.parse().expect("seed end");
-        (lo, hi.saturating_sub(1))
-    } else {
-        let n: u64 = spec.parse().expect("seed count");
-        (1, n)
-    }
-}
-
 fn load_rules(spec: &str) -> Rules {
     if let Some(r) = presets::preset(spec) {
         return r;
@@ -197,18 +164,22 @@ fn main() {
     let mut max_states = 500_000u64;
     let mut relaxation = false;
     let mut compare_csv: Option<PathBuf> = None;
-    let mut out_path: Option<PathBuf> = None;
+    let mut out_path: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "-h" | "--help" => {
+                eprintln!(
+                    "Usage: solvitaire_audit --game ID|FILE [--rng mt19937|dealbreaker|microsoft] [--seeds A..=B] [--max-states N] [--relaxation] [--compare-csv FILE] [--out FILE]"
+                );
+                return;
+            }
             "--game" => {
-                i += 1;
-                game_spec = args[i].clone();
+                game_spec = next_arg(&args, &mut i, "--game").to_string();
             }
             "--rng" => {
-                i += 1;
-                rng_kind = match args[i].as_str() {
+                rng_kind = match next_arg(&args, &mut i, "--rng") {
                     "mt19937" => RngKind::Mt19937,
                     "dealbreaker" => RngKind::Dealbreaker,
                     "microsoft" => RngKind::Microsoft,
@@ -218,25 +189,23 @@ fn main() {
                 };
             }
             "--seeds" => {
-                i += 1;
-                let (lo, hi) = parse_range(&args[i]);
+                let (lo, hi) = parse_range(next_arg(&args, &mut i, "--seeds"));
                 seed_start = lo;
                 seed_end = hi;
             }
             "--max-states" => {
-                i += 1;
-                max_states = args[i].parse().expect("max-states");
+                max_states = next_arg(&args, &mut i, "--max-states")
+                    .parse()
+                    .expect("max-states");
             }
             "--relaxation" => {
                 relaxation = true;
             }
             "--compare-csv" => {
-                i += 1;
-                compare_csv = Some(PathBuf::from(&args[i]));
+                compare_csv = Some(PathBuf::from(next_arg(&args, &mut i, "--compare-csv")));
             }
             "--out" => {
-                i += 1;
-                out_path = Some(PathBuf::from(&args[i]));
+                out_path = Some(next_arg(&args, &mut i, "--out").to_string());
             }
             other => {
                 eprintln!("Unknown arg: {other}");
@@ -433,10 +402,5 @@ fn main() {
         per_seed,
     };
 
-    let json = serde_json::to_string_pretty(&report).expect("serialize audit report");
-    if let Some(path) = out_path {
-        std::fs::write(&path, &json).expect("write audit report");
-    } else {
-        println!("{json}");
-    }
+    write_json_out(&report, out_path.as_deref());
 }

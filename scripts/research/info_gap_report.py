@@ -3,20 +3,7 @@
 
 import argparse
 import json
-import math
 from pathlib import Path
-
-
-def wilson_95(k: int, n: int) -> tuple[float, float]:
-    if n == 0:
-        return (0.0, 1.0)
-    z = 1.959963984540054
-    p = k / n
-    z2 = z * z
-    denom = 1.0 + z2 / n
-    center = (p + z2 / (2.0 * n)) / denom
-    half = (z * math.sqrt(p * (1.0 - p) / n + z2 / (4.0 * n * n))) / denom
-    return (max(0.0, center - half), min(1.0, center + half))
 
 
 def fmt_pct(x: float) -> str:
@@ -52,12 +39,12 @@ def main() -> None:
         unk = g["unknown"]
         def fmt_pol(key: str) -> str:
             p = g.get(key)
-            if not p:
+            if not p or not p.get("total"):
                 return "-"
             return f"{fmt_pct(p['wins'] / p['total'])} ({p['wins']}/{p['total']})"
 
         l2_cap = "-"
-        if g.get("l2") and g["l2"].get("conditional_capture"):
+        if g.get("l2") and g["l2"].get("conditional_capture") and g["l2"].get("solvable_total"):
             p = g["l2"]
             l2_cap = f"{fmt_pct(p['wins_on_solvable'] / p['solvable_total'])} ({p['wins_on_solvable']}/{p['solvable_total']})"
 
@@ -91,7 +78,9 @@ def main() -> None:
         ]:
             if any(g.get(key) for g in games):
                 vals = [
-                    (g[key]["wins"] / g[key]["total"] * 100.0) if g.get(key) else 0.0
+                    (g[key]["wins"] / g[key]["total"] * 100.0)
+                    if g.get(key) and g[key].get("total")
+                    else 0.0
                     for g in games
                 ]
                 ax.bar([i + offset for i in x], vals, width, label=label)

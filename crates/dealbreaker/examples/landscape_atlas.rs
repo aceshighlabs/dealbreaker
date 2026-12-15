@@ -11,10 +11,12 @@
 //!   cargo run --release -p dealbreaker --features parallel --example landscape_atlas -- \
 //!     --seeds 1..=100 --max-states 150000 --ponr-samples 15 --out landscape_atlas.json
 
+mod common;
+
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::time::Instant;
 
+use common::{next_arg, parse_range, wilson_95, write_json_out, WilsonInterval};
 use dealbreaker::{
     last_winnable, maximize, play_fair, presets, safe_steps, solve_with_relaxation,
     FairPlayOptions, FairPlayPolicy, Game, Outcome, SolveOptions, State, Step,
@@ -30,12 +32,6 @@ struct AtlasReport {
     ponr_samples: usize,
     win_loss_games: Vec<GameLandscape>,
     scored_games: Vec<ScoredLandscape>,
-}
-
-#[derive(Serialize)]
-struct WilsonInterval {
-    lo: f64,
-    hi: f64,
 }
 
 #[derive(Serialize)]
@@ -88,25 +84,8 @@ fn family_of(id: &str) -> &'static str {
         | "monte-carlo" | "accordion" => "Removal & Pairing",
         "calculation" | "sir-tommy" | "gaps-single-deal" | "montana" | "cruel"
         | "la-belle-lucie" => "Redeal, Gaps & Builders",
-        _ => "Scored",
+        _ => "Other",
     }
-}
-
-fn wilson_95(k: usize, n: usize) -> (f64, f64) {
-    if n == 0 {
-        return (0.0, 1.0);
-    }
-    let z = 1.959963984540054_f64;
-    let nf = n as f64;
-    let p = k as f64 / nf;
-    let z2 = z * z;
-    let denom = 1.0 + z2 / nf;
-    let center = (p + z2 / (2.0 * nf)) / denom;
-    let half = (z * (p * (1.0 - p) / nf + z2 / (4.0 * nf * nf)).sqrt()) / denom;
-    (
-        (center - half).clamp(0.0, 1.0),
-        (center + half).clamp(0.0, 1.0),
-    )
 }
 
 fn median_f64(vals: &mut [f64]) -> f64 {
@@ -119,19 +98,6 @@ fn median_f64(vals: &mut [f64]) -> f64 {
         vals[m]
     } else {
         0.5 * (vals[m - 1] + vals[m])
-    }
-}
-
-fn parse_range(spec: &str) -> (u64, u64) {
-    if let Some((a, b)) = spec.split_once("..=") {
-        (a.parse().expect("seed start"), b.parse().expect("seed end"))
-    } else if let Some((a, b)) = spec.split_once("..") {
-        let lo: u64 = a.parse().expect("seed start");
-        let hi: u64 = b.parse().expect("seed end");
-        (lo, hi.saturating_sub(1))
-    } else {
-        let n: u64 = spec.parse().expect("seed count");
-        (1, n)
     }
 }
 
@@ -226,15 +192,20 @@ fn main() {
     let mut seed_end = 100u64;
     let mut max_states = 150_000u64;
     let mut ponr_samples = 15usize;
-    let mut out_path: Option<PathBuf> = None;
+    let mut out_path: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "-h" | "--help" => {
+                eprintln!(
+                    "Usage: landscape_atlas [--games LIST] [--seeds A..=B] [--max-states N] [--ponr-samples N] [--out FILE]"
+                );
+                return;
+            }
             "--games" => {
-                i += 1;
                 game_filter = Some(
-                    args[i]
+                    next_arg(&args, &mut i, "--games")
                         .split(',')
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
@@ -242,22 +213,22 @@ fn main() {
                 );
             }
             "--seeds" => {
-                i += 1;
-                let (lo, hi) = parse_range(&args[i]);
+                let (lo, hi) = parse_range(next_arg(&args, &mut i, "--seeds"));
                 seed_start = lo;
                 seed_end = hi;
             }
             "--max-states" => {
-                i += 1;
-                max_states = args[i].parse().expect("max-states");
+                max_states = next_arg(&args, &mut i, "--max-states")
+                    .parse()
+                    .expect("max-states");
             }
             "--ponr-samples" => {
-                i += 1;
-                ponr_samples = args[i].parse().expect("ponr-samples");
+                ponr_samples = next_arg(&args, &mut i, "--ponr-samples")
+                    .parse()
+                    .expect("ponr-samples");
             }
             "--out" => {
-                i += 1;
-                out_path = Some(PathBuf::from(&args[i]));
+                out_path = Some(next_arg(&args, &mut i, "--out").to_string());
             }
             other => {
                 eprintln!("Unknown arg: {other}");
@@ -459,11 +430,5 @@ fn main() {
         win_loss_games,
         scored_games,
     };
-    let json = serde_json::to_string_pretty(&report).expect("serialize atlas");
-    if let Some(path) = out_path {
-        std::fs::write(&path, &json).expect("write atlas");
-        eprintln!("Wrote atlas to {}", path.display());
-    } else {
-        println!("{json}");
-    }
+    write_json_out(&report, out_path.as_deref());
 }

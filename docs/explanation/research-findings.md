@@ -61,9 +61,9 @@ Comparing Dealbreaker directly against Solvitaire's published `freecell-first10k
 | **Seed-for-seed contradictions** | — | **`0` / `10,000`** |
 | Total time | `1,541.55 s` CPU (`0.1542 s/deal`) | **`30.9 s` wall (`0.0031 s/deal`)** |
 
-### 12-Game `mt19937` Cross-Verification Suite (`28,000` Deals)
+### 10-Game `mt19937` Cross-Verification Suite (`23,000` Deals)
 
-Using Dealbreaker's portable C++11 `std::mt19937` deal generator (`mt19937_deal`, verified against the canonical C++11 10,000th output `4123659995`), we evaluated 28,000 deals across 12 overlapping games:
+Using Dealbreaker's portable `mt19937_deal` generator (driven by C++11 `std::mt19937`, verified against the canonical 10,000th output `4123659995`), we evaluated 23,000 deals across 10 overlapping games:
 
 ![Phase 4 mt19937 Cross-Verification & Open-CI Suite](../research-mt19937-cis.png)
 
@@ -118,6 +118,7 @@ All benchmark runners and analysis scripts live in the repository under `crates/
 ```bash
 # Phase 1: Imperfect-Information Gap (Thoughtful vs. L0 / L1 / L2)
 cargo run --release -p dealbreaker --features parallel --example info_gap_bench -- \
+  --games klondike,klondike-draw3,canfield,easthaven,yukon,spider-1suit,pyramid,tripeaks \
   --seeds 1..=100 --solve-budget 300000 --pimc-samples 8 --pimc-budget 10000 \
   --policies l0,l1,l2 --out info_gap_100.json
 python3 scripts/research/info_gap_report.py info_gap_100.json --chart info_gap_100.png
