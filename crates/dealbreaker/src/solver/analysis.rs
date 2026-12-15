@@ -331,6 +331,9 @@ fn stock_draw1_relaxation(game: &Game) -> Option<Game> {
         || st.fill_empty_or_reshuffle
         || st.reshuffle_at_counter.is_some()
         || st.auto
+        || st.only_when_target_empty
+        || st.redeal_bottom_count_from.is_some()
+        || st.top_up_group_to.is_some()
         || !st.divert_ranks.is_empty()
         || st.deal_after_play_to.is_some()
         || st.drop_to_before_deal.is_some()
@@ -437,5 +440,15 @@ mod relaxation_tests {
             &SolveOptions::default().max_states(50_000).shorten(false),
         );
         assert!(matches!(r.outcome, Outcome::Unsolvable));
+    }
+
+    #[test]
+    fn relaxation_skips_only_when_target_empty() {
+        let mut rules = presets::klondike3();
+        rules.stock.as_mut().unwrap().can_deal_if = Some(crate::rules::Cond::Empty(
+            crate::rules::Target::Group("waste".into()),
+        ));
+        let g = Game::new(rules).unwrap();
+        assert!(stock_draw1_relaxation(&g).is_none());
     }
 }

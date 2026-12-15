@@ -83,6 +83,7 @@ impl Game {
                 s.piles[pile as usize].swap(i as usize, j as usize);
             }
             Op::SwapPiles(a, b) => s.piles.swap(a as usize, b as usize),
+            Op::Shuffled(_) => {}
             Op::SetAux { slot, now, .. } => s.aux[slot as usize] = now,
         }
     }
@@ -132,6 +133,7 @@ impl Game {
             Op::SetLatch { was, .. } => s.base_rank = was.then_some(1),
             Op::Swap { .. } => self.do_op(s, op),
             Op::SwapPiles(a, b) => s.piles.swap(a as usize, b as usize),
+            Op::Shuffled(_) => {}
             Op::SetAux { slot, was, .. } => s.aux[slot as usize] = was,
         }
     }
@@ -164,6 +166,9 @@ impl Game {
             s.seed ^ salt ^ (s.redeals_used as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15),
         );
         let n = s.piles[pile as usize].len();
+        if n > 1 {
+            j.push(Op::Shuffled(pile));
+        }
         for i in (1..n).rev() {
             let k = rng.below(i as u64 + 1) as usize;
             if k != i {

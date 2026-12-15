@@ -280,6 +280,9 @@ impl Game {
                     self.gather_pile_face_down(s, j, p, st.pile);
                 }
             }
+            if st.redeal_shuffle {
+                self.shuffle_pile(s, j, st.pile);
+            }
             // With unlimited redeals the count can't matter, and tracking it would make every
             // pass through the stock a new position.
             if self.needs_redeal_count(s, st) {

@@ -182,11 +182,8 @@ impl BeliefState {
     }
 
     pub(crate) fn apply_move(&mut self, game: &Game, state: &mut State, mv: Move) {
-        let prev_seed = state.seed;
         let mut journal = Vec::new();
         game.apply(state, mv, &mut journal);
-        let shuffled = state.seed != prev_seed;
-        let mut shuffled_piles: Vec<usize> = Vec::new();
         for op in &journal {
             match *op {
                 Op::Shift { from, to, count } => {
@@ -198,7 +195,13 @@ impl BeliefState {
                     self.known[tp].extend(tail);
                 }
                 Op::Pick { from, to, index } => {
-                    let k = self.known[from as usize].remove(index as usize);
+                    let fp = from as usize;
+                    let idx = index as usize;
+                    let k = if idx < self.known[fp].len() {
+                        self.known[fp].remove(idx)
+                    } else {
+                        false
+                    };
                     self.known[to as usize].push(k);
                 }
                 Op::Turn {
@@ -219,27 +222,20 @@ impl BeliefState {
                 | Op::SetBaseRank(_)
                 | Op::SetLatch { .. }
                 | Op::SetAux { .. } => {}
+                Op::Shuffled(p) => {
+                    // A random shuffle destroys knowledge of which card sits at which slot;
+                    // any card that ends up face-up is re-marked known below.
+                    self.known[p as usize].fill(false);
+                }
                 Op::Swap { pile, i, j } => {
                     let p = pile as usize;
-                    if shuffled {
-                        if !shuffled_piles.contains(&p) {
-                            shuffled_piles.push(p);
-                        }
-                    } else {
-                        self.known[p].swap(i as usize, j as usize);
+                    let (a, b) = (i as usize, j as usize);
+                    if a < self.known[p].len() && b < self.known[p].len() {
+                        self.known[p].swap(a, b);
                     }
                 }
                 Op::SwapPiles(a, b) => {
                     self.known.swap(a as usize, b as usize);
-                }
-            }
-        }
-        if shuffled {
-            for p in shuffled_piles {
-                for (i, k) in self.known[p].iter_mut().enumerate() {
-                    if !state.piles[p][i].is_face_up() {
-                        *k = false;
-                    }
                 }
             }
         }
@@ -1218,6 +1214,31 @@ mod tests {
         // Tableau face-down cards remain unknown.
         let tab1 = g.pile_index("tableau", 1).unwrap() as usize;
         assert!(!b.is_known(tab1, 0));
+    }
+
+    #[test]
+    fn belief_state_forgets_shuffled_stock_cards() {
+        let mut rules = presets::klondike1();
+        rules.stock.as_mut().unwrap().redeal_shuffle = true;
+        let g = Game::new(rules).unwrap();
+        let mut s = g.deal(1);
+        let mut b = BeliefState::from_state(&s);
+        let stock = g.pile_index("stock", 0).unwrap() as usize;
+        let initial_stock_len = s.piles[stock].len();
+        for _ in 0..initial_stock_len {
+            b.play_step(&g, &mut s, &Step::Deal).unwrap();
+        }
+        assert!(s.piles[stock].is_empty());
+        b.play_step(&g, &mut s, &Step::Redeal).unwrap();
+        assert_eq!(s.piles[stock].len(), initial_stock_len);
+        // After a shuffle redeal, face-down stock positions must be forgotten.
+        for (i, c) in s.piles[stock].iter().enumerate() {
+            assert!(!c.is_face_up());
+            assert!(
+                !b.is_known(stock, i),
+                "slot {i} in shuffled stock leaked as known"
+            );
+        }
     }
 
     #[test]

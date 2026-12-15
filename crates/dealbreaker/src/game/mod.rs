@@ -96,6 +96,8 @@ pub(crate) enum Op {
     SetLatch { was: bool, now: bool },
     /// Swap two cards of a pile (shuffles are recorded as swaps, so they undo exactly).
     Swap { pile: u16, i: u16, j: u16 },
+    /// Marker recorded before a seeded random shuffle of `pile` (no-op for state/undo; used by belief tracking).
+    Shuffled(u16),
     /// Swap the entire contents of two piles.
     SwapPiles(u16, u16),
     /// Counter `slot` goes from `was` to `now`.

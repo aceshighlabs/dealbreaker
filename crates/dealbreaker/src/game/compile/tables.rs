@@ -505,13 +505,24 @@ impl Game {
             && win_suit_agnostic
             && self.pile_rules.iter().all(|pr| {
                 matches!(pr.build.by, BuildBy::None | BuildBy::Any)
+                    && matches!(
+                        pr.moves,
+                        MoveUnit::None
+                            | MoveUnit::Top
+                            | MoveUnit::Run
+                            | MoveUnit::AnyFaceUp
+                            | MoveUnit::Supermove
+                            | MoveUnit::Whole
+                            | MoveUnit::TopOrWhole
+                    )
                     && pr.empty_suit.is_none()
                     && !pr.complete_runs
                     && (pr.admits == crate::card::REAL_FACES
                         || pr.admits == (crate::card::REAL_FACES | (1u64 << crate::card::JOKER)))
             })
             && self.groups.iter().all(|gr| {
-                gr.exclude_suit.is_none()
+                gr.move_fits.is_empty()
+                    && gr.exclude_suit.is_none()
                     && !gr.unique_suits
                     && !gr.same_suit_group
                     && gr.empty_match_suit_of.is_none()
@@ -539,11 +550,29 @@ impl Game {
         };
         self.wrap_either_single_found = if self.hooks.is_none()
             && self.score.is_none()
+            && self.aux.is_none()
+            && self.redeal.is_none()
+            && self.extract.is_none()
             && self.removal.is_empty()
             && self.jokers == 0
             && self.nranks == 13
             && all_non_found_must_empty
-        {
+            && self.stock.as_ref().is_none_or(|st| {
+                st.target_kind != PileKind::Foundation
+                    && st.final_to.is_none()
+                    && st.final_split_to.is_none()
+                    && st.final_also_to.is_none()
+                    && st.divert_ranks.is_empty()
+                    && st.deal_after_play_to.is_none()
+            })
+            && self.groups.iter().all(|gr| {
+                gr.clear_when_full.is_none()
+                    && gr.clear_tops.is_none()
+                    && gr.flush_at_len.is_none()
+                    && gr.pair_flush.is_empty()
+                    && gr.replace_on_drop.is_none()
+                    && gr.push_off_to.is_empty()
+            }) {
             let mut found_piles: Vec<u16> = Vec::new();
             for gr in &self.groups {
                 if gr.kind == PileKind::Foundation {
@@ -574,12 +603,23 @@ impl Game {
         // Exact dual-foundation (4 UP + 4 DOWN sink suit foundations) + non-accepting tableau dead-end pruning.
         self.dual_found_fixed_tab = if self.hooks.is_none()
             && self.score.is_none()
+            && self.aux.is_none()
+            && self.redeal.is_none()
+            && self.extract.is_none()
             && self.removal.is_empty()
             && self.jokers == 0
             && self.nranks == 13
             && self.copies == 2
             && matches!(self.win, Win::AllOnFoundations)
-        {
+            && self.stock.as_ref().is_none_or(|st| {
+                st.redeal_from_groups.is_empty()
+                    && st.bookend.is_none()
+                    && st.sweep_group_on_waste.is_none()
+                    && !st.redeal_waste_onto_group
+                    && st.final_to.is_none()
+                    && st.final_split_to.is_none()
+                    && st.final_also_to.is_none()
+            }) {
             let mut up_p = [u16::MAX; 4];
             let mut dn_p = [u16::MAX; 4];
             let mut found_ok = true;
@@ -624,13 +664,24 @@ impl Game {
                     PileKind::Tableau => {
                         has_tab = true;
                         for p in gr.piles() {
+                            let moves = self.pile_rules[p as usize].moves;
+                            if !never_accepts(p as usize)
+                                || !matches!(moves, MoveUnit::None | MoveUnit::Top)
+                            {
+                                tab_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    PileKind::Stock | PileKind::Waste => {}
+                    _ => {
+                        for p in gr.piles() {
                             if !never_accepts(p as usize) {
                                 tab_ok = false;
                                 break;
                             }
                         }
                     }
-                    _ => {}
                 }
             }
             if found_ok

@@ -7362,3 +7362,116 @@ fn cyclic_blocking_deadlock() {
     );
     check(r4, 0..40);
 }
+
+#[test]
+fn suit_agnostic_and_dead_end_pruners() {
+    // 1) Suit-agnostic hashing enabled (BuildBy::Any + MoveUnit::Run + WinRule::Empty).
+    let pack1 = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4]);
+    let mut r1 = Rules::new(
+        "mini-suit-agnostic",
+        pack1.clone(),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Any, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .moves(MoveUnit::None)
+                .max_cards(4),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Any, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 2])],
+    );
+    r1.win = WinRule::Empty(vec!["tableau".into()]);
+    check(r1, 0..40);
+
+    // 2) BuildBy::Any + MoveUnit::SuitRun: suit-sensitive MoveUnit must NOT use rank-only hashing.
+    let mut r2 = Rules::new(
+        "mini-any-build-suit-run",
+        pack1,
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 2)
+                .build(BuildBy::Any, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .moves(MoveUnit::None)
+                .max_cards(4),
+            GroupRules::new("tableau", PileKind::Tableau, 3)
+                .build(BuildBy::Any, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::SuitRun),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 2])],
+    );
+    r2.win = WinRule::Empty(vec!["tableau".into()]);
+    check(r2, 0..40);
+
+    // 3) wrap_either_single_found (13 ranks, wrapping ±1 single foundation).
+    let pack3 = Pack::new(&[Suit::Spades], &(1..=13).collect::<Vec<u8>>());
+    let mut f3 = GroupRules::new("foundation", PileKind::Foundation, 1)
+        .build(BuildBy::Any, Dir::Either)
+        .empty(EmptyRule::Any)
+        .moves(MoveUnit::None);
+    f3.build.as_mut().unwrap().wrap = true;
+    let r3 = Rules::new(
+        "mini-wrap-either-single-found",
+        pack3,
+        vec![
+            f3,
+            GroupRules::new("tableau", PileKind::Tableau, 6)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("foundation").each(1),
+            DealStep::to("tableau").counts(&[2, 2, 2, 2, 2, 2]),
+        ],
+    );
+    check(r3, 0..40);
+
+    // 4) Theorem 4 forced foundation follow-up + foundation max_cards / accepts_from legality.
+    let pack4 = Pack::new(
+        &[Suit::Spades, Suit::Hearts, Suit::Clubs, Suit::Diamonds],
+        &[1, 2, 3],
+    );
+    let r4 = Rules::new(
+        "mini-theorem4-run-split",
+        pack4.clone(),
+        vec![
+            GroupRules::new("foundation", PileKind::Foundation, 4)
+                .build(BuildBy::Suit, Dir::Up)
+                .empty(EmptyRule::Rank(1))
+                .moves(MoveUnit::None)
+                .max_cards(3),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 3, 3])],
+    );
+    check(r4, 0..40);
+
+    // 4b) Same shape, but foundation only accepts from cell (not tableau) so theorem4_followup
+    //     must never attempt an illegal tableau->foundation transfer.
+    let mut f4b = GroupRules::new("foundation", PileKind::Foundation, 4)
+        .build(BuildBy::Suit, Dir::Up)
+        .empty(EmptyRule::Rank(1))
+        .moves(MoveUnit::None)
+        .max_cards(3);
+    f4b.accepts_from = Some(vec!["cell".into()]);
+    let r4b = Rules::new(
+        "mini-theorem4-restricted-found",
+        pack4,
+        vec![
+            f4b,
+            GroupRules::new("cell", PileKind::Cell, 2).max_cards(1),
+            GroupRules::new("tableau", PileKind::Tableau, 4)
+                .build(BuildBy::Alternate, Dir::Down)
+                .empty(EmptyRule::Any)
+                .moves(MoveUnit::Run),
+        ],
+        vec![DealStep::to("tableau").counts(&[3, 3, 3, 3])],
+    );
+    check(r4b, 0..40);
+}

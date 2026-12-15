@@ -697,7 +697,11 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     touch(to, 1);
                 }
                 Op::Flip(p) => touch(p, 1),
-                Op::Redeal | Op::SetBaseRank(_) | Op::SetLatch { .. } | Op::SetAux { .. } => {}
+                Op::Redeal
+                | Op::SetBaseRank(_)
+                | Op::SetLatch { .. }
+                | Op::SetAux { .. }
+                | Op::Shuffled(_) => {}
                 Op::Swap { pile, .. } => touch(pile, u16::MAX),
                 Op::SwapPiles(a, b) => {
                     touch(a, u16::MAX);
@@ -1317,84 +1321,34 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 }
             }
             // 2. Equivalent run-split dominance.
-            if !self.stock_deals_to_building {
-                let fgi = g.pile_group[from as usize] as usize;
-                let tgi = g.pile_group[to as usize] as usize;
-                if fgi == tgi && g.is_group_symmetric(fgi, s) {
-                    let fr = g.rule(from);
-                    let fg = &g.groups[fgi];
-                    if fr.moves == crate::rules::MoveUnit::Run
-                        && fg.move_fits.is_empty()
-                        && fg.simple_accept
-                        && fr.max_cards == u16::MAX
-                        && fr.max_accept == u16::MAX
-                        && fr.empty_max_accept == u16::MAX
-                        && fr.non_empty_max_accept == u16::MAX
-                        && fr.min_accept <= 1
-                        && g.targets_for_group[fgi].iter().all(|&p| {
-                            g.pile_group[p as usize] as usize == fgi
-                                || g.pile_kind(p) == PileKind::Foundation
-                        })
-                    {
-                        let src = &s.piles[from as usize];
-                        let dst = &s.piles[to as usize];
-                        let n = count as usize;
-                        if let Some(&top_to) = dst.last() {
-                            if n < src.len() {
-                                let exposed = src[src.len() - n - 1];
-                                let bottom = src[src.len() - n];
-                                if exposed.is_face_up()
-                                    && top_to.is_face_up()
-                                    && (fr.fits[exposed.face() as usize] >> bottom.face()) & 1 != 0
-                                    && fr.fits[exposed.face() as usize]
-                                        == fr.fits[top_to.face() as usize]
-                                {
-                                    let can_found = (0..g.num_piles() as u16)
-                                        .filter(|&p| g.pile_kind(p) == PileKind::Foundation)
-                                        .any(|p| match s.piles[p as usize].last() {
-                                            None => g.empty_accepts(p, exposed, s),
-                                            Some(t) => {
-                                                g.rule(p).fits[t.face() as usize] >> exposed.face()
-                                                    & 1
-                                                    != 0
-                                            }
-                                        });
-                                    if !can_found {
-                                        return false;
-                                    }
-                                }
-                            }
-                        }
-                    }
+            if let Some((_, exposed)) = self.run_split_exposed(s, from, to, count) {
+                let can_found = (0..g.num_piles() as u16)
+                    .filter(|&p| g.pile_kind(p) == PileKind::Foundation)
+                    .any(|p| match s.piles[p as usize].last() {
+                        None => g.empty_accepts(p, exposed, s),
+                        Some(t) => g.rule(p).fits[t.face() as usize] >> exposed.face() & 1 != 0,
+                    });
+                if !can_found {
+                    return false;
                 }
             }
             true
         });
     }
 
-    /// Stronger Theorem 4 (Blake & Gent): when splitting a built run `[..., exposed, bottom, ...]`
-    /// onto an indistinguishable `top_to` (`fits[exposed] == fits[top_to]`) in a symmetric
-    /// `MoveUnit::Run` group, the only sound reason to split is to immediately send `exposed` to
-    /// its foundation. When a unique/canonical foundation pile accepts `exposed`, return that
-    /// forced follow-up move so the intermediate branching state is collapsed.
-    fn theorem4_followup(&self, s: &State, mv: Move) -> Option<Move> {
+    /// Check whether `Transfer { from, to, count }` is an equivalent split of a built run in a
+    /// symmetric `MoveUnit::Run` group (`fits[exposed] == fits[top_to]`), returning `(group_idx, exposed)`.
+    fn run_split_exposed(
+        &self,
+        s: &State,
+        from: u16,
+        to: u16,
+        count: u16,
+    ) -> Option<(usize, crate::card::Card)> {
         let g = self.g;
-        if mv.talon != 0
-            || g.hooks.is_some()
-            || g.jokers > 0
-            || g.score.is_some()
-            || g.redeal.is_some()
-            || !matches!(g.win, crate::game::Win::AllOnFoundations)
-            || !g.removal.is_empty()
-            || g.extract.is_some()
-            || !g.pick_piles.is_empty()
-            || self.stock_deals_to_building
-        {
+        if self.stock_deals_to_building {
             return None;
         }
-        let Action::Transfer { from, to, count } = mv.action else {
-            return None;
-        };
         let fgi = g.pile_group[from as usize] as usize;
         let tgi = g.pile_group[to as usize] as usize;
         if fgi != tgi || !g.is_group_symmetric(fgi, s) {
@@ -1410,10 +1364,6 @@ impl<'g, 'c> Ctx<'g, 'c> {
             || fr.empty_max_accept != u16::MAX
             || fr.non_empty_max_accept != u16::MAX
             || fr.min_accept > 1
-            || fg.can_leave_cond.is_some()
-            || fg.compact
-            || fg.compact_face_up
-            || !fg.refill_from.is_empty()
             || !g.targets_for_group[fgi].iter().all(|&p| {
                 g.pile_group[p as usize] as usize == fgi || g.pile_kind(p) == PileKind::Foundation
             })
@@ -1429,10 +1379,46 @@ impl<'g, 'c> Ctx<'g, 'c> {
         }
         let exposed = src[src.len() - n - 1];
         let bottom = src[src.len() - n];
-        if !(exposed.is_face_up()
+        if exposed.is_face_up()
             && top_to.is_face_up()
             && (fr.fits[exposed.face() as usize] >> bottom.face()) & 1 != 0
-            && fr.fits[exposed.face() as usize] == fr.fits[top_to.face() as usize])
+            && fr.fits[exposed.face() as usize] == fr.fits[top_to.face() as usize]
+        {
+            Some((fgi, exposed))
+        } else {
+            None
+        }
+    }
+
+    /// Stronger Theorem 4 (Blake & Gent): when splitting a built run `[..., exposed, bottom, ...]`
+    /// onto an indistinguishable `top_to` (`fits[exposed] == fits[top_to]`) in a symmetric
+    /// `MoveUnit::Run` group, the only sound reason to split is to immediately send `exposed` to
+    /// its foundation. When a unique/canonical foundation pile accepts `exposed`, return that
+    /// forced follow-up move so the intermediate branching state is collapsed.
+    fn theorem4_followup(&self, s: &State, mv: Move) -> Option<Move> {
+        let g = self.g;
+        if !self.autoplay
+            || mv.talon != 0
+            || g.hooks.is_some()
+            || g.jokers > 0
+            || g.score.is_some()
+            || g.redeal.is_some()
+            || !matches!(g.win, crate::game::Win::AllOnFoundations)
+            || !g.removal.is_empty()
+            || g.extract.is_some()
+            || !g.pick_piles.is_empty()
+        {
+            return None;
+        }
+        let Action::Transfer { from, to, count } = mv.action else {
+            return None;
+        };
+        let (fgi, exposed) = self.run_split_exposed(s, from, to, count)?;
+        let fg = &g.groups[fgi];
+        if fg.can_leave_cond.is_some()
+            || fg.compact
+            || fg.compact_face_up
+            || !fg.refill_from.is_empty()
         {
             return None;
         }
@@ -1445,6 +1431,27 @@ impl<'g, 'c> Ctx<'g, 'c> {
             }
             let fgr = g.group_of(fp);
             let fpr = g.rule(fp);
+            let fp_len = s.piles[fp as usize].len();
+            if fp_len >= fpr.max_cards as usize {
+                continue;
+            }
+            let empty = fp_len == 0;
+            let allowed_from = if empty {
+                fgr.empty_accepts_from
+            } else {
+                fgr.accepts_from
+            };
+            if (allowed_from & (1u64 << fgi)) == 0
+                || fpr.min_accept > 1
+                || fpr.max_accept < 1
+                || (if empty {
+                    fpr.empty_max_accept < 1
+                } else {
+                    fpr.non_empty_max_accept < 1
+                })
+            {
+                continue;
+            }
             let accepts = match s.piles[fp as usize].last() {
                 None => g.empty_accepts(fp, exposed, s),
                 Some(t) => (fpr.fits[t.face() as usize] >> exposed.face()) & 1 != 0,
@@ -1462,7 +1469,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             }
             if chosen.is_some() {
                 let cur_gi = g.pile_group[fp as usize];
-                if s.piles[fp as usize].is_empty()
+                if empty
                     && chosen_empty_group == Some(cur_gi)
                     && g.is_group_symmetric(cur_gi as usize, s)
                 {
@@ -1471,7 +1478,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 return None;
             } else {
                 chosen = Some(fp);
-                if s.piles[fp as usize].is_empty() {
+                if empty {
                     chosen_empty_group = Some(g.pile_group[fp as usize]);
                 }
             }
