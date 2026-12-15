@@ -7,6 +7,26 @@ releases. Build values with their constructors (`Rules::new`, `GroupRules::new`,
 give `match`es on rule enums a wildcard arm. Changes to search heuristics or preset tuning may
 change which solution is found and how fast, never a verdict ("unsolvable" stays a proof).
 
+## 2.1.0
+
+### Added
+
+- **Core (`dealbreaker`):** Added Draw-1 stock relaxation unsolvability prover (`solve_with_relaxation`, `solve_with_relaxation_with_cancel`) and C++11 `std::mt19937` deal importer (`mt19937_deal`, `Mt19937`).
+- **Core (`dealbreaker`):** Added `BeliefState` hidden-card tracking, info-gain tie-breaking, leak-proof visible-only heuristic fallback when PIMC hits budget, and fair-play evaluation runner (`play_fair`, `play_fair_with_cancel`, `FairPlayOptions`, `FairPlayPolicy`, `FairPlayResult`, `hint_with_belief`, `hints_with_belief`, `hint_with_belief_and_cancel`, `hints_with_belief_and_cancel`).
+- **Core (`dealbreaker`):** Added IR-derived cyclic blocking-graph deadlock detector and stronger Theorem 4 forced foundation follow-up on partial-pile splits.
+- **Demo:** Added smooth card-move animations with selectable playback speed and an `autoplay` URL flag.
+- **Research & Docs:** Added solvability research & cross-verification documentation, 50-preset winnability & difficulty table, taxonomy atlas / rule-lattice sweep, and `mt19937` cross-verification and info-gap benchmark harnesses.
+
+### Changed
+
+- **Core (`dealbreaker`):** Improved solver pruning, heuristics, and solution shortening (suit-agnostic hashing, exact dead-end pruning, active-catcher `PilesBuilt` heuristic, tighter waste/redeal heuristics and fast-phase pruning, 0-move cycle removal and multi-step BFS bridging in `shorten`, and depth-bounded weighted-A* polish pass for long lines).
+- **Core (`dealbreaker`):** Aligned cancellation APIs (`_with_cancel` / `_and_cancel`) and honored cancellation flags during solution shortening.
+- **Project & Docs:** Updated GitHub and Pages URLs to `aceshighlabs`, regenerated hint-options schema and data-formats reference, and trimmed debuginfo in dev and release profiles.
+
+### Fixed
+
+- **Core (`dealbreaker`):** Tightened solver soundness guards, `BeliefState` shuffle tracking, bounded best-first verdict handling, `max_steps` cap enforcement after `safe_steps` in `play_fair`, and a `wasm32` unused `mut` warning in stock relaxation.
+
 ## 2.0.0
 
 See the [v1 to v2 Migration Guide](docs/how-to/migrate-v2.md) for step-by-step upgrade instructions and the full legacy field mapping table.
