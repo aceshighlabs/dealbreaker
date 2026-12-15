@@ -1,13 +1,15 @@
 # Winnability & Difficulty Table (All 50 Presets)
 
-Reference table comparing **thoughtful winnability**, **non-peeking fair-play win rate**, **shortened solution length**, and **mistake sensitivity** across all 50 built-in presets.
+How often can each solitaire game be won in theory, how often does a fair player actually win without peeking, and how forgiving is a typical deal? This table compares all 50 built-in Dealbreaker presets on the exact same 100 deals (`seeds 1..=100`).
 
-- **Sample:** Contiguous seeds `1..=100` per preset (`max_states = 150,000`, `shorten = true`, `solve_with_relaxation`).
-- **Thoughtful 95% CI:** Conservative Wilson score interval (`[wilson_lo(solved, 100), wilson_hi(solved + unknown, 100)]`); budget-exhausted deals are never discarded.
-- **Fair-Play (L0):** Non-peeking heuristic playout win rate (`FairPlayPolicy::Heuristic`), modeling modest human-scale lookahead.
-- **Capture %:** Fraction of thoughtfully solvable deals won without peeking.
-- **Difficulty:** Overall playability tier based on Fair-Play (L0) win rate — **Easy** (`>= 45%`), **Medium** (`15%–44%`), **Hard** (`< 15%`). See [Difficulty Grading](/explanation/difficulty-grading) for per-deal relative grading.
-- **Median Blunder Step:** Median step at which the first fatal mistake occurs along losing playouts (`last_winnable`).
+### How to Read This Table
+
+- **Thoughtful 95% CI:** How often the deal can be won by a solver that sees face-down cards (`max_states = 150,000`). Timeouts (`unknown`) are never discarded — they widen the interval so the true rate is honestly bounded.
+- **Fair-Play (L0):** How often a fast, non-peeking heuristic player (`FairPlayPolicy::Heuristic`) wins the same 100 deals.
+- **Capture %:** Out of the deals that *can* be won in theory, how many the non-peeking player actually wins.
+- **Difficulty:** Overall playability tier from Fair-Play win rate — **Easy** (`>= 45%`), **Medium** (`15%–44%`), **Hard** (`< 15%`). See [Difficulty Grading](/explanation/difficulty-grading) for how individual deals are graded.
+- **Median Steps:** Typical winning solution length after removing redundant moves (`shorten = true`).
+- **Median Blunder Step:** On losing playouts, how far into the game the first fatal mistake happens (`last_winnable`). Small numbers mean early traps; large numbers mean mistakes usually happen late.
 
 ## Win / Loss Presets (48 Games)
 
@@ -78,4 +80,4 @@ cargo run --release -p dealbreaker --features parallel --example landscape_atlas
   --seeds 1..=100 --max-states 150000 --ponr-samples 15 --out landscape_atlas.json
 ```
 
-For visual comparisons, L0/L1/L2 PIMC benchmarks, rule-lattice phase transitions, tightened `N = 500–2,000` CIs for non-Solvitaire variants, and cross-verification against Solvitaire, see [Solvability Research & Cross-Verification](/explanation/research-findings).
+For charts, memory-aware fair-play benchmarks (L1/L2), rule-tweak cliffs, tightened `N = 500–2,000` confidence intervals, and cross-verification against Solvitaire, see [Solvability Research & Cross-Verification](/explanation/research-findings).

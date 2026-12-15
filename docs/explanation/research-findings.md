@@ -1,20 +1,26 @@
 # Solvability Research & Cross-Verification
 
-Dealbreaker is designed not only for single-deal solving and fair hints, but also for reproducible solitaire solvability research — building on the benchmark established by Blake & Gent (*"The Winnability of Klondike Solitaire and Many Other Patience Games"*, JAIR 2026, **Solvitaire**).
+Dealbreaker isn't just for solving individual deals — it is built for reproducible solitaire research, building on Blake & Gent's landmark *Solvitaire* study (*"The Winnability of Klondike Solitaire and Many Other Patience Games"*, JAIR 2026).
 
-All winnability intervals below are **conservative 95% Wilson score intervals** (`[wilson_lo(solved, n), wilson_hi(solved + unknown, n)]`): timed-out (`unknown`) deals are never discarded or re-seeded.
+### How to Read the Numbers
 
-## 1. The Imperfect-Information Gap (Fair Play vs. Thoughtful Winnability)
+- **Thoughtful winnability** (`solve`): The solver can see face-down cards. This answers *"could a player with X-ray vision win this deal?"* — a theoretical upper bound.
+- **Fair-play win rate** (`play_fair`): The solver plays without peeking at hidden cards, showing what is achievable in real play.
+- **Honest 95% confidence ranges**: When a deal hits the search limit (`unknown`), we never throw it away or re-roll it. Instead, we count timeouts as losses for the lower bound and as wins for the upper bound using a conservative 95% Wilson interval. Wide ranges mean the solver ran out of budget on too many deals; narrow ranges mean we know the true win rate accurately.
 
-Thoughtful winnability (`solve`, which sees face-down cards) is only an upper bound on what a fair player can achieve. Using `play_fair` on **100 shared seeds (`1..=100`)** across 8 hidden-card presets, we compared the thoughtful upper bound (`max_states = 300,000`) against three non-peeking agents:
+---
 
-- **L0 Heuristic:** 400-state visible-only best-first playout (`FairPlayPolicy::Heuristic`).
-- **L1 PIMC:** 8 determinizations × 10,000 states (`FairPlayPolicy::Pimc`), resampling all face-down cards on every decision, with visible-only heuristic fallback.
-- **L2 Belief-PIMC:** Exact revealed-card tracking across stock/waste cycles (`BeliefState`) + leak-proof information-gain tie-breaking + visible-only heuristic fallback (`FairPlayPolicy::BeliefPimc`, 8 × 10,000 states).
+## 1. Hidden Cards: Theory vs. Real Play
+
+Most solitaire studies measure *thoughtful* winnability, where the solver sees every card. To measure the gap between theory and real play, we ran **100 shared deals (`seeds 1..=100`)** across 8 hidden-card games and compared the thoughtful upper bound (`max_states = 300,000`) against three non-peeking players:
+
+- **L0 — Fast Heuristic:** Looks ahead a few moves using only visible cards (`400` states per move).
+- **L1 — Sampling (PIMC):** Guesses 8 random arrangements of the hidden cards on every turn, solves each, and picks the move that wins most often (`8 × 10,000` states).
+- **L2 — Memory-Aware Sampling (Belief-PIMC):** Same as L1, but remembers cards already seen in the stock/waste cycle and breaks ties in favor of moves that reveal new information.
 
 ![Imperfect-Information Gap across 8 hidden-card solitaire games](../research-info-gap.png)
 
-| Game | Deals | Solved | Unsolv. | Unk. | Thoughtful 95% CI | L0 Heuristic | L1 PIMC | L2 Belief-PIMC | L2 Capture % |
+| Game | Deals | Solved | Unsolv. | Unk. | Thoughtful 95% CI | L0 Heuristic | L1 Sampling | L2 Belief-Sampling | L2 Capture % |
 |---|---:|---:|---:|---:|---|---:|---:|---:|---:|
 | `klondike` | 100 | 91 | 2 | 7 | `[83.8%, 99.4%]` | 34.0% | 38.0% | **53.0%** | **58.2%** (53/91) |
 | `klondike-draw3` | 100 | 83 | 8 | 9 | `[74.5%, 95.9%]` | 20.0% | 11.0% | **29.0%** | **34.9%** (29/83) |
@@ -25,17 +31,19 @@ Thoughtful winnability (`solve`, which sees face-down cards) is only an upper bo
 | `pyramid` | 100 | 57 | 23 | 20 | `[47.2%, 84.2%]` | 20.0% | 52.0% | **53.0%** | **93.0%** (53/57) |
 | `tripeaks` | 100 | 98 | 0 | 2 | `[93.0%, 100.0%]` | **63.0%** | 47.0% | 47.0% | 48.0% (47/98) |
 
-Key takeaways:
+**What stands out:**
 
-- **Belief tracking dominates in stock-recycling games:** Remembering cards seen in the waste pile across recycles lifts PIMC by **+15 pp** on *Klondike Draw 1* (`38% → 53%`, beating L0 by +19 pp), **2.6×** on *Klondike Draw 3* (`11% → 29%`), and **2.7×** on *Canfield* (`14% → 38%`).
-- **Near-zero information gap in Pyramid:** L2 Belief-PIMC wins `53/100` deals — capturing **93.0% (`53/57`)** of thoughtfully solvable deals (vs. 20% for L0 heuristic).
-- **Non-recycling deep trees:** In `easthaven`, `yukon`, and `tripeaks`, L0's 400-state visible-only lookahead still outperforms 8-sample PIMC, highlighting sample count and belief-aware rollouts as the next lever.
+- **Memory matters when you cycle the deck:** Remembering cards seen in the waste pile boosts sampling win rates from `38% → 53%` in *Klondike Draw 1*, `11% → 29%` in *Klondike Draw 3*, and `14% → 38%` in *Canfield*.
+- **Pyramid has almost no hidden-card penalty:** Belief-sampling wins `53/100` deals — **93.0% (`53/57`)** of all thoughtfully winnable deals.
+- **Deep-tree games still favor lookahead:** In *East Haven*, *Yukon*, and *TriPeaks*, the simple L0 heuristic still beats 8-sample PIMC, showing that more samples or deeper rollouts are needed there.
 
-## 2. Cracking Unsolvability: `klondike-deal-3-anysuitnospace`
+---
 
-Blake & Gent (Section 9) highlighted `klondike-deal-3-anysuitnospace` (*Klondike Draw-3* with `any-suit` building and unfillable spaces, `EmptyRule::None`) as Solvitaire's sharpest algorithmic failure: **97.48% of 1,000,000 deals timed out**.
+## 2. Cracking a Classic Unsolvable Variant: `klondike-deal-3-anysuitnospace`
 
-Combining Dealbreaker's compile-time-verified **Cyclic Blocking-Graph Deadlock Detector** (verified by brute-force differential tests), **Stronger Theorem 4** (forced foundation follow-up on indistinguishable partial-pile splits), and the **Draw-1 Relaxation Prover** (`solve_with_relaxation`), Dealbreaker resolves nearly 4 in 5 deals in 10 minutes on a laptop:
+In Blake & Gent's paper, *Klondike Draw-3* with any-suit building and no empty-column refills (`klondike-deal-3-anysuitnospace`) was Solvitaire's hardest failure case: **97.48% of 1,000,000 deals timed out** because the search wandered through endless cycles without realizing the game was already dead.
+
+Dealbreaker combines three exact techniques — a compile-time-verified **cyclic deadlock detector** (catching cards that permanently block each other), **forced foundation follow-up** on equivalent partial-pile moves, and a **Draw-1 relaxation prover** (`solve_with_relaxation`, which proves Draw-3 deals unsolvable if even Draw-1 can't win) — to resolve nearly **4 in 5 deals in 10 minutes on a laptop**:
 
 | Metric | Solvitaire (1,000,000 deals) | Dealbreaker (5,000 `mt19937` deals, 10.4 min) |
 |---|---:|---:|
@@ -46,13 +54,15 @@ Combining Dealbreaker's compile-time-verified **Cyclic Blocking-Graph Deadlock D
 | **Conservative 95% Wilson CI** | `[2.38%, 99.89%]` (`97.51 pp`) | **`[14.43%, 38.09%]` (`23.66 pp`)** |
 | Mean Time per Deal | — | **`0.1245 s/deal`** |
 
-On the Draw-1 variant (`Klondike SP ×, BP *`, 10,000 deals at 250k states), Dealbreaker resolves **83.50%** of deals (`2,119` solved, `6,231` proven unsolvable, `1,650` unknown; conservative 95% CI `[20.40%, 38.64%]`) at `0.073 s/deal`, while adding zero runtime overhead on open games like FreeCell (`deadlock_config = None` at compile time).
+On the Draw-1 version (`Klondike SP ×, BP *`, 10,000 deals at 250k states), Dealbreaker resolves **83.50%** of deals (`2,119` solved, `6,231` proven unsolvable, `1,650` unknown; 95% CI `[20.40%, 38.64%]`) at `0.073 s/deal`, with zero runtime overhead on open games like FreeCell.
 
-## 3. Independent Cross-Verification Against Solvitaire
+---
 
-### Exact Seed-for-Seed Audit: Microsoft FreeCell (`seeds 1..=10,000`)
+## 3. Cross-Checking Against Solvitaire
 
-Comparing Dealbreaker directly against Solvitaire's published `freecell-first10k-solvitaire-5m-cormac-26Jun2024-smart.csv.gz` (`doi:10.6084/m9.figshare.8311070.v7`) on the exact same 10,000 Microsoft FreeCell deals:
+### Seed-for-Seed Audit: Microsoft FreeCell (`seeds 1..=10,000`)
+
+Comparing Dealbreaker directly against Solvitaire's published results (`freecell-first10k-solvitaire-5m-cormac-26Jun2024-smart.csv.gz`, `doi:10.6084/m9.figshare.8311070.v7`) on the exact same 10,000 Microsoft FreeCell deals:
 
 | Metric | Solvitaire (`smart`) | Dealbreaker (`v2.0.0`) |
 |---|---:|---:|
@@ -61,9 +71,9 @@ Comparing Dealbreaker directly against Solvitaire's published `freecell-first10k
 | **Seed-for-seed contradictions** | — | **`0` / `10,000`** |
 | Total time | `1,541.55 s` CPU (`0.1542 s/deal`) | **`30.9 s` wall (`0.0031 s/deal`)** |
 
-### 10-Game `mt19937` Cross-Verification Suite (`23,000` Deals)
+### 10-Game Cross-Verification (`23,000` `mt19937` Deals)
 
-Using Dealbreaker's portable `mt19937_deal` generator (driven by C++11 `std::mt19937`, verified against the canonical 10,000th output `4123659995`), we evaluated 23,000 deals across 10 overlapping games:
+Using the same C++11 `std::mt19937` deal generator (verified against the canonical 10,000th output `4123659995`), we checked 23,000 deals across 10 overlapping games:
 
 ![Phase 4 mt19937 Cross-Verification & Open-CI Suite](../research-mt19937-cis.png)
 
@@ -80,40 +90,42 @@ Using Dealbreaker's portable `mt19937_deal` generator (driven by C++11 `std::mt1
 | `klondike-deal-3-anysuitnospace` | `[2.38%, 99.89%]` (1M) | **`[14.43%, 38.09%]`** (5k) | **Dealbreaker 4.1× tighter** |
 | `canfield` | `[71.21%, 71.28%]` (10M) | `[82.43%, 89.92%]` (2k) | Rule difference (Draw-3 vs. Draw-1 / reserve) |
 
-## 4. The Solitaire Landscape: Full Taxonomy, Playability & Phase Transitions
+---
 
-### Full-Taxonomy Winnability Atlas (All 50 Presets)
+## 4. Mapping All 50 Games: Winnability, Playability & Rule Cliffs
 
-Evaluating all 50 built-in presets (`seeds 1..=100`, `max_states = 150,000`, `shorten = true`, `solve_with_relaxation`, completed in **3m 55s** total) maps binary win/loss families Solvitaire could not express — finite-redeal, pairing/removal, multi-deck, shuffle-redeal, and optimal-score games:
+### All 50 Presets at a Glance
+
+Evaluating all 50 built-in presets (`seeds 1..=100`, `max_states = 150,000`, `shorten = true`, completed in **3m 55s**) covers game families Solvitaire did not model — finite-redeal, pairing/removal, multi-deck, shuffle-redeal, and points games:
 
 ![Full-Taxonomy Winnability Atlas across 48 win/loss presets](../research-taxonomy-atlas.png)
 
-For the 2 scored presets (`maximize`, `N = 100`):
+For the 2 scored games (`N = 100`):
 - **`poker-squares`:** mean optimal score **`190.2`**, median **`183.0`**, range **`[127, 325]`**.
 - **`cribbage-squares`:** mean optimal score **`71.4`**, median **`72.0`**, range **`[52, 101]`**.
 
-### 2D Solvability × Playability Landscape & Mistake Sensitivity
+### Why "Winnable" Doesn't Mean "Easy"
 
-Thoughtful winnability alone collapses very different games together. Plotting thoughtful winnability against L0 fair-play forgivingness, shortened solution length (`shorten`), and median point-of-no-return (`last_winnable` along losing playouts) separates them cleanly:
+Thoughtful winnability alone groups very different games together. Comparing it against fair-play win rate, shortened solution length, and **point of no return** (how early a typical mistake becomes fatal) separates them cleanly:
 
 ![2D Solvability x Playability Landscape](../research-2d-landscape.png)
 
-- **Identical thoughtful winnability, opposite playability:** `freecell` (`100%` solved), `la-belle-lucie` (`100%`), `montana` (`99%`), and `spider-2suit` (`89%`) all cluster near the top of thoughtful winnability, yet L0 fair-play forgivingness spans **`55%` → `17%` → `20%` → `6%`**.
-- **Point-of-no-return (`last_winnable`):** Fatal blunders happen late in `klondike` (median step **113**) and `spider-1suit` (**150**), but 5×–6× earlier in `klondike-draw3` (step **21**), `klondike-vegas` (step **18**), `bakers-game` (step **3**), and `spider` (step **2**).
-- **Rare-win but forgiving games:** `elevens` (`14%` solved, `100%` capture) and `russian` (`12%` solved, `91.7%` capture) rarely deal a winnable hand, but almost every winnable deal is won without peeking.
+- **Same theoretical win rate, completely different feel:** `freecell` (`100%` solved), `la-belle-lucie` (`100%`), `montana` (`99%`), and `spider-2suit` (`89%`) are all nearly 100% winnable in theory, yet fair-play win rates drop from **`55%` → `17%` → `20%` → `6%`**.
+- **Early vs. late blunders:** Fatal mistakes happen late in `klondike` (median step **113**) and `spider-1suit` (**150**), but much earlier in `klondike-draw3` (step **21**), `klondike-vegas` (step **18**), `bakers-game` (step **3**), and `spider` (step **2**).
+- **Rare wins, but forgiving when winnable:** `elevens` (`14%` solved, `100%` capture) and `russian` (`12%` solved, `91.7%` capture) rarely deal a winnable hand, but almost every winnable hand is won without peeking.
 
-### Monotonic Rule-Lattice Phase Transitions
+### How Small Rule Tweaks Cause Sharp Cliffs
 
-Exploiting strict rule monotonicity (`A ≤ B` propagates `Solved` upward and `Unsolvable` downward) swept **72 rule variants × 150 shared seeds = 10,800 evaluations in 2m 12s** — saving **58.4%** of solves on the FreeCell/Baker's Game lattice (`30` nodes), **61.0%** on the Klondike lattice (`36` nodes), and **35.4%** on the Spider lattice (`6` nodes):
+Using rule monotonicity (if a stricter rule set wins, every looser variant on that seed also wins; if a looser rule set loses, every stricter variant also loses), we swept **72 rule variants × 150 shared seeds = 10,800 evaluations in 2m 12s** — skipping **58.4%** of solves on FreeCell/Baker's Game, **61.0%** on Klondike, and **35.4%** on Spider:
 
 ![FreeCell and Klondike Rule-Lattice Phase Transitions](../research-lattice-transitions.png)
 
-- **FreeCell vs. Baker's Game cliff:** FreeCell (`alt`, `empty=any`) jumps sharply from **1 cell** (`[8.8%, 24.9%]`) → **2 cells** (`[74.3%, 89.6%]`) → **3 cells** (`[95.3%, 99.6%]`), while fair-play forgivingness lags by +1 cell (`0.7% → 5.3% → 28.7% → 55.3%`). Baker's Game (`suit`) shifts the solvability cliff right by +2 cells (`2` cells `[1.0%, 6.7%]` → `3` cells `[20.8%, 35.0%]` → `4` cells `[62.9%, 77.4%]`).
-- **Klondike cliffs (`Draw-3`, `alt`, `empty=king`):** Passing from **1-pass** (`[2.7%, 11.8%]`) to **3-pass** (`[54.7%, 83.3%]`) to **unlimited** (`[78.0%, 96.3%]`) drives a massive solvability transition, while fair-play only takes off at unlimited passes (`0.7% → 3.3% → 22.7%`).
+- **FreeCell vs. Baker's Game:** FreeCell (`alt`, `empty=any`) jumps from **1 cell** (`[8.8%, 24.9%]`) → **2 cells** (`[74.3%, 89.6%]`) → **3 cells** (`[95.3%, 99.6%]`), while fair-play win rates lag by one extra cell (`0.7% → 5.3% → 28.7% → 55.3%`). Building by suit instead of alternating color (Baker's Game) shifts the whole cliff right by 2 cells (`2` cells `[1.0%, 6.7%]` → `3` cells `[20.8%, 35.0%]` → `4` cells `[62.9%, 77.4%]`).
+- **Klondike redeal limits (`Draw-3`, `alt`, `empty=king`):** Moving from **1 pass** (`[2.7%, 11.8%]`) to **3 passes** (`[54.7%, 83.3%]`) to **unlimited passes** (`[78.0%, 96.3%]`) drives a dramatic solvability jump, while fair-play only takes off with unlimited passes (`0.7% → 3.3% → 22.7%`).
 
-### Tightened Confidence Intervals (Non-Solvitaire Variants)
+### Tightened Confidence Intervals (20 Non-Solvitaire Presets)
 
-To tighten the `N = 100` atlas intervals on games not covered in Solvitaire's 10-game cross-verification suite, we ran `solvitaire_audit` (`--rng dealbreaker --relaxation`, `max_states = 500,000`; `300,000` for `russian`) across `N = 500–2,000` seeds on 20 medium-width presets:
+To narrow the `N = 100` bounds on games not covered in Solvitaire's 10-game cross-verification suite, we ran `solvitaire_audit` (`--rng dealbreaker --relaxation`, `max_states = 500,000`; `300,000` for `russian`) across `N = 500–2,000` seeds:
 
 | Preset | Deals (`N`) | Solved | Unsolvable | Unknown | Tightened 95% CI | Time |
 |---|---:|---:|---:|---:|---|---:|
@@ -138,19 +150,21 @@ To tighten the `N = 100` atlas intervals on games not covered in Solvitaire's 10
 | `spider-2suit` | 500 | 463 | 0 | 37 | `[89.97%, 100.00%]` | 62.0s |
 | `bakers-dozen` | 500 | 470 | 0 | 30 | `[91.56%, 100.00%]` | 33.8s |
 
+---
+
 ## 5. Reproducing These Results
 
-All benchmark runners and analysis scripts live in the repository under `crates/dealbreaker/examples/` and `scripts/research/`:
+All benchmark runners and plotting scripts live under `crates/dealbreaker/examples/` and `scripts/research/`:
 
 ```bash
-# Phase 1: Imperfect-Information Gap (Thoughtful vs. L0 / L1 / L2)
+# Phase 1: Hidden-card gap (Thoughtful vs. L0 / L1 / L2)
 cargo run --release -p dealbreaker --features parallel --example info_gap_bench -- \
   --games klondike,klondike-draw3,canfield,easthaven,yukon,spider-1suit,pyramid,tripeaks \
   --seeds 1..=100 --solve-budget 300000 --pimc-samples 8 --pimc-budget 10000 \
   --policies l0,l1,l2 --out info_gap_100.json
 python3 scripts/research/info_gap_report.py info_gap_100.json --chart info_gap_100.png
 
-# Phase 3: Full-Taxonomy Atlas, 2D Landscape & Monotonic Rule-Lattice Sweeps
+# Phase 3: 50-preset atlas & rule-lattice sweeps
 cargo run --release -p dealbreaker --features parallel --example landscape_atlas -- \
   --seeds 1..=100 --max-states 150000 --ponr-samples 15 --out landscape_atlas.json
 cargo run --release -p dealbreaker --features parallel --example lattice_sweep -- \
