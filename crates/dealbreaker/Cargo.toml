@@ -38,6 +38,14 @@ required-features = ["parallel"]
 name = "solvitaire_audit"
 required-features = ["parallel"]
 
+[[example]]
+name = "landscape_atlas"
+required-features = ["parallel"]
+
+[[example]]
+name = "lattice_sweep"
+required-features = ["parallel"]
+
 [[bench]]
 name = "solver"
 harness = false

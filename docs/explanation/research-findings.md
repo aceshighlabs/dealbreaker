@@ -80,7 +80,38 @@ Using Dealbreaker's portable C++11 `std::mt19937` deal generator (`mt19937_deal`
 | `klondike-deal-3-anysuitnospace` | `[2.38%, 99.89%]` (1M) | **`[14.43%, 38.09%]`** (5k) | **Dealbreaker 4.1× tighter** |
 | `canfield` | `[71.21%, 71.28%]` (10M) | `[82.43%, 89.92%]` (2k) | Rule difference (Draw-3 vs. Draw-1 / reserve) |
 
-## 4. Reproducing These Results
+## 4. The Solitaire Landscape: Full Taxonomy, Playability & Phase Transitions
+
+### Full-Taxonomy Winnability Atlas (All 50 Presets)
+
+Evaluating all 50 built-in presets (`seeds 1..=100`, `max_states = 150,000`, `shorten = true`, `solve_with_relaxation`, completed in **3m 55s** total) maps binary win/loss families Solvitaire could not express — finite-redeal, pairing/removal, multi-deck, shuffle-redeal, and optimal-score games:
+
+![Full-Taxonomy Winnability Atlas across 48 win/loss presets](../research-taxonomy-atlas.png)
+
+For the 2 scored presets (`maximize`, `N = 100`):
+- **`poker-squares`:** mean optimal score **`190.2`**, median **`183.0`**, range **`[127, 325]`**.
+- **`cribbage-squares`:** mean optimal score **`71.4`**, median **`72.0`**, range **`[52, 101]`**.
+
+### 2D Solvability × Playability Landscape & Mistake Sensitivity
+
+Thoughtful winnability alone collapses very different games together. Plotting thoughtful winnability against L0 fair-play forgivingness, shortened solution length (`shorten`), and median point-of-no-return (`last_winnable` along losing playouts) separates them cleanly:
+
+![2D Solvability x Playability Landscape](../research-2d-landscape.png)
+
+- **Identical thoughtful winnability, opposite playability:** `freecell` (`100%` solved), `la-belle-lucie` (`100%`), `montana` (`99%`), and `spider-2suit` (`89%`) all cluster near the top of thoughtful winnability, yet L0 fair-play forgivingness spans **`55%` → `17%` → `20%` → `6%`**.
+- **Point-of-no-return (`last_winnable`):** Fatal blunders happen late in `klondike` (median step **113**) and `spider-1suit` (**150**), but 5×–6× earlier in `klondike-draw3` (step **21**), `klondike-vegas` (step **18**), `bakers-game` (step **3**), and `spider` (step **2**).
+- **Rare-win but forgiving games:** `elevens` (`14%` solved, `100%` capture) and `russian` (`12%` solved, `91.7%` capture) rarely deal a winnable hand, but almost every winnable deal is won without peeking.
+
+### Monotonic Rule-Lattice Phase Transitions
+
+Exploiting strict rule monotonicity (`A ≤ B` propagates `Solved` upward and `Unsolvable` downward) swept **72 rule variants × 150 shared seeds = 10,800 evaluations in 2m 12s** — saving **58.4%** of solves on the FreeCell/Baker's Game lattice (`30` nodes), **61.0%** on the Klondike lattice (`36` nodes), and **35.4%** on the Spider lattice (`6` nodes):
+
+![FreeCell and Klondike Rule-Lattice Phase Transitions](../research-lattice-transitions.png)
+
+- **FreeCell vs. Baker's Game cliff:** FreeCell (`alt`, `empty=any`) jumps sharply from **1 cell** (`[8.8%, 24.9%]`) → **2 cells** (`[74.3%, 89.6%]`) → **3 cells** (`[95.3%, 99.6%]`), while fair-play forgivingness lags by +1 cell (`0.7% → 5.3% → 28.7% → 55.3%`). Baker's Game (`suit`) shifts the solvability cliff right by +2 cells (`2` cells `[1.0%, 6.7%]` → `3` cells `[20.8%, 35.0%]` → `4` cells `[62.9%, 77.4%]`).
+- **Klondike cliffs (`Draw-3`, `alt`, `empty=king`):** Passing from **1-pass** (`[2.7%, 11.8%]`) to **3-pass** (`[54.7%, 83.3%]`) to **unlimited** (`[78.0%, 96.3%]`) drives a massive solvability transition, while fair-play only takes off at unlimited passes (`0.7% → 3.3% → 22.7%`).
+
+## 5. Reproducing These Results
 
 All benchmark runners and analysis scripts live in the repository under `crates/dealbreaker/examples/` and `scripts/research/`:
 
@@ -90,6 +121,14 @@ cargo run --release -p dealbreaker --features parallel --example info_gap_bench 
   --seeds 1..=100 --solve-budget 300000 --pimc-samples 8 --pimc-budget 10000 \
   --policies l0,l1,l2 --out info_gap_100.json
 python3 scripts/research/info_gap_report.py info_gap_100.json --chart info_gap_100.png
+
+# Phase 3: Full-Taxonomy Atlas, 2D Landscape & Monotonic Rule-Lattice Sweeps
+cargo run --release -p dealbreaker --features parallel --example landscape_atlas -- \
+  --seeds 1..=100 --max-states 150000 --ponr-samples 15 --out landscape_atlas.json
+cargo run --release -p dealbreaker --features parallel --example lattice_sweep -- \
+  --seeds 1..=150 --max-states 150000 --out lattice_sweep.json
+python3 scripts/research/phase3_report.py \
+  --atlas landscape_atlas.json --lattice lattice_sweep.json --out-dir charts/
 
 # Phase 4: mt19937 audit + optional Draw-1 relaxation + optional external CSV diff
 cargo run --release -p dealbreaker --features parallel --example solvitaire_audit -- \
