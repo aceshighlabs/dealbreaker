@@ -111,6 +111,33 @@ Exploiting strict rule monotonicity (`A ≤ B` propagates `Solved` upward and `U
 - **FreeCell vs. Baker's Game cliff:** FreeCell (`alt`, `empty=any`) jumps sharply from **1 cell** (`[8.8%, 24.9%]`) → **2 cells** (`[74.3%, 89.6%]`) → **3 cells** (`[95.3%, 99.6%]`), while fair-play forgivingness lags by +1 cell (`0.7% → 5.3% → 28.7% → 55.3%`). Baker's Game (`suit`) shifts the solvability cliff right by +2 cells (`2` cells `[1.0%, 6.7%]` → `3` cells `[20.8%, 35.0%]` → `4` cells `[62.9%, 77.4%]`).
 - **Klondike cliffs (`Draw-3`, `alt`, `empty=king`):** Passing from **1-pass** (`[2.7%, 11.8%]`) to **3-pass** (`[54.7%, 83.3%]`) to **unlimited** (`[78.0%, 96.3%]`) drives a massive solvability transition, while fair-play only takes off at unlimited passes (`0.7% → 3.3% → 22.7%`).
 
+### Tightened Confidence Intervals (Non-Solvitaire Variants)
+
+To tighten the `N = 100` atlas intervals on games not covered in Solvitaire's 10-game cross-verification suite, we ran `solvitaire_audit` (`--rng dealbreaker --relaxation`, `max_states = 500,000`; `300,000` for `russian`) across `N = 500–2,000` seeds on 20 medium-width presets:
+
+| Preset | Deals (`N`) | Solved | Unsolvable | Unknown | Tightened 95% CI | Time |
+|---|---:|---:|---:|---:|---|---:|
+| `russian` | 2,000 | 163 | 1,837 | 0 | `[7.03%, 9.43%]` | 1.4s |
+| `elevens` | 1,000 | 119 | 881 | 0 | `[10.04%, 14.05%]` | 0.1s |
+| `nestor` | 1,000 | 125 | 875 | 0 | `[10.59%, 14.69%]` | 0.5s |
+| `fortress` | 1,000 | 200 | 800 | 0 | `[17.64%, 22.59%]` | 0.1s |
+| `aces-up` | 1,000 | 492 | 492 | 16 | `[46.11%, 53.89%]` | 12.9s |
+| `klondike-vegas` | 1,000 | 615 | 318 | 67 | `[58.45%, 71.01%]` | 53.5s |
+| `bakers-game` | 1,000 | 750 | 250 | 0 | `[72.22%, 77.58%]` | 1.9s |
+| `raglan` | 1,000 | 796 | 193 | 11 | `[76.99%, 83.03%]` | 8.7s |
+| `easthaven` | 1,000 | 823 | 166 | 11 | `[79.81%, 85.58%]` | 8.1s |
+| `wasp` | 1,000 | 869 | 117 | 14 | `[84.67%, 90.15%]` | 4.8s |
+| `monte-carlo` | 1,000 | 873 | 126 | 1 | `[85.09%, 89.31%]` | 1.6s |
+| `seahaven-towers` | 1,000 | 898 | 99 | 3 | `[87.77%, 91.80%]` | 6.4s |
+| `yukon` | 1,000 | 880 | 31 | 89 | `[85.84%, 97.81%]` | 40.1s |
+| `scorpion` | 500 | 63 | 298 | 139 | `[9.97%, 44.76%]` | 49.3s |
+| `pyramid` | 500 | 311 | 115 | 74 | `[57.87%, 80.47%]` | 162.5s |
+| `calculation` | 500 | 341 | 0 | 159 | `[63.99%, 100.00%]` | 66.3s |
+| `bisley` | 500 | 413 | 34 | 53 | `[79.03%, 95.09%]` | 39.7s |
+| `gypsy` | 500 | 432 | 0 | 68 | `[83.12%, 100.00%]` | 44.0s |
+| `spider-2suit` | 500 | 463 | 0 | 37 | `[89.97%, 100.00%]` | 62.0s |
+| `bakers-dozen` | 500 | 470 | 0 | 30 | `[91.56%, 100.00%]` | 33.8s |
+
 ## 5. Reproducing These Results
 
 All benchmark runners and analysis scripts live in the repository under `crates/dealbreaker/examples/` and `scripts/research/`:

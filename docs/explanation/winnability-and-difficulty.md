@@ -78,4 +78,4 @@ cargo run --release -p dealbreaker --features parallel --example landscape_atlas
   --seeds 1..=100 --max-states 150000 --ponr-samples 15 --out landscape_atlas.json
 ```
 
-For visual comparisons, L0/L1/L2 PIMC benchmarks, rule-lattice phase transitions, and cross-verification against Solvitaire, see [Solvability Research & Cross-Verification](/explanation/research-findings).
+For visual comparisons, L0/L1/L2 PIMC benchmarks, rule-lattice phase transitions, tightened `N = 500–2,000` CIs for non-Solvitaire variants, and cross-verification against Solvitaire, see [Solvability Research & Cross-Verification](/explanation/research-findings).
