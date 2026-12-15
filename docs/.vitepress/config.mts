@@ -90,6 +90,7 @@ export default defineConfig({
             { text: 'Engine & Search Architecture', link: '/explanation/engine-and-search' },
             { text: 'Scoring & Branch-and-Bound', link: '/explanation/scoring-and-bounds' },
             { text: 'Benchmarks', link: '/explanation/benchmarks' },
+            { text: 'Research & Cross-Verification', link: '/explanation/research-findings' },
             { text: 'Stability & SemVer', link: '/explanation/stability' },
           ],
         },

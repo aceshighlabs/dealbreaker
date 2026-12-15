@@ -8,4 +8,5 @@ Background concepts, design trade-offs, and how Dealbreaker works under the hood
 - [Engine & Search Architecture](/explanation/engine-and-search) — bit-table rules, journal undo, 128-bit canonical hashing, talon compression, and safe autoplay.
 - [Scoring & Branch-and-Bound](/explanation/scoring-and-bounds) — how points games compute admissible upper bounds and prove optimal scores.
 - [Benchmarks](/explanation/benchmarks) — FreeCell solver comparisons and 32,000 Microsoft FreeCell results.
+- [Solvability Research & Cross-Verification](/explanation/research-findings) — imperfect-information gap benchmarks (L0/L1/L2), cyclic deadlock detection on Klondike (`SP ×, BP *`), and seed-for-seed verification against Solvitaire.
 - [Stability & SemVer](/explanation/stability) — 2.x API and Rules JSON compatibility guarantees.
