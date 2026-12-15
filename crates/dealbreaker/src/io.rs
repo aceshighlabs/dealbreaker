@@ -340,8 +340,7 @@ impl Mt19937 {
         y
     }
 
-    /// Uniform integer in `0..=bound` using rejection sampling (matching libstdc++/libc++
-    /// `std::uniform_int_distribution<u32>(0, bound)`).
+    /// Uniform integer in `0..=bound` using unbiased modulo rejection sampling.
     pub fn gen_range_inclusive(&mut self, bound: u32) -> u32 {
         if bound == u32::MAX {
             return self.next_u32();
@@ -356,7 +355,11 @@ impl Mt19937 {
         }
     }
 
-    /// Fisher-Yates shuffle matching C++11 `std::shuffle`.
+    /// Reverse Fisher-Yates shuffle driven by [`Self::gen_range_inclusive`].
+    ///
+    /// Note: `Mt19937` itself matches the C++11 `std::mt19937` 32-bit sequence, while
+    /// `std::shuffle` / `std::uniform_int_distribution` implementations vary across C++
+    /// standard libraries (`libstdc++` vs `libc++`).
     pub fn shuffle<T>(&mut self, items: &mut [T]) {
         for i in (1..items.len()).rev() {
             let j = self.gen_range_inclusive(i as u32) as usize;
@@ -365,7 +368,7 @@ impl Mt19937 {
     }
 }
 
-/// Produce a standard 52-card deck shuffled with C++11 `std::mt19937(seed)` + `std::shuffle`,
+/// Produce a standard 52-card deck shuffled with [`Mt19937::new`]`(seed)` + [`Mt19937::shuffle`],
 /// ready to pass to [`Game::deal_ordered`].
 pub fn mt19937_deal(seed: u32) -> Vec<Card> {
     let mut deck = Vec::with_capacity(52);

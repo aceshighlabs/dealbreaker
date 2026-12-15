@@ -34,7 +34,7 @@ use heuristic::{effective_search, PileHeur};
 
 pub use analysis::{
     autocomplete, last_winnable, last_winnable_with_cancel, last_winnable_with_clock, safe_steps,
-    solve_with_relaxation, solve_with_relaxation_and_cancel, AutoComplete, LastWinnable,
+    solve_with_relaxation, solve_with_relaxation_with_cancel, AutoComplete, LastWinnable,
 };
 #[cfg(feature = "internal-bench")]
 #[doc(hidden)]
@@ -42,6 +42,7 @@ pub use best_first::BoardArena;
 pub(crate) use best_first::{rank_visible_moves, run_playouts};
 pub use maximize::{maximize, maximize_with_cancel, maximize_with_clock, MaxResult};
 pub use shorten::shorten;
+use shorten::shorten_with_stop;
 
 /// Search strategy.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -283,7 +284,7 @@ fn solve_inner(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_>) 
     let mut r = search(game, start, opts, stop);
     if opts.shorten && !stop.is_stopped_now() {
         if let Outcome::Solved(moves) = &r.outcome {
-            let mut best = shorten(game, start, moves);
+            let mut best = shorten_with_stop(game, start, moves, stop);
             let total_cards: usize = start.piles.iter().map(|p| p.len()).sum();
             let polish_threshold = total_cards.saturating_mul(4).max(120);
             if best.len() > polish_threshold
@@ -302,7 +303,7 @@ fn solve_inner(game: &Game, start: &State, opts: &SolveOptions, stop: Stop<'_>) 
                     );
                     r.states += rp.states;
                     if let Outcome::Solved(cand) = rp.outcome {
-                        let cand_short = shorten(game, start, &cand);
+                        let cand_short = shorten_with_stop(game, start, &cand, stop);
                         if cand_short.len() < best.len() {
                             best = cand_short;
                         }
@@ -1995,10 +1996,11 @@ mod tests {
         let deal = fc.deal_ordered(&microsoft_deal(1)).unwrap();
         let opts = SolveOptions::default().max_states(50_000).shorten(false);
 
-        // Tight depth cap (5 moves) cannot solve a full 52-card FreeCell deal.
+        // Tight depth cap (5 moves) cannot solve a full 52-card FreeCell deal and must
+        // report GaveUp (never Unsolvable) because branches were depth-pruned.
         let mut ctx_tight = Ctx::new(&fc, &opts, Stop::none());
         let r_tight = ctx_tight.best_first_bounded(&deal, 10_000, true, u64::MAX, 5);
-        assert!(!matches!(r_tight.outcome, Outcome::Solved(_)));
+        assert!(matches!(r_tight.outcome, Outcome::GaveUp));
 
         // Generous depth cap finds a solution strictly shorter than the cap.
         let mut ctx_ok = Ctx::new(&fc, &opts, Stop::none());

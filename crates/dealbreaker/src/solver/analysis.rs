@@ -365,17 +365,30 @@ fn stock_draw1_relaxation(game: &Game) -> Option<Game> {
 /// a strictly weaker relaxation (e.g., Draw-1 unlimited redeals for Draw-3 / finite-redeal
 /// stock-to-waste games). If the strictly weaker game is proven `Outcome::Unsolvable`, the
 /// original position is guaranteed `Outcome::Unsolvable`.
+///
+/// Any wall-clock `timeout_ms` in `opts` is shared across both passes; `max_states` caps each pass.
 pub fn solve_with_relaxation(game: &Game, state: &State, opts: &SolveOptions) -> SolveResult {
-    solve_with_relaxation_and_cancel(game, state, opts, None)
+    solve_with_relaxation_inner(game, state, opts, None)
 }
 
 /// Like [`solve_with_relaxation`], stopping early if `cancel` becomes `true`.
-pub fn solve_with_relaxation_and_cancel(
+pub fn solve_with_relaxation_with_cancel(
+    game: &Game,
+    state: &State,
+    opts: &SolveOptions,
+    cancel: &AtomicBool,
+) -> SolveResult {
+    solve_with_relaxation_inner(game, state, opts, Some(cancel))
+}
+
+fn solve_with_relaxation_inner(
     game: &Game,
     state: &State,
     opts: &SolveOptions,
     cancel: Option<&AtomicBool>,
 ) -> SolveResult {
+    #[cfg(not(target_arch = "wasm32"))]
+    let started = std::time::Instant::now();
     let exact = solve_with_clock(game, state, opts, cancel, None);
     if !matches!(exact.outcome, Outcome::GaveUp)
         || cancel.is_some_and(|c| c.load(Ordering::Relaxed))
@@ -385,12 +398,20 @@ pub fn solve_with_relaxation_and_cancel(
     let Some(relaxed_game) = stock_draw1_relaxation(game) else {
         return exact;
     };
-    let mut relaxed_state = state.clone();
-    relaxed_state.redeals_used = 0;
-    let relaxed_opts = SolveOptions {
+    let mut relaxed_opts = SolveOptions {
         shorten: false,
         ..opts.clone()
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(limit_ms) = opts.timeout_ms {
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        if elapsed_ms >= limit_ms {
+            return exact;
+        }
+        relaxed_opts.timeout_ms = Some(limit_ms - elapsed_ms);
+    }
+    let mut relaxed_state = state.clone();
+    relaxed_state.redeals_used = 0;
     let rel = solve_with_clock(&relaxed_game, &relaxed_state, &relaxed_opts, cancel, None);
     let total_states = exact.states.saturating_add(rel.states);
     match rel.outcome {

@@ -192,6 +192,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
         let mut states = 1u64;
         let mut best_h = u32::MAX;
         let mut last_improve = 1u64;
+        let mut depth_pruned = false;
         let mut s = start.clone();
         while let Some(Reverse((_, idx))) = heap.pop() {
             if self.stop.should_stop(states) {
@@ -203,6 +204,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             let node = &nodes[idx as usize];
             let depth = node.depth;
             if depth.saturating_add(1) >= max_depth {
+                depth_pruned = true;
                 continue;
             }
             arena.restore_into(node.snap, &mut s);
@@ -212,6 +214,7 @@ impl<'g, 'c> Ctx<'g, 'c> {
             self.visit_children(&mut s, |ctx, st, mv, follow_up, need| {
                 let d = depth + if follow_up.is_some() { 2 } else { 1 };
                 if d >= max_depth {
+                    depth_pruned = true;
                     return false;
                 }
                 let hash = ctx.hash(st);
@@ -292,7 +295,11 @@ impl<'g, 'c> Ctx<'g, 'c> {
             }
         }
         SolveResult {
-            outcome: Outcome::Unsolvable,
+            outcome: if depth_pruned {
+                Outcome::GaveUp
+            } else {
+                Outcome::Unsolvable
+            },
             states,
         }
     }

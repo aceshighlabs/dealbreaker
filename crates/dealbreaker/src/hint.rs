@@ -420,17 +420,7 @@ fn hints_inner(
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return empty_report();
     }
-    let hidden: Vec<(usize, usize)> = state
-        .piles
-        .iter()
-        .enumerate()
-        .flat_map(|(p, pile)| {
-            pile.iter()
-                .enumerate()
-                .filter(move |&(i, c)| !c.is_face_up() && !belief.is_some_and(|b| b.is_known(p, i)))
-                .map(move |(i, _)| (p, i))
-        })
-        .collect();
+    let hidden = unknown_slots(state, belief);
     // A shuffling redeal makes the future unknown even with every card face up.
     let random_future = has_random_future(game);
     let samples = if hidden.is_empty() && !random_future {
@@ -439,19 +429,7 @@ fn hints_inner(
         opts.samples.max(1)
     };
     let mut rng = Rng::new(opts.seed);
-    let guess = |rng: &mut Rng| {
-        let mut guess = state.clone();
-        // Future shuffles are unknown too.
-        if random_future {
-            guess.seed = rng.next_u64();
-        }
-        let mut cards: Vec<_> = hidden.iter().map(|&(p, i)| state.piles[p][i]).collect();
-        rng.shuffle(&mut cards);
-        for (&(p, i), c) in hidden.iter().zip(cards) {
-            guess.piles[p][i] = c;
-        }
-        guess
-    };
+    let guess = |rng: &mut Rng| determinize_hidden(state, &hidden, random_future, rng);
     if game.is_scored() {
         return scored_hints(game, state, opts, samples, cancel, now_ms, || {
             guess(&mut rng)
@@ -848,13 +826,57 @@ fn state_fingerprint(s: &State) -> u64 {
     h.finish()
 }
 
+/// Collect all `(pile, index)` slots that are face-down and not known to `belief`.
+fn unknown_slots(state: &State, belief: Option<&BeliefState>) -> Vec<(usize, usize)> {
+    state
+        .piles
+        .iter()
+        .enumerate()
+        .flat_map(|(p, pile)| {
+            pile.iter()
+                .enumerate()
+                .filter(move |&(i, c)| !c.is_face_up() && !belief.is_some_and(|b| b.is_known(p, i)))
+                .map(move |(i, _)| (p, i))
+        })
+        .collect()
+}
+
+/// Clone `state` and randomly permute the cards in `hidden` slots (plus `state.seed` if the
+/// game has a random future) so no unseen information can leak into search or heuristics.
+fn determinize_hidden(
+    state: &State,
+    hidden: &[(usize, usize)],
+    random_future: bool,
+    rng: &mut Rng,
+) -> State {
+    let mut sample = state.clone();
+    if random_future {
+        sample.seed = rng.next_u64();
+    }
+    let mut cards: Vec<_> = hidden.iter().map(|&(p, i)| state.piles[p][i]).collect();
+    rng.shuffle(&mut cards);
+    for (&(p, i), c) in hidden.iter().zip(cards) {
+        sample.piles[p][i] = c;
+    }
+    sample
+}
+
 /// Play a full deal without peeking at hidden cards under the requested [`FairPlayPolicy`].
 pub fn play_fair(game: &Game, start: &State, opts: &FairPlayOptions) -> FairPlayResult {
-    play_fair_with_cancel(game, start, opts, None)
+    play_fair_inner(game, start, opts, None)
 }
 
 /// Like [`play_fair`], stopping early if `cancel` becomes `true`.
 pub fn play_fair_with_cancel(
+    game: &Game,
+    start: &State,
+    opts: &FairPlayOptions,
+    cancel: &AtomicBool,
+) -> FairPlayResult {
+    play_fair_inner(game, start, opts, Some(cancel))
+}
+
+fn play_fair_inner(
     game: &Game,
     start: &State,
     opts: &FairPlayOptions,
@@ -969,32 +991,8 @@ pub fn play_fair_with_cancel(
         // visible-only heuristic step on a randomly determinized sample of unknown cards.
         if chosen.is_none() {
             let mut rng = Rng::new(hint_opts.seed ^ 0x517c_c1b7_2722_0a95);
-            let mut sample = state.clone();
-            if random_future {
-                sample.seed = rng.next_u64();
-            }
-            let belief_ref = &belief;
-            let unknown_slots: Vec<(usize, usize)> = state
-                .piles
-                .iter()
-                .enumerate()
-                .flat_map(|(p, pile)| {
-                    pile.iter()
-                        .enumerate()
-                        .filter(move |&(i, c)| {
-                            !c.is_face_up() && !(use_belief && belief_ref.is_known(p, i))
-                        })
-                        .map(move |(i, _)| (p, i))
-                })
-                .collect();
-            let mut cards: Vec<_> = unknown_slots
-                .iter()
-                .map(|&(p, i)| state.piles[p][i])
-                .collect();
-            rng.shuffle(&mut cards);
-            for (&(p, i), c) in unknown_slots.iter().zip(cards) {
-                sample.piles[p][i] = c;
-            }
+            let hidden = unknown_slots(&state, use_belief.then_some(&belief));
+            let sample = determinize_hidden(&state, &hidden, random_future, &mut rng);
             let mut fallback = rank_visible_moves(game, &sample);
             if use_belief && fallback.len() > 1 {
                 let gains: Vec<usize> = fallback

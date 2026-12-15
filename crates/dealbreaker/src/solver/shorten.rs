@@ -133,6 +133,9 @@ fn find_bfs_bridge(
     let mut visited = 0usize;
 
     while head < bfs_nodes.len() && visited < budget * 4 {
+        if ctx.stop.should_stop(visited as u64) {
+            break;
+        }
         let snap = bfs_nodes[head].snap;
         let depth = bfs_nodes[head].depth;
         if snap == u32::MAX || depth >= BFS_MAX_DEPTH {
@@ -205,7 +208,16 @@ fn find_bfs_bridge(
 /// to fixpoint, then runs budgeted multi-step BFS bridging along the line to collapse deeper
 /// detours (e.g. 2..16-move bridges across arbitrary plateaus) while preserving exact legality.
 pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
-    if moves.len() <= 1 {
+    shorten_with_stop(game, start, moves, Stop::none())
+}
+
+pub(crate) fn shorten_with_stop(
+    game: &Game,
+    start: &State,
+    moves: &[Move],
+    stop: Stop<'_>,
+) -> Vec<Move> {
+    if moves.len() <= 1 || stop.is_stopped_now() {
         return moves.to_vec();
     }
     let mut ctx = Ctx::new(
@@ -214,7 +226,7 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
             autoplay: false,
             ..SolveOptions::default()
         },
-        Stop::none(),
+        stop,
     );
     ctx.use_prefix = false;
 
@@ -223,7 +235,7 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
         HashMap::with_capacity_and_hasher(moves.len() + 1, BuildU128);
 
     let mut line = shorten_one_step(&mut ctx, start, moves.to_vec(), &mut arena, &mut index);
-    if line.len() <= 2 {
+    if line.len() <= 2 || ctx.stop.is_stopped_now() {
         return line;
     }
 
@@ -234,7 +246,7 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
     let mut work = start.clone();
     let mut remaining_budget = BFS_TOTAL_BUDGET;
 
-    while remaining_budget > 0 && line.len() > 2 {
+    while remaining_budget > 0 && line.len() > 2 && !ctx.stop.is_stopped_now() {
         index_line(&mut ctx, start, &line, &mut arena, &mut index);
         let stride = (line.len() / BFS_TARGET_ANCHORS_PER_PASS).max(1);
         let mut out = Vec::with_capacity(line.len());
@@ -244,7 +256,11 @@ pub fn shorten(game: &Game, start: &State, moves: &[Move]) -> Vec<Move> {
         let mut next_anchor = 0usize;
 
         while i < line.len() {
-            if i >= next_anchor && i + 3 <= line.len() && remaining_budget > 0 {
+            if i >= next_anchor
+                && i + 3 <= line.len()
+                && remaining_budget > 0
+                && !ctx.stop.is_stopped_now()
+            {
                 let anchor_budget = BFS_ANCHOR_BUDGET.min(remaining_budget);
                 let (bridge, spent) = find_bfs_bridge(
                     &mut ctx,
