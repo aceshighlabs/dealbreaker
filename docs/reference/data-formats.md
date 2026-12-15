@@ -107,6 +107,7 @@ Hint settings.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `info_gain_tiebreak` | `boolean` | `false` | When true, break ties in determinized win counts by preferring moves that reveal more previously unknown face-down cards (mitigating PIMC strategy fusion). |
 | `max_candidates` | `integer` | `3` | Maximum ranked candidates returned by [`hints`] (default 3). |
 | `samples` | `integer` | `16` | Random guesses at the hidden cards (ignored when nothing is hidden). |
 | `seed` | `integer` | `0` |  |
