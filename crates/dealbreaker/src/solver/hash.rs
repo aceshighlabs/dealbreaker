@@ -193,9 +193,19 @@ fn is_group_symmetric(g: &Game, gi: usize, s: &State) -> bool {
 
 impl<'g, 'c> Ctx<'g, 'c> {
     #[inline]
+    fn is_suit_agnostic(&self, s: &State) -> bool {
+        self.g.suit_agnostic
+            && self
+                .g
+                .suit_agnostic_req_nonempty
+                .iter()
+                .all(|&p| !s.piles[p as usize].is_empty())
+    }
+
+    #[inline]
     fn rehash_pile(&mut self, s: &State, i: usize) {
         let p = &s.piles[i];
-        let rank_only = self.g.suit_agnostic;
+        let rank_only = self.is_suit_agnostic(s);
         let card_byte = |c: Card| {
             if rank_only {
                 c.rank_only_byte()
@@ -264,6 +274,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
                     sum = sum.wrapping_add(ph);
                 }
                 h.write_u128(sum);
+            } else if gr.row_symmetric {
+                let cols = gr.columns.unwrap_or(1) as usize;
+                let rows = gr.count as usize / cols;
+                let mut sum = 0u128;
+                for row in 0..rows {
+                    let mut rh = Hasher::new();
+                    let rs = gr.start as usize + row * cols;
+                    for &ph in &self.pile_hashes[rs..rs + cols] {
+                        rh.write_u128(ph);
+                    }
+                    sum = sum.wrapping_add(rh.finish());
+                }
+                h.write_u128(sum);
             } else if !gr.sym_classes.is_empty() {
                 for cls in &gr.sym_classes {
                     if cls.len() > 1 {
@@ -289,8 +312,9 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 let sp = st.pile as usize;
                 let wp = wp as usize;
                 let mut sum = 0u128;
+                let rank_only = self.is_suit_agnostic(s);
                 for &c in s.piles[sp].iter().chain(s.piles[wp].iter()) {
-                    let b = if g.suit_agnostic {
+                    let b = if rank_only {
                         if c.is_joker() {
                             crate::card::JOKER
                         } else {

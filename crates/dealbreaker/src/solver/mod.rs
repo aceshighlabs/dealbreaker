@@ -783,29 +783,266 @@ impl<'g, 'c> Ctx<'g, 'c> {
             return false;
         }
         let g = self.g;
-        if let Some(fp) = g.wrap_either_single_found {
-            if let Some(&ftop) = s.piles[fp as usize].last() {
-                let mut present = [false; 13];
-                present[(ftop.rank() - 1) as usize] = true;
-                let mut rem = 0usize;
+        if let Some(ref sf) = g.single_found_either {
+            const ALL_13: u16 = (1 << 13) - 1;
+            #[inline]
+            fn rank_neighbors(m: u16, wrap: bool) -> u16 {
+                let up = (m << 1) & ALL_13;
+                let dn = m >> 1;
+                let w = if wrap {
+                    ((m >> 12) & 1) | ((m & 1) << 12)
+                } else {
+                    0
+                };
+                up | dn | w
+            }
+            let fp = sf.found_pile as usize;
+            if let Some(&ftop) = s.piles[fp].last() {
+                let sp = sf.stock_pile.map(|p| p as usize);
+                let mut tab_mask = 0u16;
+                let mut blocked_in_tab = 0usize;
+                let mut any_blocked_at_bottom = !sf.fixed_table;
                 for (pi, p) in s.piles.iter().enumerate() {
-                    if pi == fp as usize {
+                    if pi == fp || sp == Some(pi) || p.is_empty() {
                         continue;
                     }
-                    rem += p.len();
-                    for &c in p {
-                        present[(c.rank() - 1) as usize] = true;
+                    if sf.blocked_mask != 0
+                        && !any_blocked_at_bottom
+                        && ((1u16 << (p[0].rank() - 1)) & sf.blocked_mask) != 0
+                    {
+                        any_blocked_at_bottom = true;
                     }
-                }
-                if rem > 0 {
-                    let mut transitions = 0u8;
-                    for r in 0..13 {
-                        if present[r] != present[(r + 1) % 13] {
-                            transitions += 1;
+                    for &c in p {
+                        let bit = 1u16 << (c.rank() - 1);
+                        tab_mask |= bit;
+                        if (bit & sf.blocked_mask) != 0 {
+                            blocked_in_tab += 1;
                         }
                     }
-                    if transitions > 2 {
-                        return true;
+                }
+                if tab_mask != 0 {
+                    let fbit = 1u16 << (ftop.rank() - 1);
+                    let stock_slice = sp.map_or(&[][..], |i| s.piles[i].as_slice());
+                    if stock_slice.is_empty() {
+                        if (fbit & sf.blocked_mask) != 0
+                            || blocked_in_tab > 1
+                            || (blocked_in_tab == 1 && !any_blocked_at_bottom)
+                        {
+                            return true;
+                        }
+                        let mut reachable = 0u16;
+                        let mut frontier = fbit;
+                        loop {
+                            let step = rank_neighbors(frontier & !sf.blocked_mask, sf.wrap)
+                                & tab_mask
+                                & !reachable;
+                            if step == 0 {
+                                break;
+                            }
+                            reachable |= step;
+                            frontier = step;
+                        }
+                        if reachable != tab_mask {
+                            return true;
+                        }
+                    } else {
+                        let mut useful_entries = 0usize;
+                        let mut all_entry_targets = 0u16;
+                        let mut unblocked_entries = 0u16;
+                        if (fbit & sf.blocked_mask) == 0 {
+                            unblocked_entries |= fbit;
+                            let t = rank_neighbors(fbit, sf.wrap) & tab_mask;
+                            if t != 0 {
+                                useful_entries += 1;
+                                all_entry_targets |= t;
+                            }
+                        }
+                        for &sc in stock_slice {
+                            let bit = 1u16 << (sc.rank() - 1);
+                            if (bit & sf.blocked_mask) == 0 {
+                                unblocked_entries |= bit;
+                                let t = rank_neighbors(bit, sf.wrap) & tab_mask;
+                                if t != 0 {
+                                    useful_entries += 1;
+                                    all_entry_targets |= t;
+                                }
+                            }
+                        }
+                        let blocked_chains = if blocked_in_tab == 0 {
+                            0
+                        } else if any_blocked_at_bottom {
+                            blocked_in_tab
+                        } else {
+                            blocked_in_tab + 1
+                        };
+                        if blocked_chains > useful_entries {
+                            return true;
+                        }
+                        let unblocked_tab = tab_mask & !sf.blocked_mask;
+                        let blocked_tab = tab_mask & sf.blocked_mask;
+                        if blocked_tab != 0 {
+                            let reachable_from =
+                                rank_neighbors(unblocked_tab | unblocked_entries, sf.wrap);
+                            if (blocked_tab & !reachable_from) != 0 {
+                                return true;
+                            }
+                        }
+                        let mut rem = unblocked_tab;
+                        let mut comps = 0usize;
+                        while rem != 0 {
+                            comps += 1;
+                            let mut comp = rem & rem.wrapping_neg();
+                            loop {
+                                let next = rank_neighbors(comp, sf.wrap) & rem & !comp;
+                                if next == 0 {
+                                    break;
+                                }
+                                comp |= next;
+                            }
+                            if (comp & all_entry_targets) == 0 {
+                                return true;
+                            }
+                            rem &= !comp;
+                        }
+                        if comps > useful_entries {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ref df) = g.dump_found_deadlock {
+            let nr = g.nranks as i16;
+            let nf = df.found_piles.len();
+            let nt = df.tab_piles.len();
+            let mut seq = [[0u8; 13]; 8];
+            let mut seq_len = [0usize; 8];
+            let mut prog = [0usize; 8];
+            for (j, &fp) in df.found_piles.iter().enumerate() {
+                let pr = &g.pile_rules[fp as usize];
+                let step = if pr.build.dir == crate::rules::Dir::Up {
+                    pr.build.step as i16
+                } else {
+                    -(pr.build.step as i16)
+                };
+                let advance = |i: i16| -> Option<i16> {
+                    let k = i + step;
+                    if (0..nr).contains(&k) {
+                        Some(k)
+                    } else if pr.build.wrap {
+                        Some(k.rem_euclid(nr))
+                    } else {
+                        None
+                    }
+                };
+                let cur_len = s.piles[fp as usize].len();
+                let max_len = (pr.max_cards as usize).min(g.nranks as usize);
+                let mut next = match s.piles[fp as usize].last() {
+                    Some(&top) => advance(g.rank_idx[top.rank() as usize] as i16),
+                    None => match pr.empty {
+                        crate::rules::EmptyRule::Rank(r) => {
+                            let ri = g.rank_idx[r as usize] as i16;
+                            (ri < nr).then_some(ri)
+                        }
+                        _ => None,
+                    },
+                };
+                let mut len = 0usize;
+                while let Some(ri) = next {
+                    if cur_len + len >= max_len || len >= 13 {
+                        break;
+                    }
+                    seq[j][len] = ri as u8;
+                    len += 1;
+                    next = advance(ri);
+                }
+                seq_len[j] = len;
+            }
+            let mut avail_mask = 0u16;
+            for &fp in &df.free_piles {
+                for &c in &s.piles[fp as usize] {
+                    avail_mask |= 1u16 << g.rank_idx[c.rank() as usize];
+                }
+            }
+            let mut top_idx = [0usize; 16];
+            for (i, &tp) in df.tab_piles.iter().enumerate() {
+                top_idx[i] = s.piles[tp as usize].len();
+            }
+            loop {
+                let mut changed = false;
+                for j in 0..nf {
+                    while prog[j] < seq_len[j] && (avail_mask >> seq[j][prog[j]]) & 1 != 0 {
+                        prog[j] += 1;
+                        changed = true;
+                    }
+                }
+                let mut needed_mask = 0u16;
+                for j in 0..nf {
+                    let lim = (prog[j] + 1).min(seq_len[j]);
+                    for &ri in seq[j].iter().take(lim) {
+                        needed_mask |= 1u16 << ri;
+                    }
+                }
+                for (i, &tp) in df.tab_piles.iter().enumerate() {
+                    let pile = &s.piles[tp as usize];
+                    while top_idx[i] > 0 {
+                        let ri = g.rank_idx[pile[top_idx[i] - 1].rank() as usize];
+                        if (needed_mask >> ri) & 1 != 0 {
+                            top_idx[i] -= 1;
+                            avail_mask |= 1u16 << ri;
+                            changed = true;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            if top_idx[..nt].iter().any(|&k| k > 0) {
+                return true;
+            }
+        }
+        if let Some(ref ps) = g.pairs_sum_deadlock {
+            let mut need_cnt = [0u16; 14];
+            let mut avail_cnt = [0u16; 14];
+            for &gi in &ps.win_groups {
+                for p in g.groups[gi as usize].piles() {
+                    for &c in &s.piles[p as usize] {
+                        let r = c.rank() as usize;
+                        need_cnt[r] += 1;
+                        avail_cnt[r] += 1;
+                    }
+                }
+            }
+            for &gi in &ps.extra_avail_groups {
+                for p in g.groups[gi as usize].piles() {
+                    for &c in &s.piles[p as usize] {
+                        avail_cnt[c.rank() as usize] += 1;
+                    }
+                }
+            }
+            let alone = match &g.removal[0].kind {
+                crate::rules::RemovalKind::PairsSum { alone, .. } => alone.as_slice(),
+                _ => &[],
+            };
+            for r in 1..=13u8 {
+                if need_cnt[r as usize] == 0 || alone.contains(&r) {
+                    continue;
+                }
+                let partner = ps.total.checked_sub(r).filter(|&p| (1..=13).contains(&p));
+                match partner {
+                    None => return true,
+                    Some(pr) if pr == r => {
+                        if avail_cnt[r as usize] < 2 {
+                            return true;
+                        }
+                    }
+                    Some(pr) => {
+                        if need_cnt[r as usize] > avail_cnt[pr as usize] {
+                            return true;
+                        }
                     }
                 }
             }

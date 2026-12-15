@@ -15,5 +15,5 @@
     {"kind": "lower_of_suit", "from": ["tableau"], "to": "discard"}
   ],
   "win": {"count": {"group": "discard", "cards": 48}},
-  "search": {"fast_share": 90}
+  "search": {"fast_share": 35}
 }

@@ -493,17 +493,37 @@ impl Game {
                 | Win::AllFull(_)
                 | Win::PilesBuilt { .. }
         );
+        let removal_suit_agnostic = self.removal.iter().all(|rem| {
+            matches!(
+                rem.kind,
+                crate::rules::RemovalKind::PairsSum { .. }
+                    | crate::rules::RemovalKind::SameRank
+                    | crate::rules::RemovalKind::RankSet { .. }
+                    | crate::rules::RemovalKind::ContiguousSumMultiple { .. }
+                    | crate::rules::RemovalKind::SameRankIn { .. }
+                    | crate::rules::RemovalKind::RankDistance { .. }
+            )
+        });
+        let mut suit_agnostic_req_nonempty = Vec::new();
         self.suit_agnostic = self.hooks.is_none()
             && self.score.is_none()
             && self.aux.is_none()
-            && self.removal.is_empty()
+            && removal_suit_agnostic
             && self.redeal.is_none()
             && self.row_win_fits.is_none()
             && self.choose_base.is_none()
             && self.latch_group.is_none()
             && self.extract.is_none()
             && win_suit_agnostic
-            && self.pile_rules.iter().all(|pr| {
+            && self.pile_rules.iter().enumerate().all(|(pi, pr)| {
+                let empty_suit_ok = if pr.empty_suit.is_none() {
+                    true
+                } else if pr.sink {
+                    suit_agnostic_req_nonempty.push(pi as u16);
+                    true
+                } else {
+                    false
+                };
                 matches!(pr.build.by, BuildBy::None | BuildBy::Any)
                     && matches!(
                         pr.moves,
@@ -515,7 +535,7 @@ impl Game {
                             | MoveUnit::Whole
                             | MoveUnit::TopOrWhole
                     )
-                    && pr.empty_suit.is_none()
+                    && empty_suit_ok
                     && !pr.complete_runs
                     && (pr.admits == crate::card::REAL_FACES
                         || pr.admits == (crate::card::REAL_FACES | (1u64 << crate::card::JOKER)))
@@ -538,17 +558,60 @@ impl Game {
                     && gr.tiered_set.is_none()
                     && gr.staging.is_none()
             });
+        if self.suit_agnostic {
+            self.suit_agnostic_req_nonempty = suit_agnostic_req_nonempty;
+        } else {
+            self.suit_agnostic_req_nonempty.clear();
+        }
 
-        // Exact C_13 rank-cycle connectivity pruning for wrapping ±1 single-foundation games
-        // where every non-foundation card must eventually be played to the foundation.
-        let all_non_found_must_empty = match &self.win {
+        // Exact rank-graph connectivity and chain-count pruning for ±1 single-foundation games
+        // (with or without wrap, blocked ranks, and single-pass stock-to-foundation).
+        let all_non_found_non_stock_must_empty = match &self.win {
             Win::AllOnFoundations => true,
             Win::Empty(gs) => (0..self.groups.len() as u16).all(|gi| {
-                self.groups[gi as usize].kind == PileKind::Foundation || gs.contains(&gi)
+                matches!(
+                    self.groups[gi as usize].kind,
+                    PileKind::Foundation | PileKind::Stock
+                ) || gs.contains(&gi)
             }),
             _ => false,
         };
-        self.wrap_either_single_found = if self.hooks.is_none()
+        let single_found_stock = match &self.stock {
+            None => Some(None),
+            Some(st)
+                if st.target_kind == PileKind::Foundation
+                    && st.count == 1
+                    && st.redeals == 0
+                    && st.final_to.is_none()
+                    && st.final_split_to.is_none()
+                    && st.final_also_to.is_none()
+                    && st.divert_ranks.is_empty()
+                    && st.deal_after_play_to.is_none()
+                    && st.redeal_from_groups.is_empty()
+                    && st.can_deal_cond.is_none() =>
+            {
+                Some(Some(st.pile))
+            }
+            Some(st)
+                if st.target_kind != PileKind::Foundation
+                    && st.final_to.is_none()
+                    && st.final_split_to.is_none()
+                    && st.final_also_to.is_none()
+                    && st.divert_ranks.is_empty()
+                    && st.deal_after_play_to.is_none() =>
+            {
+                // Stock doesn't deal to foundation: only sound if stock is also empty-win
+                // (covered by AllOnFoundations or Empty including stock).
+                let stock_must_empty = match &self.win {
+                    Win::AllOnFoundations => true,
+                    Win::Empty(gs) => gs.contains(&self.pile_group[st.pile as usize]),
+                    _ => false,
+                };
+                stock_must_empty.then_some(None)
+            }
+            _ => None,
+        };
+        self.single_found_either = if self.hooks.is_none()
             && self.score.is_none()
             && self.aux.is_none()
             && self.redeal.is_none()
@@ -556,15 +619,7 @@ impl Game {
             && self.removal.is_empty()
             && self.jokers == 0
             && self.nranks == 13
-            && all_non_found_must_empty
-            && self.stock.as_ref().is_none_or(|st| {
-                st.target_kind != PileKind::Foundation
-                    && st.final_to.is_none()
-                    && st.final_split_to.is_none()
-                    && st.final_also_to.is_none()
-                    && st.divert_ranks.is_empty()
-                    && st.deal_after_play_to.is_none()
-            })
+            && all_non_found_non_stock_must_empty
             && self.groups.iter().all(|gr| {
                 gr.clear_when_full.is_none()
                     && gr.clear_tops.is_none()
@@ -573,23 +628,279 @@ impl Game {
                     && gr.replace_on_drop.is_none()
                     && gr.push_off_to.is_empty()
             }) {
+            if let Some(stock_pile) = single_found_stock {
+                let mut found_piles: Vec<u16> = Vec::new();
+                for gr in &self.groups {
+                    if gr.kind == PileKind::Foundation {
+                        found_piles.extend(gr.piles());
+                    }
+                }
+                if found_piles.len() == 1 {
+                    let fp = found_piles[0];
+                    let pr = &self.pile_rules[fp as usize];
+                    if pr.build.by == BuildBy::Any
+                        && pr.build.dir == crate::rules::Dir::Either
+                        && pr.build.step == 1
+                        && pr.sink
+                        && (pr.admits & crate::card::REAL_FACES) == crate::card::REAL_FACES
+                    {
+                        let mut blocked_mask = 0u16;
+                        for &r in &pr.build.blocked_ranks {
+                            if (1..=13).contains(&r) {
+                                blocked_mask |= 1u16 << (r - 1);
+                            }
+                        }
+                        let fixed_table = (0..self.num_piles()).all(|pi| {
+                            pi == fp as usize || stock_pile == Some(pi as u16) || never_accepts(pi)
+                        });
+                        Some(crate::game::SingleFoundEither {
+                            found_pile: fp,
+                            stock_pile,
+                            wrap: pr.build.wrap,
+                            blocked_mask,
+                            fixed_table,
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // Exact monotone-closure dead-end pruning for dump-tableau + `by: any` ordered sink
+        // foundation games (e.g. Sir Tommy, Calculation), plus uniform-direction detection.
+        {
             let mut found_piles: Vec<u16> = Vec::new();
-            for gr in &self.groups {
-                if gr.kind == PileKind::Foundation {
-                    found_piles.extend(gr.piles());
+            let mut tab_piles: Vec<u16> = Vec::new();
+            let mut free_piles: Vec<u16> = Vec::new();
+            let mut all_up = true;
+            let mut all_dn = true;
+            let mut found_ok = true;
+            let mut other_ok = true;
+            for (gi, gr) in self.groups.iter().enumerate() {
+                match gr.kind {
+                    PileKind::Foundation => {
+                        if !gr.rank_sequence.is_empty()
+                            || gr.can_accept_cond.is_some()
+                            || gr.can_empty_accept_cond.is_some()
+                        {
+                            found_ok = false;
+                            break;
+                        }
+                        for p in gr.piles() {
+                            let pr = &self.pile_rules[p as usize];
+                            if !pr.sink
+                                || pr.build.by != BuildBy::Any
+                                || !matches!(
+                                    pr.build.dir,
+                                    crate::rules::Dir::Up | crate::rules::Dir::Down
+                                )
+                                || pr.build.step == 0
+                                || !pr.build.blocked_ranks.is_empty()
+                                || !pr.build.gap_ranks.is_empty()
+                                || !pr.build.extra_pairs.is_empty()
+                                || !pr.build.extra_over.is_empty()
+                                || !pr.build.not_over.is_empty()
+                                || pr.empty_suit.is_some()
+                                || (pr.admits & crate::card::REAL_FACES) != crate::card::REAL_FACES
+                                || !matches!(pr.empty, EmptyRule::None | EmptyRule::Rank(_))
+                            {
+                                found_ok = false;
+                                break;
+                            }
+                            if pr.build.dir != crate::rules::Dir::Up
+                                || pr.build.wrap
+                                || pr.build.step != 1
+                            {
+                                all_up = false;
+                            }
+                            if pr.build.dir != crate::rules::Dir::Down
+                                || pr.build.wrap
+                                || pr.build.step != 1
+                            {
+                                all_dn = false;
+                            }
+                            found_piles.push(p);
+                        }
+                    }
+                    PileKind::Stock | PileKind::Waste => {
+                        free_piles.extend(gr.piles());
+                    }
+                    _ => {
+                        let only_to_found = !self.targets_for_group[gi].is_empty()
+                            && self.targets_for_group[gi]
+                                .iter()
+                                .all(|&to| self.pile_kind(to) == PileKind::Foundation);
+                        if !only_to_found
+                            || !gr.refill_from.is_empty()
+                            || gr.can_leave_cond.is_some()
+                            || !gr.push_off_to.is_empty()
+                            || gr.clear_when_full.is_some()
+                            || gr.clear_tops.is_some()
+                            || gr.flush_at_len.is_some()
+                            || !gr.pair_flush.is_empty()
+                            || gr.replace_on_drop.is_some()
+                        {
+                            other_ok = false;
+                            break;
+                        }
+                        for p in gr.piles() {
+                            if self.pile_rules[p as usize].moves != MoveUnit::Top {
+                                other_ok = false;
+                                break;
+                            }
+                            tab_piles.push(p);
+                        }
+                    }
                 }
             }
-            if found_piles.len() == 1 {
-                let fp = found_piles[0];
-                let pr = &self.pile_rules[fp as usize];
-                if pr.build.by == BuildBy::Any
-                    && pr.build.dir == crate::rules::Dir::Either
-                    && pr.build.wrap
-                    && pr.build.step == 1
-                    && pr.moves == MoveUnit::None
-                    && (pr.admits & crate::card::REAL_FACES) == crate::card::REAL_FACES
+            self.uniform_any_found_dir = if found_ok && !found_piles.is_empty() {
+                if all_up {
+                    Some(true)
+                } else if all_dn {
+                    Some(false)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            self.dump_found_deadlock = if self.hooks.is_none()
+                && self.score.is_none()
+                && self.aux.is_none()
+                && self.redeal.is_none()
+                && self.extract.is_none()
+                && self.removal.is_empty()
+                && self.jokers == 0
+                && self.copies == 1
+                && self.choose_base.is_none()
+                && !self.has_covers
+                && self.pick_piles.is_empty()
+                && matches!(self.win, Win::AllOnFoundations)
+                && (2..=13).contains(&self.nranks)
+                && found_ok
+                && other_ok
+                && !found_piles.is_empty()
+                && found_piles.len() <= 8
+                && !tab_piles.is_empty()
+                && tab_piles.len() <= 16
+            {
+                Some(crate::game::DumpFoundDeadlock {
+                    found_piles,
+                    tab_piles,
+                    free_piles,
+                })
+            } else {
+                None
+            };
+        }
+
+        let mut row_sym_group: Option<usize> = None;
+        // Row-symmetric grid hashing for no-redeal `after_left` row-grid games (e.g. Gaps).
+        if self.hooks.is_none()
+            && self.score.is_none()
+            && self.aux.is_none()
+            && self.redeal.is_none()
+            && self.stock.is_none()
+            && self.extract.is_none()
+            && self.removal.is_empty()
+        {
+            if let Win::Rows(wgi, _, _) = self.win {
+                let gr = &self.groups[wgi as usize];
+                if let Some(cols) = gr.columns {
+                    let rows = if cols >= 2 && gr.count % cols == 0 {
+                        gr.count / cols
+                    } else {
+                        0
+                    };
+                    let pr0 = &self.pile_rules[gr.start as usize];
+                    let uniform = self.rules.groups[wgi as usize].piles.is_empty();
+                    if rows >= 2
+                        && uniform
+                        && matches!(pr0.empty, EmptyRule::AfterLeft { .. })
+                        && !gr.needs_settle()
+                        && !gr.grid_vertical
+                        && !gr.grid_bottom_open
+                        && gr.reach.is_none()
+                        && !gr.requires_rank_on_prev
+                        && gr.from_pile_map.is_none()
+                        && gr.from_pile_sets.is_none()
+                        && gr.staged_empty.is_none()
+                        && gr.even_segments.is_none()
+                        && gr.swap_bases.is_none()
+                        && gr.can_accept_cond.is_none()
+                        && gr.can_empty_accept_cond.is_none()
+                        && gr.can_leave_cond.is_none()
+                        && gr.refill_from.is_empty()
+                        && gr.push_off_to.is_empty()
+                        && gr.clear_when_full.is_none()
+                        && gr.clear_tops.is_none()
+                        && gr.flush_at_len.is_none()
+                        && gr.pair_flush.is_empty()
+                        && gr.replace_on_drop.is_none()
+                    {
+                        row_sym_group = Some(wgi as usize);
+                    }
+                }
+            }
+        }
+
+        // Exact pair-count deficit dead-end pruning for single-rule `PairsSum` removal games
+        // (e.g. Pyramid): every card of rank `r` in a win-empty group (not in `alone`) needs
+        // a distinct partner of rank `total - r` remaining somewhere in the playable groups + stock.
+        self.pairs_sum_deadlock = if self.hooks.is_none()
+            && self.score.is_none()
+            && self.aux.is_none()
+            && self.redeal.is_none()
+            && self.extract.is_none()
+            && self.jokers == 0
+            && self.removal.len() == 1
+        {
+            if let (crate::rules::RemovalKind::PairsSum { total, ref alone }, Win::Empty(win_gs)) =
+                (&self.removal[0].kind, &self.win)
+            {
+                let total = *total;
+                let rem = &self.removal[0];
+                let no_transfers_out = win_gs
+                    .iter()
+                    .all(|&gi| self.targets_for_group[gi as usize].is_empty());
+                if (2..=26).contains(&total)
+                    && rem.exclude_ranks.is_empty()
+                    && no_transfers_out
+                    && win_gs.iter().all(|&gi| {
+                        let gr = &self.groups[gi as usize];
+                        gr.clear_when_full.is_none()
+                            && gr.clear_tops.is_none()
+                            && gr.flush_at_len.is_none()
+                            && gr.pair_flush.is_empty()
+                            && gr.replace_on_drop.is_none()
+                            && gr.push_off_to.is_empty()
+                    })
                 {
-                    Some(fp)
+                    let mut extra_avail_groups: Vec<u16> = Vec::new();
+                    for (gi, gr) in self.groups.iter().enumerate() {
+                        let gi16 = gi as u16;
+                        if gr.kind != PileKind::Foundation
+                            && !win_gs.contains(&gi16)
+                            && ((rem.from & (1u64 << gi)) != 0
+                                || gr.kind == PileKind::Stock
+                                || gr.kind == PileKind::Waste)
+                        {
+                            extra_avail_groups.push(gi16);
+                        }
+                    }
+                    let _ = alone;
+                    Some(crate::game::PairsSumDeadlock {
+                        total,
+                        win_groups: win_gs.clone(),
+                        extra_avail_groups,
+                    })
                 } else {
                     None
                 }
@@ -907,5 +1218,8 @@ impl Game {
         } else {
             None
         };
+        if let Some(gi) = row_sym_group {
+            self.groups[gi].row_symmetric = true;
+        }
     }
 }

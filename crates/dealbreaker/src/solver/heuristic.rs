@@ -42,17 +42,43 @@ pub(super) fn effective_search(g: &Game, ordered_foundations: &[u16]) -> crate::
                 }
             ));
     if spider_like {
-        // Spider-like games: spend most of the budget in the fast best-first phase. With four
-        // suits, disorder and face-down cards matter more; keep stock weight at least equal to
-        // disorder weight so dealing a row isn't avoided indefinitely.
-        s.fast_share = 90;
-        if g.rules().pack.suits.len() >= 4 {
-            s.disorder_weight = 3;
-            s.down_weight = 5;
-            s.stock_weight = 3;
+        // Single-pack suit-building complete-run games with restricted empties (e.g. Scorpion)
+        // have small branching and high unsolvable rates; give 75% of budget to exact DFS.
+        let scorpion_like = g.total_cards <= 60
+            && g.groups.iter().any(|gr| {
+                gr.kind == PileKind::Tableau
+                    && g.pile_rules[gr.start as usize].build.by == BuildBy::Suit
+                    && g.pile_rules[gr.start as usize].empty != crate::rules::EmptyRule::Any
+            });
+        if scorpion_like {
+            s.fast_share = 25;
+        } else {
+            // Spider-like games: spend most of the budget in the fast best-first phase. With four
+            // suits, disorder and face-down cards matter more; keep stock weight at least equal to
+            // disorder weight so dealing a row isn't avoided indefinitely.
+            s.fast_share = 90;
+            if g.rules().pack.suits.len() >= 4 {
+                s.disorder_weight = 3;
+                s.down_weight = 5;
+                s.stock_weight = 3;
+            }
         }
-    } else if g.force_lower_of_suit {
+    } else if g
+        .single_found_either
+        .as_ref()
+        .is_some_and(|sf| sf.blocked_mask != 0)
+    {
+        // Non-wrapping / blocked-rank ±1 games (e.g. Golf) have high unsolvable rates;
+        // keep a compact fast phase for wins and give 75% of budget to exact DFS.
+        s.fast_share = 25;
+    } else if g.dump_found_deadlock.is_some() {
+        // Dump-tableau + ordered `by: any` foundation games (Sir Tommy, Calculation):
+        // huge branching factor makes DFS unsolvability proofs rare; spend 90% in fast search.
         s.fast_share = 90;
+        s.blocker_weight = 6;
+    } else if g.force_lower_of_suit {
+        // Aces Up has ~50% unsolvable deals and tiny branching; give 65% of budget to exact DFS.
+        s.fast_share = 35;
     } else if !ordered_foundations.is_empty()
         && g.groups.iter().any(|gr| {
             gr.kind == PileKind::Tableau
@@ -60,9 +86,14 @@ pub(super) fn effective_search(g: &Game, ordered_foundations: &[u16]) -> crate::
                 && g.pile_rules[gr.start as usize].build.by != BuildBy::None
         })
     {
-        // Single-card builders (Baker's Dozen, Forty Thieves, Numerica, etc.): burying a
+        // Single-card builders (Baker's Dozen, Forty Thieves, Little Spider, etc.): burying a
         // card needed sooner by a foundation is the main trap.
         s.blocker_weight = 4;
+        if deals_to_tableau {
+            // Keep stock weight >= blocker + disorder so dealing a row isn't avoided indefinitely.
+            s.stock_weight = 6;
+            s.fast_share = 90;
+        }
     }
     if g.total_cards > 60 || g.score.as_ref().is_some_and(|sc| sc.is_unbounded()) {
         s.fast_share = s.fast_share.max(98);
@@ -617,6 +648,8 @@ impl<'g, 'c> Ctx<'g, 'c> {
                 return (pw / 2).max(1) * pile.len() as u32;
             } else if self.stock_deals_to_building {
                 return wt.stock_weight * pile.len() as u32;
+            } else if g.dump_found_deadlock.is_some() {
+                return 2 * pile.len() as u32;
             }
             return 0;
         }
@@ -712,14 +745,30 @@ impl<'g, 'c> Ctx<'g, 'c> {
         } else if ph.is_supply_tab {
             // Cards buried below the top of a non-building supply row must be dug out.
             h += wt.down_weight * (pile.len() - 1) as u32;
+        } else if g.single_found_either.is_some()
+            && ph.kind == PileKind::Tableau
+            && !ph.builds
+            && pile.len() > 1
+        {
+            // Convex burial tie-breaker: prefer uncovering taller piles in Golf / Black Hole.
+            let n = pile.len() as u32;
+            h += n * (n - 1) / 2;
         }
         if ph.check_valid_base && !g.empty_accepts(p as u16, pile[0], s) {
             h += pw;
         }
         if ph.builds && piles_built_group != Some(g.pile_group[p]) {
             if ph.kind == PileKind::Tableau {
+                let pr = &g.pile_rules[p];
                 let col_w = if self.suit_complete_runs {
                     wt.down_weight.max(wt.disorder_weight)
+                } else if pr.moves == crate::rules::MoveUnit::Top
+                    && pr.empty == crate::rules::EmptyRule::Any
+                    && !ph.is_dump
+                {
+                    // Empty columns are critical maneuvering space in single-card open builders
+                    // (Flower Garden, Forty Thieves, Beleaguered Castle, King Albert, etc.).
+                    wt.blocker_weight.max(wt.disorder_weight) * 2
                 } else {
                     wt.disorder_weight
                 };
@@ -747,12 +796,19 @@ impl<'g, 'c> Ctx<'g, 'c> {
             if ph.is_dump {
                 let mut prev_n = u8::MAX;
                 for c in cards {
-                    let n = need[c.face() as usize];
+                    let n = match g.uniform_any_found_dir {
+                        Some(true) => g.rank_idx[c.rank() as usize],
+                        Some(false) => (g.nranks - 1).saturating_sub(g.rank_idx[c.rank() as usize]),
+                        None => need[c.face() as usize],
+                    };
                     if n > soonest {
                         h += wt.blocker_weight + (n - soonest) as u32;
                     }
                     if n > prev_n {
                         h += wt.blocker_weight;
+                    } else if g.uniform_any_found_dir.is_some() && prev_n != u8::MAX && n < prev_n {
+                        // Prefer tighter descending fit (e.g. 6 on 7 beats 6 on K).
+                        h += ((prev_n - n) / 2) as u32;
                     }
                     soonest = soonest.min(n);
                     prev_n = n;

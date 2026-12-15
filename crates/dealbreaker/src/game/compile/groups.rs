@@ -740,6 +740,7 @@ pub(super) fn compile_groups(
             symmetric: false,
             symmetric_when_no_stock: false,
             symmetric_when_no_redeal: false,
+            row_symmetric: false,
             sym_classes: Vec::new(),
             columns,
             hidden: false,

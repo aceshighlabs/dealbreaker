@@ -7474,4 +7474,55 @@ fn suit_agnostic_and_dead_end_pruners() {
         vec![DealStep::to("tableau").counts(&[3, 3, 3, 3])],
     );
     check(r4b, 0..40);
+
+    // 5) Non-wrapping ±1 single foundation with blocked Kings and stock-to-foundation (Golf).
+    let pack5 = Pack::new(&[Suit::Spades], &(1..=13).collect::<Vec<u8>>());
+    let mut f5 = GroupRules::new("foundation", PileKind::Foundation, 1)
+        .build(BuildBy::Any, Dir::Either)
+        .empty(EmptyRule::Any)
+        .moves(MoveUnit::None);
+    f5.build.as_mut().unwrap().blocked_ranks = vec![13];
+    let mut r5 = Rules::new(
+        "mini-golf-blocked-kings",
+        pack5.clone(),
+        vec![
+            GroupRules::new("stock", PileKind::Stock, 1),
+            f5,
+            GroupRules::new("tableau", PileKind::Tableau, 5)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("tableau").counts(&[2, 2, 2, 2, 1]),
+            DealStep::to("foundation").each(1),
+            DealStep::to("stock").rest().down(),
+        ],
+    );
+    r5.stock = Some(StockRules::to("foundation"));
+    r5.win = WinRule::Empty(vec!["tableau".into()]);
+    check(r5, 0..40);
+
+    // 6) Non-empty sink foundation with `empty_suit` still uses suit-agnostic hashing (Black Hole).
+    let pack6 = Pack::new(&[Suit::Spades, Suit::Hearts], &[1, 2, 3, 4, 5, 6]);
+    let mut f6 = GroupRules::new("foundation", PileKind::Foundation, 1)
+        .build(BuildBy::Any, Dir::Either)
+        .empty(EmptyRule::Any)
+        .moves(MoveUnit::None);
+    f6.empty_suit = Some(Suit::Spades);
+    f6.build.as_mut().unwrap().wrap = true;
+    let r6 = Rules::new(
+        "mini-black-hole-empty-suit-sink",
+        pack6,
+        vec![
+            f6,
+            GroupRules::new("tableau", PileKind::Tableau, 5)
+                .empty(EmptyRule::None)
+                .moves(MoveUnit::Top),
+        ],
+        vec![
+            DealStep::to("foundation").ranks(&[1]).each(1),
+            DealStep::to("tableau").counts(&[3, 2, 2, 2, 2]),
+        ],
+    );
+    check(r6, 0..40);
 }

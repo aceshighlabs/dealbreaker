@@ -559,7 +559,11 @@ impl Game {
             simple_talon_filter: false,
             free_draw1_talon: false,
             suit_agnostic: false,
-            wrap_either_single_found: None,
+            suit_agnostic_req_nonempty: Vec::new(),
+            single_found_either: None,
+            dump_found_deadlock: None,
+            uniform_any_found_dir: None,
+            pairs_sum_deadlock: None,
             dual_found_fixed_tab: None,
             deadlock_config: None,
             simple_settle,
@@ -646,7 +650,14 @@ impl Game {
         g.simple_talon_filter = false;
         g.free_draw1_talon = false;
         g.suit_agnostic = false;
-        g.wrap_either_single_found = None;
+        g.suit_agnostic_req_nonempty.clear();
+        g.single_found_either = None;
+        g.dump_found_deadlock = None;
+        g.uniform_any_found_dir = None;
+        g.pairs_sum_deadlock = None;
+        for gr in &mut g.groups {
+            gr.row_symmetric = false;
+        }
         g.dual_found_fixed_tab = None;
         g.deadlock_config = None;
         for gr in &mut g.groups {

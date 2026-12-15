@@ -154,6 +154,8 @@ pub(crate) struct Group {
     pub symmetric_when_no_stock: bool,
     /// Becomes symmetric once all tableau redeals have been used.
     pub symmetric_when_no_redeal: bool,
+    /// True if a grid group's rows are completely interchangeable (e.g. Gaps).
+    pub row_symmetric: bool,
     /// Equivalence classes of interchangeable piles within a non-uniform group (e.g. a
     /// foundation group with per-pile overrides). Empty unless at least one class has > 1 pile.
     pub sym_classes: Vec<Vec<u16>>,
@@ -578,6 +580,7 @@ impl Group {
             symmetric: true,
             symmetric_when_no_stock: false,
             symmetric_when_no_redeal: false,
+            row_symmetric: false,
             sym_classes: Vec::new(),
             columns: None,
             hidden: true,
@@ -884,11 +887,23 @@ pub struct Game {
     /// Unlimited-redeal draw-1 stock-to-waste talon where every card in stock+waste is freely
     /// playable at any time regardless of split position or order.
     pub(crate) free_draw1_talon: bool,
-    /// True if no rule, win condition, or pile policy inspects card suit or color.
+    /// True if no rule, win condition, or pile policy inspects card suit or color
+    /// (once all piles in `suit_agnostic_req_nonempty` are non-empty).
     pub(crate) suit_agnostic: bool,
-    /// Single wrapping `by: any, dir: either, step: 1` foundation pile index when exact
-    /// rank-cycle connectivity pruning is sound.
-    pub(crate) wrap_either_single_found: Option<u16>,
+    /// Sink piles whose `empty_suit` is the only suit-dependent rule; once non-empty,
+    /// they can never empty again and suit is completely irrelevant.
+    pub(crate) suit_agnostic_req_nonempty: Vec<u16>,
+    /// Single `by: any, dir: either, step: 1` sink foundation config when exact
+    /// rank-connectivity and chain-count dead-end pruning is sound.
+    pub(crate) single_found_either: Option<SingleFoundEither>,
+    /// Exact monotone-closure dead-end pruning for dump-tableau + `by: any` ordered foundation
+    /// games (e.g. Sir Tommy, Calculation).
+    pub(crate) dump_found_deadlock: Option<DumpFoundDeadlock>,
+    /// `Some(true)` if all foundations are uniform `by: any, dir: up, !wrap, step: 1`,
+    /// `Some(false)` if uniform `dir: down`. Used for rank-monotone dump-pile heuristics.
+    pub(crate) uniform_any_found_dir: Option<bool>,
+    /// Exact pair-count deficit dead-end pruning for `PairsSum` removal games (e.g. Pyramid).
+    pub(crate) pairs_sum_deadlock: Option<PairsSumDeadlock>,
     /// Paired `(up_piles[4], dn_piles[4])` sink suit foundations with non-accepting tableau
     /// piles, enabling exact unreachable/ordering dead-end pruning.
     pub(crate) dual_found_fixed_tab: Option<([u16; 4], [u16; 4])>,
@@ -925,6 +940,36 @@ pub struct Game {
     pub(crate) rounds: Option<Rounds>,
     /// Union of [`ir::EffectFlags`] across all compiled rules, hooks, and stock/redeal items.
     pub(crate) effects: ir::EffectFlags,
+}
+
+/// Compile-time-verified config for exact rank-graph dead-end pruning on single-foundation
+/// `by: any, dir: either, step: 1` games (e.g. Black Hole, Golf, TriPeaks).
+#[derive(Clone, Debug)]
+pub(crate) struct SingleFoundEither {
+    pub(crate) found_pile: u16,
+    pub(crate) stock_pile: Option<u16>,
+    pub(crate) wrap: bool,
+    pub(crate) blocked_mask: u16,
+    /// True if no non-foundation pile can ever accept cards (so bottom cards cannot be buried).
+    pub(crate) fixed_table: bool,
+}
+
+/// Compile-time-verified config for exact monotone-closure dead-end pruning on games where
+/// tableau cards only leave to `by: any` ordered sink foundations (e.g. Sir Tommy, Calculation).
+#[derive(Clone, Debug)]
+pub(crate) struct DumpFoundDeadlock {
+    pub(crate) found_piles: Vec<u16>,
+    pub(crate) tab_piles: Vec<u16>,
+    pub(crate) free_piles: Vec<u16>,
+}
+
+/// Compile-time-verified config for exact pair-count deficit dead-end pruning on
+/// `PairsSum` removal games (e.g. Pyramid).
+#[derive(Clone, Debug)]
+pub(crate) struct PairsSumDeadlock {
+    pub(crate) total: u8,
+    pub(crate) win_groups: Vec<u16>,
+    pub(crate) extra_avail_groups: Vec<u16>,
 }
 
 /// Compiled [`RoundRules`].
