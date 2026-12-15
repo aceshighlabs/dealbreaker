@@ -398,18 +398,24 @@ fn solve_with_relaxation_inner(
     let Some(relaxed_game) = stock_draw1_relaxation(game) else {
         return exact;
     };
-    let mut relaxed_opts = SolveOptions {
+    #[cfg(not(target_arch = "wasm32"))]
+    let timeout_ms = match opts.timeout_ms {
+        Some(limit_ms) => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            if elapsed_ms >= limit_ms {
+                return exact;
+            }
+            Some(limit_ms - elapsed_ms)
+        }
+        None => None,
+    };
+    #[cfg(target_arch = "wasm32")]
+    let timeout_ms = opts.timeout_ms;
+    let relaxed_opts = SolveOptions {
         shorten: false,
+        timeout_ms,
         ..opts.clone()
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(limit_ms) = opts.timeout_ms {
-        let elapsed_ms = started.elapsed().as_millis() as u64;
-        if elapsed_ms >= limit_ms {
-            return exact;
-        }
-        relaxed_opts.timeout_ms = Some(limit_ms - elapsed_ms);
-    }
     let mut relaxed_state = state.clone();
     relaxed_state.redeals_used = 0;
     let rel = solve_with_clock(&relaxed_game, &relaxed_state, &relaxed_opts, cancel, None);
